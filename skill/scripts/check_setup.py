@@ -365,6 +365,8 @@ MIN_VERSIONS = {
 }
 BACKPORT = {39: 4, 40: 2, 41: 1, 42: 2, 43: 4, 44: 1}
 KIT_GUARDS = (".dev-loop/hooks/claude/git-guard.sh", ".dev-loop/hooks/claude/deny-acceptance-to-subagents.sh")
+CODEX_WALLS = ("git-guard.sh", "acceptance-wall.sh")
+CODEX_KIT_SCRIPT = re.compile(r'/\.dev-loop/hooks/codex/([\w.-]+)"')
 WALLED_AGENTS = ("implementer", "spec-tester")
 
 
@@ -404,6 +406,20 @@ def check_on_failure(repo: Path) -> list[str]:
             command = re.search(r"command:\s*(.+)", block)
             if command and "deny-path.sh" in command.group(1) and not re.search(r"onFailure:\s*[\"']?block[\"']?\s*$", block, re.M):
                 missing.append(command.group(1).strip().strip("'\""))
+    return [f'missing onFailure: "block" on {command}' for command in missing]
+
+
+def check_codex_on_failure(hooks: object) -> list[str]:
+    """#401: each Codex kit wall hook under PreToolUse carries onFailure: block."""
+    groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    missing = []
+    for group in groups if isinstance(groups, list) else []:
+        entries = group.get("hooks") if isinstance(group, dict) else None
+        for hook in entries if isinstance(entries, list) else []:
+            command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
+            found = CODEX_KIT_SCRIPT.search(command)
+            if found and found[1] in CODEX_WALLS and hook.get("onFailure") != "block":
+                missing.append(command)
     return [f'missing onFailure: "block" on {command}' for command in missing]
 
 
@@ -495,13 +511,14 @@ def check_codex_root(root: Path, rules_path: Path) -> list[str]:
     for groups in hooks.values():
         for group in groups if isinstance(groups, list) else []:
             for hook in group.get("hooks", []) if isinstance(group, dict) else []:
-                found = re.search(r'/\.dev-loop/hooks/codex/([\w.-]+)"', str(hook.get("command", "")) if isinstance(hook, dict) else "")
+                found = CODEX_KIT_SCRIPT.search(str(hook.get("command", "")) if isinstance(hook, dict) else "")
                 if found:
                     scripts.add(found[1])
     main = codex_hook_main(root.parent)
     for script in sorted(scripts):
         if not os.access(f"{main}/.dev-loop/hooks/codex/{script}", os.X_OK):
             failures.append(f"missing Codex hook script: {main}/.dev-loop/hooks/codex/{script}")
+    failures += check_codex_on_failure(hooks)
 
     for filename in ["implementer.toml", "spec-tester.toml", "task-reviewer.toml", "final-reviewer.toml", "security-reviewer.toml", "planner.toml"]:
         path = root / "agents" / filename
@@ -615,6 +632,8 @@ def codex_hook_hash(event: str, group: dict, hook: dict) -> str:
     handler = {"type": "command", "command": hook["command"], "timeout": hook.get("timeout", 600), "async": bool(hook.get("async", False))}
     if hook.get("statusMessage") is not None:
         handler["statusMessage"] = hook["statusMessage"]
+    if hook.get("onFailure") is not None:
+        handler["onFailure"] = hook["onFailure"]
     ident: dict = {"event_name": snake_case(event), "hooks": [handler]}
     if group.get("matcher") is not None:
         ident["matcher"] = group["matcher"]
@@ -623,7 +642,7 @@ def codex_hook_hash(event: str, group: dict, hook: dict) -> str:
 
 
 def untrusted_hook_events(config: dict, repo: Path, main: str) -> list[str]:
-    """The project hook events with a hook entry whose trusted_hash in the config.toml of the Codex config root is missing or differs from its entry: Codex skips it without a message. Hash: sha256 of the sorted compact JSON of the handler (openai/codex rust-v0.162.1 hooks/src/engine/discovery.rs hook_hash)."""
+    """The project hook events with a hook entry whose trusted_hash in the config.toml of the Codex config root is missing or differs from its entry: Codex skips it without a message. Hash: sha256 of the sorted compact JSON of the handler, onFailure in it when set (openai/codex rust-v0.174.0 hooks/src/engine/discovery.rs hook_hash, #401)."""
     hooks_file = f"{main}/.codex/hooks.json"
     states = config.get("hooks", {}).get("state", {})
     events = load_json(repo / ".codex" / "hooks.json", []).get("hooks", {})
