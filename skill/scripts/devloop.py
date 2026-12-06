@@ -55,7 +55,7 @@
                                                       the weekly garden plan: read the inbox, write the judgment, claim a slice, book the merged PRs
   devloop.py decide --kind decision|discovery --what T --why T --evidence T [--result T] [--risk] [--feature SLUG] [--repo PATH]
                                                       append one row to the decision log
-  devloop.py pause [--event] [--intent T] [--verified T] [--open T] [--next T] [--agent ID=TASK ...] [--run LOG ...] [--feature SLUG] [--repo PATH]
+  devloop.py pause [--event] [--intent T] [--verified T] [--open T] [--next T] [--agent ID=TASK ...] [--run LOG ...] [--harness H] [--session ID] [--transcript PATH] [--feature SLUG] [--repo PATH]
   devloop.py pause --clear [--feature SLUG] [--repo PATH]
                                                       write or delete the pause note of the worktree
   devloop.py notes-migrate [--repo PATH] [--apply [--plan HASH]]
@@ -554,6 +554,9 @@ def main() -> int:
         pause.add_argument(f"--{name}")
     pause.add_argument("--agent", action="append")
     pause.add_argument("--run", action="append", dest="runs")
+    pause.add_argument("--harness", choices=["claude", "codex"])
+    pause.add_argument("--session")
+    pause.add_argument("--transcript")
     pause.add_argument("--feature")
     pause.add_argument("--repo", default=".")
     pause.set_defaults(run=("autonomy", "cmd_pause"))

@@ -207,11 +207,12 @@ INTENT_FIELDS = ("intent", "verified", "open", "next")
 
 def cmd_pause(args: argparse.Namespace) -> int:
     from status import detect
-    given = [name for name in (*INTENT_FIELDS, "agent", "runs") if getattr(args, name)]
+    given = [name for name in (*INTENT_FIELDS, "agent", "runs", "harness", "session", "transcript")
+             if getattr(args, name)]
     if args.clear and (given or args.event):
         return emit({"error": "--clear takes no other option"}, 2)
     if args.event and given:
-        return emit({"error": "--event takes no intent, agent or run option"}, 2)
+        return emit({"error": "--event takes no intent, agent, run, harness, session or transcript option"}, 2)
     agents = []
     for value in args.agent or []:
         agent_id, sep, task = value.partition("=")
@@ -248,8 +249,10 @@ def cmd_pause(args: argparse.Namespace) -> int:
         reason = event.get("error") or "unknown"
         message = event.get("last_assistant_message") or event.get("error_details")
     else:
-        session, harness = session_id(os.environ)
-        transcript = find_transcript(session, harness, os.environ, Path.home()) if session and harness else None
+        env_session, env_harness = session_id(os.environ)
+        session, harness = args.session or env_session, args.harness or env_harness
+        transcript = args.transcript or (
+            find_transcript(session, harness, os.environ, Path.home()) if session and harness else None)
         reason, message = "manual", None
     slug = named or branch_slug(repo)
     stage = ledger_last = last_decision = None
