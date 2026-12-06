@@ -42,16 +42,30 @@ class StatusTests(Sandbox):
                          (0, "no glossary: GLOSSARY.md, GLOSSARY-MAP.md or CONTEXT.md",
                           "Stage 0 Bootstrap: write GLOSSARY.md"))
 
-    def test_only_a_root_glossary_file_ends_stage_0(self) -> None:
+    def test_a_root_glossary_map_ends_stage_0(self) -> None:
         git(self.repo, "rm", "-q", "GLOSSARY.md")
-        for name in ("GLOSSARY.md", "GLOSSARY-MAP.md", "CONTEXT.md", "CONTEXT-MAP.md"):
-            with self.subTest(name=name):
-                put(self.repo / name, "# Map\n\n- [Ordering](src/ordering/GLOSSARY.md)\n")
-                self.assertEqual(self.status()["stage"], 1)
-                (self.repo / name).unlink()
-        (self.repo / "GLOSSARY-MAP.md").mkdir()
-        put(self.repo / "src" / "GLOSSARY-MAP.md", "# Map\n")
-        self.assertEqual(self.status()["stage"], 0)
+        put(self.repo / "GLOSSARY-MAP.md", "# Map\n\n- [Ordering](src/ordering/GLOSSARY.md)\n")
+        self.assertEqual(self.status()["stage"], 1)
+
+    def test_only_a_root_glossary_file_counts(self) -> None:
+        has_glossary = load_script("status").has_glossary
+        link = "# Map\n\n- [Ordering](src/ordering/GLOSSARY.md)\n"
+        rows = [
+            ("GLOSSARY.md", lambda top: put(top / "GLOSSARY.md", "# G\n"), True),
+            ("GLOSSARY-MAP.md", lambda top: put(top / "GLOSSARY-MAP.md", "# Map\n"), True),
+            ("CONTEXT.md", lambda top: put(top / "CONTEXT.md", "# C\n"), True),
+            ("CONTEXT-MAP.md", lambda top: put(top / "CONTEXT-MAP.md", "# Map\n"), True),
+            ("map with dead links", lambda top: put(top / "GLOSSARY-MAP.md", link), True),
+            ("none of the four", lambda top: put(top / "README.md", "# R\n"), False),
+            ("folder named like a map", lambda top: (top / "GLOSSARY-MAP.md").mkdir(), False),
+            ("map in a subfolder", lambda top: put(top / "src" / "GLOSSARY-MAP.md", "# Map\n"), False),
+        ]
+        for index, (label, build, expected) in enumerate(rows):
+            with self.subTest(row=label):
+                top = self.root / f"glossary-row-{index}"
+                top.mkdir()
+                build(top)
+                self.assertIs(has_glossary(top), expected)
 
     def test_stage_0_without_a_notes_path(self) -> None:
         env = {k: v for k, v in self.env.items() if k != "DEV_LOOP_NOTES"}
