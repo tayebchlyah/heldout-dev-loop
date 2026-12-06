@@ -26,6 +26,7 @@ Dogfood: repo runs dev-loop on itself, installed kit pinned to the latest tag, r
 - `skill/scripts/audit/`: `audit-run` package: one module per step, shared `common`, `skilltext`, `safefs`.
 - `skill/scripts/mutation/`: `mutation`: `run.py` (selection, protocol, checks, report), built-in adapters `mutmut.py`, `stryker.py`, `mutago.py` (`adapter.py` shared), `setup.py` (its `check_setup.py` lines), `heldout.py` (held-out folder rules `setup.py` and adapters share).
 - `skill/scripts/feature_gate.py`: `review-merge`, `review-save`, `acceptance`; `skill/scripts/second_review.py`: `second-review`.
+- `skill/scripts/build_run/`: `build`: `cli` (parser), `start`, `view` (`status`, `log`, `watch`), `control` (`nudge`, `resume`, `stop`), `supervise`, `queue`, `prepare`, `targets`, `child` (argv, environment), `runs` (run folder), `events`.
 - `skill/scripts/size.py`: `size-check`, the `seal` size refusal; `notes_migrate/`: `notes-migrate`: `links`, `plan`, `texts`, `apply`.
 - `skill/scripts/seal/`: `seal`, `audit`, `seal-check`, `search-wall`, `skill-wall`, the `gate` `weakened` report; `board/`: progress board (`board/cli.py`: `board`).
 - `claude/`: Claude Code payload: agents, hooks, `settings.fragment.json`.
@@ -93,6 +94,7 @@ Read `reference/cli/<command>.md` before you change, test or debug a command, or
 - `notes-migrate`: `reference/cli/notes-migrate.md`
 - `release-record`: `reference/cli/release-record.md`
 - `audit-run`: `reference/cli/audit-run.md`
+- `build`: `reference/cli/build.md`
 
 ## Build and test
 

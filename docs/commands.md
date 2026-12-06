@@ -20,5 +20,6 @@
 - `ci wait`: gives one verdict for the pull request of the current branch: conflicts, open review threads, a change request, failed checks (with the failed job and its first error), a merge block, or pass.
 - `cleanup --branch <branch>`: after a merge, fetches with prune, removes the merged worktree, deletes the local branch and rebases the main checkout. Each part checks first and skips with a reason: an unmerged branch, a worktree with changes or a pause note, a main checkout with changes or local commits. It never deletes a remote branch: turn on "Automatically delete head branches" in the GitHub settings and GitHub does it.
 - `push [--lease]`: the Stage 7 push of the checked-out feature branch (a name with a `/`). The first push sets the upstream. `--lease` pushes a rebased branch with `--force-with-lease --force-if-includes`. It never pushes a tag, `main`, `master` or another branch. The Codex kit rules run it with no prompt, and a raw `git push` still asks.
+- `build start <target>...`: starts the Delivery of several garden slices or approved specs at once, each in its own worktree as a detached headless Claude Code or Codex session; `status`, `watch`, `log`, `nudge`, `resume` and `stop` follow and steer the runs.
 
 The full contract of each command: [`reference/cli/<command>.md`](../reference/cli/).

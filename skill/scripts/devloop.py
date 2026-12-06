@@ -60,6 +60,8 @@
                                                       write or delete the pause note of the worktree
   devloop.py notes-migrate [--repo PATH] [--apply [--plan HASH]]
                                                       move the notes to the feature folder layout, rewrite the links
+  devloop.py build start TARGET[:HARNESS]... | status | watch | log RUN | nudge RUN MSG | resume RUN | stop RUN|--all [--repo PATH]
+                                                      run several garden slices or approved specs at once, each in its own worktree (reference/cli/build.md)
 
 Exit 0 on success, 1 on a failure the JSON describes, 2 on a usage error.
 """
@@ -316,6 +318,7 @@ def main() -> int:
     if __name__ in sys.modules:
         sys.modules.setdefault("devloop", sys.modules[__name__])
     from autonomy import INTENT_FIELDS
+    from build_run.cli import add_parser as add_build
 
     parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -570,6 +573,8 @@ def main() -> int:
     migrate.add_argument("--apply", action="store_true")
     migrate.add_argument("--plan")
     migrate.set_defaults(run=("notes_migrate.apply", "cmd_notes_migrate"))
+
+    add_build(commands)
 
     args = parser.parse_args()
     if args.command == "capture":
