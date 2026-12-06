@@ -49,19 +49,54 @@ def rebasing(worktree: Path) -> str | None:
     return None
 
 
+def spec_issue(repo: Path, slug: str) -> str | None:
+    try:
+        notes = resolve(repo, os.environ, Path.home())
+    except NotesPathError:
+        return None
+    matches = [path for name, path in specs(notes) if name == slug]
+    return (frontmatter(matches[-1]).get("issue", "").lstrip("#") or None) if matches else None
+
+
+def slug_names(repo: Path, slug: str) -> tuple[str, ...]:
+    issue = spec_issue(repo, slug)
+    return (slug, f"{issue}-{slug}") if issue else (slug,)
+
+
+def names_branch(branch: str, names: tuple[str, ...]) -> bool:
+    return any(branch.lower().endswith(f"/{name}") for name in names)
+
+
+def feature_slug(repo: Path, segment: str) -> str:
+    """The feature of a branch's last segment: `<rest>` for `<n>-<rest>` when the spec of `<rest>` has issue `n` and
+    no spec has the slug `<segment>`, else the segment. Case is ignored."""
+    segment = segment.lower()
+    match = re.match(r"(\d+)-(.+)$", segment)
+    if match is None:
+        return segment
+    try:
+        notes = resolve(repo, os.environ, Path.home())
+    except NotesPathError:
+        return segment
+    if any(name == segment for name, _ in specs(notes)):
+        return segment
+    return match[2] if spec_issue(repo, match[2]) == match[1] else segment
+
+
 def feature_checkout(repo: Path, slug: str) -> tuple[Path | None, str | None]:
-    """The worktree and the branch `<prefix>/<slug>`. A branch with no worktree gives (None, branch).
-    A worktree mid-rebase is detached: its branch comes from the rebase state. Branch case is ignored."""
+    """The worktree and the branch `<prefix>/<slug>` (`<prefix>/<issue>-<slug>` too). A branch with no worktree gives
+    (None, branch). A worktree mid-rebase is detached: its branch comes from the rebase state. Branch case is ignored."""
+    names = slug_names(repo, slug)
     worktree: Path | None = None
     for line in (git(repo, "worktree", "list", "--porcelain") or "").splitlines():
         if line.startswith("worktree "):
             worktree = Path(line[len("worktree "):])
-        elif line.startswith("branch refs/heads/") and line.lower().endswith(f"/{slug}"):
+        elif line.startswith("branch refs/heads/") and names_branch(line, names):
             return worktree, line[len("branch refs/heads/"):]
-        elif line == "detached" and worktree and (head := rebasing(worktree) or "").lower().endswith(f"/{slug}"):
+        elif line == "detached" and worktree and names_branch(head := rebasing(worktree) or "", names):
             return worktree, head
     for branch in (git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").splitlines():
-        if branch.lower().endswith(f"/{slug}"):
+        if names_branch(branch, names):
             return None, branch
     return None, None
 
@@ -212,11 +247,11 @@ def detect(repo: Path, feature: str | None, notes: Path) -> dict:
     if feature is None:
         branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD")
         if branch and "/" in branch:
-            return detect_feature(repo, branch.rsplit("/", 1)[1], notes)
+            return detect_feature(repo, feature_slug(repo, branch.rsplit("/", 1)[1]), notes)
         head = None if branch else rebasing(repo)
         if head is not None:
             if "/" in head:
-                return detect_feature(repo, head.rsplit("/", 1)[1], notes)
+                return detect_feature(repo, feature_slug(repo, head.rsplit("/", 1)[1]), notes)
             return result("rebase", "rebase in progress", REBASE)
         features = []
         for slug, spec in dict(specs(notes)).items():

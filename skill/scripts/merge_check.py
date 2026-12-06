@@ -16,7 +16,7 @@ import devloop
 from devloop import emit, find_plan, frontmatter, git, specs
 from notes_path import NotesPathError, main_ref, resolve
 from seal.skills import listed_names, skill_roots
-from status import rebasing
+from status import feature_slug, names_branch, rebasing, slug_names
 import source_dirs
 
 
@@ -44,7 +44,8 @@ def is_ci_config(path: str) -> bool:
 
 def slug_branches(repo: Path, slug: str) -> list[str]:
     names = (git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").splitlines()
-    return sorted(n for n in names if n.lower().endswith(f"/{slug}"))
+    wanted = slug_names(repo, slug)
+    return sorted(n for n in names if names_branch(n, wanted))
 
 
 def branch_worktree(repo: Path, branch: str) -> Path | None:
@@ -166,7 +167,7 @@ def merge_check(args: argparse.Namespace) -> int:
         branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD") or ""
         if not top or "/" not in branch:
             return emit({"error": "no feature: run merge-check on a feature branch or pass --feature"}, 1)
-        worktree, slug = Path(top), branch.rsplit("/", 1)[1].lower()
+        worktree, slug = Path(top), feature_slug(repo, branch.rsplit("/", 1)[1])
     else:
         branches = slug_branches(repo, slug)
         if not branches:
