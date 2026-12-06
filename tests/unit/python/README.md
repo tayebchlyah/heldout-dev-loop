@@ -31,6 +31,7 @@ One file per subject. A new test file adds its line here.
 - `test_garden_inbox.py`: `garden_plan/inbox.py`: Gardener and Deferred items, ids, groups, open rule, removal, ruling insert.
 - `test_garden_model.py`: `garden_plan/model.py`: judgment check errors, kept and new slice ids, frozen slices, status changes.
 - `test_garden_layout.py`: `garden_plan/layout.py`: rank, waves, shared files, startable, recommendation, slice view, plan note.
+- `test_garden_sync.py`: `garden-plan sync` (stub `gh`): merged, closed and open PRs, `Garden-Item` lines, returned items, Deferred close rulings, old prefixes, `gh-failed`.
 - `test_garden_plan_cli.py`: `garden-plan items`, `write`, `slice` as a process: notes and log writes, errors, placeholders, the `run` row, parallel claims.
 - `test_cleanup.py`: `cleanup`: worktree removal, its safety skips, branch delete, main checkout rebase, fetch failure, usage errors, no push or force.
 - `test_case_floor.py`: case floor.
