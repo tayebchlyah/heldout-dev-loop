@@ -31,7 +31,7 @@ class SuperviseTests(BuildSandbox):
     def prepared(self, target: str, harness: str = "claude", ready: bool = True, **extra: object) -> str:
         with mock.patch.dict("os.environ", self.env, clear=True):
             unit = targets.resolve(self.main, self.notes, [(target, harness)], {}, False)[0]
-            if ready and unit["kind"] == "slice":
+            if ready and unit["kind"] == "slice" and not extra.get("no_issue"):
                 unit["issue"] = prepare.create_issue(self.main, prepare.slice_view(self.main, target))
             run = runs.allocate(self.common, self.main, prepare.run_base(unit["kind"], unit["issue"], unit["slug"]))
             data = {"state": "running", "jobs": 3, "stall": 20, "timeout": None, "model": None, "effort": "medium",
@@ -78,7 +78,7 @@ class SuperviseTests(BuildSandbox):
 
     def test_open_pr_gives_pr_waiting_with_reasons(self) -> None:
         self.plan({"pr": {"state": "OPEN", "url": URL}})
-        run = self.prepared("G1")
+        run = self.prepared("G1", no_issue=True)
         self.supervise(run)
         data = self.run_json(run)
         self.assertEqual((data["result"], data["pr"]), ("pr-waiting", URL))
@@ -106,14 +106,14 @@ class SuperviseTests(BuildSandbox):
 
     def test_words_never_make_a_merge(self) -> None:
         self.plan({"last": "PR merged"})
-        run = self.prepared("G1")
+        run = self.prepared("G1", no_issue=True)
         self.supervise(run)
         data = self.run_json(run)
         self.assertEqual((data["result"], data["report"]), ("stopped", "PR merged"))
 
     def test_gh_failure_is_reported_not_merged(self) -> None:
         self.plan({"pr": {"state": "MERGED", "url": URL}})
-        run = self.prepared("G1")
+        run = self.prepared("G1", no_issue=True)
         self.fail_gh()
         self.supervise(run)
         data = self.run_json(run)
@@ -122,7 +122,7 @@ class SuperviseTests(BuildSandbox):
 
     def test_events_are_stamped_and_files_are_0600(self) -> None:
         self.plan({"tools": 2})
-        run = self.prepared("G1")
+        run = self.prepared("G1", no_issue=True)
         self.supervise(run)
         folder = self.run_folder(run)
         records = [json.loads(line) for line in (folder / "events.jsonl").read_text().splitlines()]
@@ -135,7 +135,7 @@ class SuperviseTests(BuildSandbox):
 
     def test_timeout_ends_with_timeout(self) -> None:
         self.plan({"sleep": 5})
-        run = self.prepared("G1", timeout=0.005)
+        run = self.prepared("G1", no_issue=True, timeout=0.005)
         self.supervise(run)
         self.assertEqual(self.run_json(run)["result"], "timeout")
 
@@ -187,7 +187,7 @@ class SuperviseTests(BuildSandbox):
         return mock.patch.object(child, "claude_argv", lambda *a, **k: [sys.executable, str(path), str(self.root)])
 
     def test_a_grandchild_holding_stdout_does_not_hang_the_end(self) -> None:
-        run = self.prepared("G1")
+        run = self.prepared("G1", no_issue=True)
         with self.script(GRANDCHILD), mock.patch.object(supervise, "READER_GRACE_SECONDS", 0.1):
             self.addCleanup(self.kill_grandchild)
             self.supervise_here(run)
@@ -199,7 +199,7 @@ class SuperviseTests(BuildSandbox):
             os.kill(int((self.root / "grandchild.pid").read_text()), signal.SIGKILL)
 
     def test_a_supervisor_error_ends_the_run_failed_and_promotes_the_queue(self) -> None:
-        run = self.prepared("G1")
+        run = self.prepared("G1", no_issue=True)
         (self.run_folder(run) / "nudge.json").write_text("not json")
         runs.create(self.common, "queued-b", {"state": "queued", "jobs": 3, "depends_on": [], "worktree": None})
         sleeper = [sys.executable, "-c", "import time; time.sleep(5)", "build", "_supervise", "queued-b"]
@@ -212,7 +212,7 @@ class SuperviseTests(BuildSandbox):
         self.assertEqual(self.run_json("queued-b")["state"], "running")
 
     def test_timeout_kills_a_child_that_ignores_sigint_and_sigterm(self) -> None:
-        run = self.prepared("G1", timeout=0.002)
+        run = self.prepared("G1", no_issue=True, timeout=0.002)
         nudge = self.run_folder(run) / "nudge.json"
         nudge.write_text(json.dumps({"message": "late"}))
         with self.script(STUBBORN), mock.patch.multiple(supervise, POLL_SECONDS=0.05, STOP_GRACE_SECONDS=0.05):
@@ -222,7 +222,7 @@ class SuperviseTests(BuildSandbox):
         self.assertFalse(nudge.exists())
 
     def test_an_error_after_the_end_record_keeps_the_real_result(self) -> None:
-        run = self.prepared("G1")
+        run = self.prepared("G1", no_issue=True)
         with mock.patch.object(supervise, "feature_slug", side_effect=RuntimeError("notes gone")):
             self.supervise_here(run)
         data = self.run_json(run)
@@ -230,7 +230,7 @@ class SuperviseTests(BuildSandbox):
 
     def test_an_error_while_the_child_runs_kills_the_child(self) -> None:
         self.plan({"sleep": 5, "pr": {"state": "OPEN", "url": URL}})
-        run = self.prepared("G1")
+        run = self.prepared("G1", no_issue=True)
         real = supervise._Supervisor.save
 
         def flaky(sup: object, **fields: object) -> dict:

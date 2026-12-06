@@ -31,7 +31,7 @@ class ViewTests(BuildSandbox):
         return out
 
     def start_and_end(self, *targets: str) -> None:
-        code, out = self.build("start", *targets)
+        code, out = self.build("start", "--no-issue", *targets)
         self.assertEqual(code, 0, out)
         for entry in out["runs"]:
             self.wait_ended(entry["run"])
@@ -88,7 +88,7 @@ class ViewTests(BuildSandbox):
 
     def test_watch_prints_started_and_ended_then_exits_slow(self) -> None:
         self.plan({"sleep": 0.3})
-        code, out = self.build("start", "G1", "G2")
+        code, out = self.build("start", "--no-issue", "G1", "G2")
         self.assertEqual(code, 0, out)
         proc = subprocess.run([sys.executable, str(DEVLOOP), "build", "watch", "--repo", str(self.repo)], cwd=self.repo,
                               env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=HANG_SECONDS)

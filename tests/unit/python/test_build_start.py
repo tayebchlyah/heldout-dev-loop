@@ -24,6 +24,13 @@ class StartTests(BuildSandbox):
         self.assertEqual(code, 0, out)
         return out
 
+    def start_here(self, *targets: str, jobs: int = 3) -> dict:
+        args = argparse.Namespace(targets=list(targets), jobs=jobs, model=None, effort="medium", timeout=None, stall=20,
+                                  issue=[], no_issue=True, harness=None, repo=str(self.repo))
+        with mock.patch.dict("os.environ", self.env, clear=True), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(start.cmd_start(args), 0)
+        return json.loads(out.getvalue())
+
     def slice_status(self, slice_id: str) -> str:
         done = subprocess.run([sys.executable, str(prepare.DEVLOOP), "garden-plan", "slice", slice_id, "--repo",
                                str(self.repo)], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=self.env)
@@ -63,7 +70,7 @@ class StartTests(BuildSandbox):
     def test_start_returns_before_the_child_and_survives_the_caller(self) -> None:
         self.plan({"sleep": 30})
         begin = time.monotonic()
-        out = self.start("G1")
+        out = self.start("--no-issue", "G1")
         self.assertLess(time.monotonic() - begin, 1.5)
         run = out["runs"][0]["run"]
         data = self.wait_for(run, "child_pid")
@@ -86,7 +93,7 @@ class StartTests(BuildSandbox):
         self.assertIn("Issue: #101", prompt)
 
     def test_codex_child_argv(self) -> None:
-        run = self.start("G1:codex")["runs"][0]["run"]
+        run = self.start("--no-issue", "G1:codex")["runs"][0]["run"]
         data = self.wait_ended(run)
         record = self.invocations()[0]
         argv = record["argv"]
@@ -103,7 +110,7 @@ class StartTests(BuildSandbox):
         env = {**self.env, "CLAUDE_CONFIG_DIR": "/acc/a", "CODEX_HOME": "/acc/c",
                "CLAUDE_CODE_MESSAGING_PORT": "1", "CODEX_COMPANION_TOKEN": "1",
                **{name: "x" for name in STRIP if name != "CLAUDE_CODE_SESSION_ID"}}
-        out = self.start("G1", env=env)
+        out = self.start("--no-issue", "G1", env=env)
         run = out["runs"][0]["run"]
         self.assertEqual(out["runs"][0]["account"], "/acc/a")
         self.wait_ended(run)
@@ -126,7 +133,7 @@ class StartTests(BuildSandbox):
             self.assertIn("error", out)
         self.assertFalse(runs.root(self.repo / ".git").exists())
         self.assertEqual(self.gh_calls(), [])
-        out = self.start("G1", "--harness", "claude", env=env)
+        out = self.start("--no-issue", "G1", "--harness", "claude", env=env)
         self.assertEqual(out["runs"][0]["harness"], "claude")
 
     def test_bad_targets_make_nothing(self) -> None:
@@ -150,14 +157,14 @@ class StartTests(BuildSandbox):
 
     def test_busy_running_target(self) -> None:
         self.plan({"sleep": 30})
-        run = self.start("G1")["runs"][0]["run"]
+        run = self.start("--no-issue", "G1")["runs"][0]["run"]
         code, out = self.build("start", "G1")
         self.assertEqual((code, out), (1, {"error": "busy", "target": "G1", "run": run}))
 
     def test_jobs_1_queues_the_second(self) -> None:
         self.plan({})
         self.spec("alpha")
-        out = self.start("--jobs", "1", "alpha", "G2")
+        out = self.start_here("alpha", "G2", jobs=1)
         second = out["runs"][1]
         self.assertEqual((second["state"], second["issue"], second["branch"], second["worktree"]),
                          ("queued", None, None, None))
@@ -165,7 +172,7 @@ class StartTests(BuildSandbox):
         self.assertTrue(Path(self.wait_for(second["run"], "worktree")["worktree"]).is_dir())
 
     def test_dependency_that_stops_cancels_the_queued_slice(self) -> None:
-        out = self.start("G1", "G5")
+        out = self.start_here("G1", "G5")
         first, fifth = out["runs"]
         self.assertEqual((first["state"], fifth["state"]), ("starting", "queued"))
         self.assertEqual(self.run_json(fifth["run"])["depends_on"], [first["run"]])
@@ -211,7 +218,7 @@ class StartTests(BuildSandbox):
         code, out = self.build("start", "G1;touch x")
         self.assertEqual((code, out["error"]), (1, "bad-target"))
         self.assertFalse((self.repo / "x").exists())
-        run = self.start("G1")["runs"][0]["run"]
+        run = self.start("--no-issue", "G1")["runs"][0]["run"]
         self.wait_ended(run)
         folder = self.run_folder(run)
         self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
@@ -219,7 +226,7 @@ class StartTests(BuildSandbox):
             self.assertEqual((folder / name).stat().st_mode & 0o777, 0o600, name)
 
     def test_run_json_holds_caller_session_and_no_env_values(self) -> None:
-        run = self.start("G1")["runs"][0]["run"]
+        run = self.start("--no-issue", "G1")["runs"][0]["run"]
         data = self.wait_ended(run)
         self.assertEqual(data["caller_session"], "caller-1")
         for key in ("state", "created", "child_started", "jobs", "timeout", "stall", "no_issue", "depends_on", "resume"):
