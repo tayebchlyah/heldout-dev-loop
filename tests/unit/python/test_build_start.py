@@ -155,7 +155,7 @@ class StartTests(BuildSandbox):
         self.assertEqual((code, out), (1, {"error": "busy", "target": "G1", "run": run}))
 
     def test_jobs_1_queues_the_second(self) -> None:
-        self.plan({"sleep": 0.2})
+        self.plan({})
         out = self.start("--jobs", "1", "G1", "G2")
         second = out["runs"][1]
         self.assertEqual((second["state"], second["issue"], second["branch"], second["worktree"]),
