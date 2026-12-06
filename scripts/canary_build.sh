@@ -68,20 +68,42 @@ if op == "add":
                     key = "%s/.codex/hooks.json:%s:%d:%d" % (main, check_setup.snake_case(event), i, j)
                     f.write("\n[hooks.state.%s]\ntrusted_hash = %s\n" % (json.dumps(key), json.dumps(check_setup.codex_hook_hash(event, group, hook))))
 else:
+    import os, tomllib
     try:
-        lines = open(config).read().split("\n")
+        text = open(config).read()
     except OSError:
         sys.exit(0)
+    lines = text.split("\n")
+
+    def ours(i):
+        if not lines[i].startswith("[hooks.state.") or not lines[i + 1:i + 2] or not lines[i + 1].startswith("trusted_hash = "):
+            return False
+        try:
+            key = next(iter(tomllib.loads(lines[i] + "\n")["hooks"]["state"]))
+        except (tomllib.TOMLDecodeError, KeyError, StopIteration):
+            return False
+        return key.startswith(main + "/")
+
     out, i = [], 0
     while i < len(lines):
-        if lines[i].startswith("[hooks.state.\"" + main + "/"):
+        if ours(i):
             if out and out[-1] == "":
                 out.pop()
             i += 2
         else:
             out.append(lines[i])
             i += 1
-    open(config, "w").write("\n".join(out))
+    kept = "\n".join(out)
+    if kept == text:
+        sys.exit(0)
+    try:
+        tomllib.loads(kept)
+    except tomllib.TOMLDecodeError as e:
+        sys.exit("canary: dropping the hook trust entries would break %s: %s" % (config, e))
+    temp = config + ".canary-tmp"
+    with open(temp, "w") as f:
+        f.write(kept)
+    os.replace(temp, config)
 ' "$@"
 }
 
