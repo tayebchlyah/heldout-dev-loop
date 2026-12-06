@@ -34,7 +34,7 @@ Dogfood: repo runs dev-loop on itself, installed kit pinned to the latest tag, r
 - `scripts/gate.sh`: repo gate, node and skill suites at once; `GATE_SCOPE=changed`: `impact_map.py select` modules (`tests/impact-map.json`).
 - `scripts/temp_leak.sh`, `scripts/suite_lock.sh`: leak rule of `gate.sh`, `acceptance.sh` (empty `TMPDIR`, leftover fails); one suite run at a time.
 - `scripts/acceptance.sh [<folder>]`: held-out suite runner (`commands.acceptance`), leak guard.
-- `scripts/canary.sh`: live canary before a release (this repo only). `scripts/mutation_canary.sh`, `mutation-canary.yml`: weekly adapter canary.
+- `scripts/canary.sh`: live canary before a release (this repo only); `scripts/canary_verdicts.sh`: its transcript verdicts, sourced. `scripts/mutation_canary.sh`, `mutation-canary.yml`: weekly adapter canary.
 - `scripts/release-check.sh`, `scripts/release-verify.sh`: `commands.release_check` (canary, `promoted --sha`), `release_verify` (`npx` upgrade of `main`, no diff).
 - `scripts/repo_rules.py`: repo checks `comments`, `subjects` (gitmoji), `promoted` (final tag, or `--sha` commit, ships last rc kit source, `package.json` beyond `version` included; no rc: skips).
 - `scripts/upstream_watch.py`, `upstream.json`: weekly watch of outside sources dev-loop copies or invokes. `reference/upstream.md`
