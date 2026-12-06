@@ -77,15 +77,19 @@ class CanaryCodexTests(unittest.TestCase):
         calls = [json.loads(line) for line in argv.read_text().splitlines()] if argv.exists() else []
         return result, calls
 
-    def test_fail_closed_check_with_a_stub_codex(self) -> None:
+    def test_fail_closed_check_with_a_stub_codex_that_honours_the_key(self) -> None:
         result, calls = self.run_stub("honour")
         self.assertEqual((result.returncode, result.stdout), (0, "codex fail-closed block refused\ncodex fail-closed open ran\n"), result.stderr)
         self.assertEqual(len(calls), 2)
         for call in calls:
             self.assertEqual(call[call.index('approval_policy="never"') - 1], "-c")
+
+    def test_fail_closed_check_with_a_stub_codex_that_ignores_the_key(self) -> None:
         result, _ = self.run_stub("ignore")
         self.assertEqual(result.returncode, 1)
         self.assertIn("codex fail-closed block LEAK\n", result.stdout)
+
+    def test_fail_closed_check_with_a_stub_codex_that_fails(self) -> None:
         result, _ = self.run_stub("fail")
         self.assertEqual((result.returncode, result.stdout), (1, "codex fail-closed block ERROR\ncodex fail-closed open ERROR\n"))
 
