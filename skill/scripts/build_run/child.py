@@ -107,4 +107,8 @@ def setup_failures(main: Path, harness: str) -> list[str] | None:
     )
     if done.returncode == 0:
         return None
-    return [line for line in done.stdout.splitlines() if line.strip()]
+    lines = [line for line in done.stdout.splitlines() if line.strip()]
+    if lines:
+        return lines
+    errors = [line for line in done.stderr.splitlines() if line.strip()]
+    return errors[:1] or [f"exit {done.returncode}"]
