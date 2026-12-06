@@ -102,8 +102,9 @@ if pr:
     except FileNotFoundError:
         prs = {{}}
     prs[branch] = pr
-    with open(path, "w") as handle:
+    with open(path + ".tmp", "w") as handle:
         json.dump(prs, handle)
+    os.replace(path + ".tmp", path)
 
 deadline = time.monotonic() + step.get("sleep", 0.0)
 while time.monotonic() < deadline:
@@ -122,8 +123,9 @@ with open(os.path.join(state, "calls.jsonl"), "a") as handle:
 if args[:2] == ["issue", "create"]:
     counter = os.path.join(state, "issues")
     n = int(open(counter).read()) + 1 if os.path.exists(counter) else 101
-    with open(counter, "w") as handle:
+    with open(counter + ".tmp", "w") as handle:
         handle.write(str(n))
+    os.replace(counter + ".tmp", counter)
     print("https://github.com/o/r/issues/%d" % n)
 elif args[:2] == ["pr", "view"]:
     if os.path.exists(os.path.join(state, "fail")):
@@ -202,6 +204,12 @@ class BuildSandbox(Sandbox):
         self.env = env
 
     def tearDown(self) -> None:
+        try:
+            self.kill_runs()
+        finally:
+            super().tearDown()
+
+    def kill_runs(self) -> None:
         pids = []
         for path in (self.repo / ".git" / "dev-loop" / "builds").glob("*/run.json"):
             try:
@@ -212,15 +220,22 @@ class BuildSandbox(Sandbox):
         for pid in pids:
             try:
                 os.killpg(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            except ProcessLookupError:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         deadline = time.monotonic() + 1
         while time.monotonic() < deadline and any(self._alive(pid) for pid in pids):
             time.sleep(0.02)
-        super().tearDown()
 
     @staticmethod
     def _alive(pid: int) -> bool:
+        try:
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                return False
+        except ChildProcessError:
+            pass
         try:
             os.kill(pid, 0)
         except ProcessLookupError:

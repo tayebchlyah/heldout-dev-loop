@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import os
 import signal
 import subprocess
 import sys
@@ -74,6 +73,17 @@ class BuildFixtureTests(BuildSandbox):
         code, out = run_cli("garden-plan", "slice", "G1", "--repo", str(self.repo), cwd=self.repo, env=self.env)
         self.assertEqual(code, 0, out)
         self.assertEqual((out["slice"]["track"], out["slice"]["status"]), ("S", "todo"))
+
+    def test_teardown_kills_recorded_processes(self) -> None:
+        own = subprocess.Popen(["sleep", "30"], start_new_session=True, stdin=subprocess.DEVNULL)
+        shared = subprocess.Popen(["sleep", "30"], stdin=subprocess.DEVNULL)
+        self.addCleanup(own.kill)
+        self.addCleanup(shared.kill)
+        folder = self.run_folder("r1")
+        folder.mkdir(parents=True)
+        (folder / "run.json").write_text(json.dumps({"supervisor_pid": own.pid, "child_pid": shared.pid}))
+        self.kill_runs()
+        self.assertFalse(self._alive(own.pid) or self._alive(shared.pid))
 
     def test_check_setup_stub(self) -> None:
         stub = self.repo / ".agents" / "skills" / "dev-loop" / "scripts" / "check_setup.py"
