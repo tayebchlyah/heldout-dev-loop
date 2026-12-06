@@ -29,6 +29,7 @@ One file per subject. A new test file adds its line here.
 - `test_metrics.py`, `test_metrics_cli.py`, `test_ci.py`, `test_ci_skip.py`, `test_kit_reference.py`: `metrics`; `ci wait` (stub `gh`), `ci-skip`; `kit_reference`, `kit_matches`, kit-source flows.
 - `test_gardener.py`, `test_retro.py`, `test_feature_gate.py`: `garden` skill, kit text, harness names; `review_due`, `sessions`; `review-merge`, `acceptance`.
 - `test_garden_inbox.py`: `garden_plan/inbox.py`: Gardener and Deferred items, ids, groups, open rule, removal, ruling insert.
+- `test_garden_model.py`: `garden_plan/model.py`: judgment check errors, kept and new slice ids, frozen slices, status changes.
 - `test_cleanup.py`: `cleanup`: worktree removal, its safety skips, branch delete, main checkout rebase, fetch failure, usage errors, no push or force.
 - `test_case_floor.py`: case floor.
 - `test_stale_check.py`: the `acceptance` stale check: the compose lookup of today, `commands.compose_project`, `project`.
