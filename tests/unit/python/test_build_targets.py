@@ -81,7 +81,7 @@ class TargetTests(BuildSandbox):
         live = subprocess.Popen([sys.executable, "-c", SLEEP], stdin=subprocess.DEVNULL)
         self.addCleanup(live.wait)
         self.addCleanup(live.kill)
-        self.add_run("r-live", "G1", "running", supervisor_pid=live.pid)
+        self.add_run("r-live", "G1", "running", supervisor_pid=live.pid, worktree=str(self.root / "wt-live"))
         self.assertEqual(targets.busy(self.main, self.common, units)["run"], "r-live")
         runs.update(runs.folder(self.common, "r-live"), state="ended", result="stopped")
         self.assertEqual(targets.busy(self.main, self.common, units)["run"], "r-live")
@@ -90,10 +90,14 @@ class TargetTests(BuildSandbox):
 
     def test_run_busy_needs_no_resolve(self) -> None:
         self.assertIsNone(targets.run_busy(self.common, ["G4", "nope"]))
-        self.add_run("r-stopped", "G4", "ended", result="stopped")
+        self.add_run("r-stopped", "G4", "ended", result="stopped", worktree=str(self.root / "wt"))
         self.add_run("r-merged", "nope", "ended", result="merged")
-        self.assertIsNone(targets.run_busy(self.common, ["G1", "nope"]))
+        self.add_run("r-failed", "G1", "ended", result="failed", worktree=None)
+        self.add_run("r-cancelled", "G2", "ended", result="cancelled", worktree=None)
+        self.assertIsNone(targets.run_busy(self.common, ["G1", "G2", "nope"]))
         self.assertEqual(targets.run_busy(self.common, ["nope", "G4"]), {"error": "busy", "target": "G4", "run": "r-stopped"})
+        self.add_run("r-queued", "G2", "queued", worktree=None)
+        self.assertEqual(targets.run_busy(self.common, ["G2"])["run"], "r-queued")
 
     def test_busy_worktree_without_run(self) -> None:
         units = self.resolve("G1")

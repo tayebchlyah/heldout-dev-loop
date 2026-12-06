@@ -50,32 +50,45 @@ def _fail(folder: Path, error: str) -> None:
     runs.update(folder, state="ended", ended=runs.now_iso(), exit=None, result="failed", report=error, pr=None, reasons=[])
 
 
+def _issue(main: Path, target: str) -> tuple[int | None, str | None]:
+    try:
+        return prepare.create_issue(main, prepare.slice_view(main, target)), None
+    except prepare.PrepError as exc:
+        return None, str(exc)
+    except Exception as exc:
+        return None, f"start error: {exc}"
+
+
+def _ready(main: Path, folder: Path, data: dict, jobs: int) -> str | None:
+    try:
+        runs.update(folder, **prepare.prepare(main, data))
+    except prepare.PrepError as exc:
+        return str(exc)
+    try:
+        pid = queue.spawn(main, folder, data["run"], child.child_env(os.environ, folder, jobs))
+    except OSError as exc:
+        return f"supervisor start failed: {exc}"
+    runs.update(folder, state="running", supervisor_pid=pid)
+    return None
+
+
 def _launch(main: Path, common: Path, args: argparse.Namespace, unit: dict, live: int, ids: dict[str, str]) -> dict:
     queued = bool(unit["depends_on"]) or live >= args.jobs
     issue, error = unit["issue"], None
     if not queued and unit["kind"] == "slice" and issue is None and not args.no_issue:
-        try:
-            issue = prepare.create_issue(main, prepare.slice_view(main, unit["target"]))
-        except prepare.PrepError as exc:
-            error = str(exc)
+        issue, error = _issue(main, unit["target"])
     data = _record(args, unit, issue)
     run = runs.allocate(common, main, prepare.run_base(unit["kind"], issue, unit["slug"]))
     folder = runs.create(common, run, data)
     ids[unit["target"]] = run
     if not queued and error is None:
         try:
-            data = runs.update(folder, **prepare.prepare(main, {**data, "run": run}))
-        except prepare.PrepError as exc:
-            error = str(exc)
-    if not queued and error is None:
-        try:
-            pid = queue.spawn(main, folder, run, child.child_env(os.environ, folder, args.jobs))
-        except OSError as exc:
-            error = f"supervisor start failed: {exc}"
-        else:
-            data = runs.update(folder, state="running", supervisor_pid=pid)
+            error = _ready(main, folder, {**data, "run": run}, args.jobs)
+        except Exception as exc:
+            error = f"start error: {exc}"
     if error is not None:
         _fail(folder, error)
+    data = runs.read(folder) or data
     state = "queued" if queued else "failed" if error is not None else "starting"
     entry = {key: data[key] for key in ("target", "harness", "issue", "branch", "worktree", "account")}
     return {"run": run, **entry, "state": state, **({"error": error} if error is not None else {})}
@@ -128,4 +141,5 @@ def cmd_start(args: argparse.Namespace) -> int:
         for unit, entry in zip(units, made):
             if unit["depends_on"]:
                 runs.update(runs.folder(common, entry["run"]), depends_on=[ids[dep] for dep in unit["depends_on"]])
+    queue.promote(main, common, os.environ)
     return emit({"runs": made}, 0)

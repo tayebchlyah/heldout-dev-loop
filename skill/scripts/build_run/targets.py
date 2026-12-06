@@ -111,7 +111,7 @@ def run_busy(common: Path, names: list[str]) -> dict | None:
         for data in mine:
             if runs.effective(data).get("state") in ("queued", "running"):
                 return {"error": "busy", "target": target, "run": data["run"]}
-        if mine and runs.effective(mine[-1]).get("result") != "merged":
+        if mine and mine[-1].get("worktree") and runs.effective(mine[-1]).get("result") != "merged":
             return {"error": "busy", "target": target, "run": mine[-1]["run"]}
     return None
 
