@@ -6,6 +6,13 @@ prefix_rule(
     not_match=["git status", "git pull"],
 )
 prefix_rule(
+    pattern=["python3", ".agents/skills/dev-loop/scripts/devloop.py", "push"],
+    decision="allow",
+    justification="Stage 7 push: devloop.py push pushes only the checked-out feature branch, so it runs without a prompt.",
+    match=["python3 .agents/skills/dev-loop/scripts/devloop.py push", "python3 .agents/skills/dev-loop/scripts/devloop.py push --lease"],
+    not_match=["python3 .agents/skills/dev-loop/scripts/devloop.py status", "python3 skill/scripts/devloop.py push"],
+)
+prefix_rule(
     pattern=[["gh", "/usr/bin/gh", "/opt/homebrew/bin/gh"], "api"],
     decision="prompt",
     justification="Global rule: gh api can write refs, releases and branch protection, so it needs explicit permission each time.",
