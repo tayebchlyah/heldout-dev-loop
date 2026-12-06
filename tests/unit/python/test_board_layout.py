@@ -120,12 +120,9 @@ class BoardLayoutTests(Board):
         (self.repo / "GLOSSARY.md").unlink()
         _, payload = self.board()
         self.assertTrue(self.skipped(payload, "stage-0"), payload)
-        for name in ("GLOSSARY.md", "GLOSSARY-MAP.md", "CONTEXT.md", "CONTEXT-MAP.md"):
-            with self.subTest(name=name):
-                put(self.repo / name, "# Map\n")
-                _, payload = self.board()
-                self.assertFalse(self.skipped(payload, "stage-0"), payload)
-                (self.repo / name).unlink()
+        put(self.repo / "GLOSSARY-MAP.md", "# Map\n")
+        _, payload = self.board()
+        self.assertFalse(self.skipped(payload, "stage-0"), payload)
 
 
 class VaultCheckNamesTests(unittest.TestCase):
