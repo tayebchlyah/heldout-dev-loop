@@ -94,6 +94,8 @@ class _Supervisor:
         self.guard = threading.Lock()
         self.cancelled = False
         self.grants: list[Path] | None = None
+        self.child: subprocess.Popen | None = None
+        self.result: str | None = None
 
     def on_signal(self, signum: int, frame: object) -> None:
         self.cancelled = True
@@ -175,6 +177,7 @@ class _Supervisor:
                                     stdout=subprocess.PIPE, stderr=err)
         finally:
             os.close(err)
+        self.child = proc
         stop = threading.Event()
         reader = threading.Thread(target=self.read_events, args=(proc, known, stop), daemon=True)
         reader.start()
@@ -242,7 +245,7 @@ class _Supervisor:
         transcript = autonomy.find_transcript(session, harness, os.environ, Path.home()) if session else None
         report = events.last_message(events.read(self.folder / "events.jsonl"), self.folder / "last.md")
         self.save(ended=runs.now_iso(), exit=exit_code, report=report, transcript=transcript, state="ended", **outcome)
-        result = outcome["result"]
+        result = self.result = outcome["result"]
         if result == "merged":
             _devloop("cleanup", "--branch", branch, "--repo", str(self.main), cwd=self.main)
         elif result != "pr-waiting" and worktree.is_dir():
@@ -266,6 +269,18 @@ class _Supervisor:
         exit_code, timed_out, harness = self.child_loop(data, worktree, branch)
         return self.end(worktree, branch, exit_code, timed_out, harness)
 
+    def give_up(self, exc: Exception) -> str:
+        try:
+            if self.child is not None and self.child.poll() is None:
+                self.child.kill()
+                self.child.wait(timeout=5)
+            if self.result is not None:
+                return self.result
+            self.save(state="ended", ended=runs.now_iso(), exit=None, result="failed", report=f"supervisor error: {exc}")
+        except Exception:
+            traceback.print_exc()
+        return "failed"
+
 
 def cmd_supervise(args: argparse.Namespace) -> int:
     paths = runs.repo_paths(Path(args.repo))
@@ -283,11 +298,7 @@ def cmd_supervise(args: argparse.Namespace) -> int:
         result = sup.life()
     except Exception as exc:
         traceback.print_exc()
-        result = "failed"
-        try:
-            sup.save(state="ended", ended=runs.now_iso(), exit=None, result="failed", report=f"supervisor error: {exc}")
-        except Exception:
-            traceback.print_exc()
+        result = sup.give_up(exc)
     queue.promote(main, common, os.environ)
     print(json.dumps({"run": args.run_id, "result": result}))
     return 0

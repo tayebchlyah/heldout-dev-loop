@@ -209,8 +209,33 @@ class SuperviseTests(BuildSandbox):
         self.assertEqual((data["result"], data["exit"]), ("timeout", -signal.SIGKILL))
         self.assertFalse(nudge.exists())
 
+    def test_an_error_after_the_end_record_keeps_the_real_result(self) -> None:
+        run = self.prepared("G1")
+        with mock.patch.object(supervise, "feature_slug", side_effect=RuntimeError("notes gone")):
+            self.supervise_here(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["report"]), ("stopped", "done"))
 
-INIT = 'print(json.dumps({"type": "system", "subtype": "init", "session_id": "g-1"}), flush=True)\n'
+    def test_an_error_while_the_child_runs_kills_the_child(self) -> None:
+        self.plan({"sleep": 5, "pr": {"state": "OPEN", "url": URL}})
+        run = self.prepared("G1")
+        real = supervise._Supervisor.save
+
+        def flaky(sup: object, **fields: object) -> dict:
+            if "pr" in fields and "state" not in fields:
+                raise OSError("disk full")
+            return real(sup, **fields)
+
+        with mock.patch.object(supervise._Supervisor, "save", flaky), \
+                mock.patch.multiple(supervise, POLL_SECONDS=0.05, PR_POLL_SECONDS=0.2):
+            self.supervise_here(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["report"]), ("failed", "supervisor error: disk full"))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(data["child_pid"], 0)
+
+
+INIT ='print(json.dumps({"type": "system", "subtype": "init", "session_id": "g-1"}), flush=True)\n'
 GRANDCHILD = ("import json, os, subprocess, sys\n"
               "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
               "open(os.path.join(sys.argv[1], 'grandchild.pid'), 'w').write(str(p.pid))\n" + INIT)
