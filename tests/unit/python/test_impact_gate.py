@@ -42,6 +42,7 @@ class ImpactGateTests(unittest.TestCase):
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / path).write_text(text)
         (self.repo / "node_modules" / "playwright").mkdir(parents=True)
+        (self.repo / "node_modules" / "yaml").mkdir()
         self.git("init", "-q")
         self.git("config", "core.quotePath", "true")
         self.commit()

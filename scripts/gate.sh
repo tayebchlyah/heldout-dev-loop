@@ -44,7 +44,7 @@ if [ "${GATE_SCOPE:-}" = changed ]; then
 fi
 
 # The node suite drives a real Chromium (drive.test.mjs). The gate installs nothing itself.
-if [ $node = 1 ] && [ ! -d node_modules/playwright ]; then
+if [ $node = 1 ] && { [ ! -d node_modules/playwright ] || [ ! -d node_modules/yaml ]; }; then
   echo "FAILED setup: run npm ci && npx playwright install chromium"
   exit 1
 fi
