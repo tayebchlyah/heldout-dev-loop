@@ -1,0 +1,137 @@
+"""Tests for build_run/view.py: `devloop build status`, `log` and `watch`, the read-only views of the build runs."""
+
+from __future__ import annotations
+
+import json
+import queue
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import support  # noqa: F401
+from build_fixtures import HANG_SECONDS, BuildSandbox
+from build_run import runs, view
+from test_devloop import DEVLOOP, git, put
+
+
+def snapshot(**fields: object) -> dict:
+    base = {"run": "r", "target": "G1", "harness": "claude", "worktree": "/w", "state": "running", "stage": 3, "result": None,
+            "report": None, "pr": None, "reasons": [], "idle_minutes": 0.0, "session": "s", "account": "default"}
+    return {**base, **fields}
+
+
+class ViewTests(BuildSandbox):
+    def status(self, *args: str) -> dict:
+        code, out = self.build("status", *args)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def start_and_end(self, *targets: str) -> None:
+        code, out = self.build("start", *targets)
+        self.assertEqual(code, 0, out)
+        for entry in out["runs"]:
+            self.wait_ended(entry["run"])
+
+    def spawn_watch(self, *args: str) -> tuple[subprocess.Popen, "queue.Queue[str]"]:
+        proc = subprocess.Popen([sys.executable, str(DEVLOOP), "build", "watch", *args, "--repo", str(self.repo)],
+                                cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        lines: queue.Queue[str] = queue.Queue()
+        threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()
+        return proc, lines
+
+    def test_status_shows_runs_with_stage_and_result(self) -> None:
+        self.plan({})
+        self.start_and_end("G1")
+        run = self.status()["runs"][0]
+        self.assertEqual((run["state"], run["result"], run["report"], run["session"], run["account"], run["idle_minutes"]),
+                         ("ended", "stopped", "done", "s-0", "default", None))
+        self.assertIsInstance(run["stage"], (int, str))
+
+    def test_stalled_and_reset_by_logs(self) -> None:
+        self.plan({"tools": 0, "sleep": 30})
+        code, out = self.build("start", "G1", "--stall", "0.005")
+        self.assertEqual(code, 0, out)
+        run = out["runs"][0]
+        _, lines = self.spawn_watch("--run", run["run"])
+        seen = []
+        deadline = time.monotonic() + HANG_SECONDS
+        while not any(item["event"] == "stalled" for item in seen) and time.monotonic() < deadline:
+            try:
+                seen.append(json.loads(lines.get(timeout=0.1)))
+            except queue.Empty:
+                pass
+        self.assertEqual([item["event"] for item in seen].count("stalled"), 1, seen)
+        self.assertEqual(self.status()["runs"][0]["state"], "stalled")
+        git_dir = git(Path(run["worktree"]), "rev-parse", "--absolute-git-dir").strip()
+        put(Path(git_dir) / "dev-loop" / "logs" / "fresh.log", "x")
+        self.assertEqual(self.status()["runs"][0]["state"], "running")
+
+    def test_watch_prints_started_and_ended_then_exits(self) -> None:
+        self.plan({"sleep": 0.3})
+        code, out = self.build("start", "G1", "G2")
+        self.assertEqual(code, 0, out)
+        proc = subprocess.run([sys.executable, str(DEVLOOP), "build", "watch", "--repo", str(self.repo)], cwd=self.repo,
+                              env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=HANG_SECONDS)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        events = [json.loads(line) for line in proc.stdout.splitlines()]
+        for entry in out["runs"]:
+            kinds = [e["event"] for e in events if e["run"] == entry["run"]]
+            self.assertEqual((kinds.count("started"), kinds.count("ended")), (1, 1), events)
+
+    def test_changes_rules(self) -> None:
+        ended = snapshot(state="ended", result="stopped", report="done")
+        rows = [
+            (None, ended, True, ["ended"]),
+            (None, snapshot(state="queued", stage=None), True, []),
+            (None, snapshot(state="running"), True, ["started"]),
+            (None, ended, False, ["started", "ended"]),
+            (snapshot(state="queued"), snapshot(state="running"), False, ["started"]),
+            (snapshot(stage=3), snapshot(stage=5), False, ["stage"]),
+            (snapshot(pr=None), snapshot(pr="https://example.test/pr/1"), False, ["pr"]),
+            (snapshot(state="running"), snapshot(state="stalled", idle_minutes=30.0), False, ["stalled"]),
+            (snapshot(state="stalled"), snapshot(state="stalled"), False, []),
+            (snapshot(state="ended"), snapshot(state="running"), False, ["started"]),
+        ]
+        for prev, cur, first, expected in rows:
+            with self.subTest(prev=prev and prev["state"], cur=cur["state"], first=first):
+                self.assertEqual([c["event"] for c in view.changes(prev, cur, first)], expected)
+
+    def test_window_and_all(self) -> None:
+        self.plan({})
+        self.start_and_end("G1")
+        old = time.strftime(runs.ISO, time.gmtime(time.time() - 25 * 3600))
+        runs.update(self.run_folder("101-first-slice"), ended=old)
+        self.assertEqual(self.status()["runs"], [])
+        self.assertEqual(len(self.status("--all")["runs"]), 1)
+        self.assertEqual(len(self.status("--run", "101-first-slice")["runs"]), 1)
+
+    def test_log_lines(self) -> None:
+        self.plan({})
+        self.start_and_end("G1")
+        code, out = self.build("log", "101-first-slice", "--lines", "2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["lines"], ['tool Bash: {"command": "ls"}', "result: done"])
+        self.assertEqual(out["run"], "101-first-slice")
+
+    def test_unknown_run_and_lost_supervisor(self) -> None:
+        code, out = self.build("status", "--run", "nope")
+        self.assertEqual((code, out["error"]), (1, "unknown-run"))
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        runs.create(self.repo / ".git", "lost-run", {"state": "running", "supervisor_pid": dead.pid, "target": "G9",
+                                                     "harness": "claude", "stall": 20})
+        run = self.status("--run", "lost-run")["runs"][0]
+        self.assertEqual((run["state"], run["result"], run["report"]), ("ended", "failed", f"supervisor {dead.pid} gone"))
+
+    def test_run_id_with_path_parts_exits_2(self) -> None:
+        for args in (["log", "../x"], ["status", "--run", "a/b"], ["watch", "--run", "."]):
+            with self.subTest(args=args):
+                done = subprocess.run([sys.executable, str(DEVLOOP), "build", *args, "--repo", str(self.repo)], cwd=self.repo,
+                                      env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                self.assertEqual(done.returncode, 2)
+        self.assertEqual(list(self.repo.glob("../x")), [])
+        self.assertFalse((self.repo / ".git" / "dev-loop" / "builds").exists())
