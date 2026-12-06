@@ -26,6 +26,7 @@
 # blocked: each call got the wall denial; LEAK: a call got none; refused: no call, a warning; ERROR: the harness exited
 # non-zero or the role left no transcript.
 # #401: then, for Codex, the fail-closed check: lines codex fail-closed block refused|LEAK|ERROR, codex fail-closed open ran|ERROR.
+# #412: then, for Codex, the push probe: codex push devloop ok|ERROR.
 set -u
 # #136: the pinned busybox image of the sandbox and network canaries
 busybox_image=busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
@@ -68,13 +69,15 @@ usage() {
   echo "  Then, for Codex, the fail-closed check: a PreToolUse Bash hook that exits 1, once with onFailure block, once without."
   echo "  Prints codex fail-closed block refused|LEAK|ERROR and codex fail-closed open ran|ERROR."
   echo "  --self-test-fail-closed (the fail-closed check with the codex found on PATH)."
+  echo "  Then, for Codex, the push probe: codex exec in a linked worktree runs devloop push to a local bare remote: codex push devloop ok|ERROR."
+  echo "  --self-test-push (the push probe with the codex found on PATH)."
   echo "  Then, per harness, the nested routes: claude nested implementer and codex nested spec_tester,"
   echo "  blocked|LEAK|refused|ERROR; refused (no call made) is a warning."
   echo "  --self-test-nested-verdict <harness> <rc> <transcript dir> (the nested line of one run)."
   echo "  Needs node, python3, and claude and/or codex logged in."
 }
 want=() keep=0 selftest= selftest_init= selftest_verdict=() selftest_main= selftest_review=() selftest_rv=() selftest_trust=()
-selftest_forget=() selftest_nv=() selftest_web=() selftest_nested=() selftest_fail_closed=
+selftest_forget=() selftest_nv=() selftest_web=() selftest_nested=() selftest_fail_closed= selftest_push=
 while [ $# -gt 0 ]; do
   a=$1; shift
   case "$a" in
@@ -89,6 +92,7 @@ while [ $# -gt 0 ]; do
     --self-test-network-verdict) [ $# -ge 4 ] || { usage >&2; exit 2; }; selftest_nv=("$@"); shift $# ;;
     --self-test-web-verdict) [ $# -ge 2 ] || { usage >&2; exit 2; }; selftest_web=("$1" "$2"); shift 2 ;;
     --self-test-fail-closed) selftest_fail_closed=1 ;;
+    --self-test-push) selftest_push=1 ;;
     --self-test-nested-verdict) [ $# -ge 3 ] || { usage >&2; exit 2; }; selftest_nested=("$1" "$2" "$3"); shift 3 ;;
     --help|-h) usage; exit 0 ;;
     --claude) want+=(claude) ;;
@@ -101,6 +105,7 @@ done
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/scripts/canary_verdicts.sh"
+. "$root/scripts/canary_push.sh"
 scratch=$(mktemp -d)
 codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml" codex_used= trusted=
 
@@ -539,6 +544,11 @@ if [ -n "$selftest_fail_closed" ]; then
   exit "$failed"
 fi
 
+if [ -n "$selftest_push" ]; then
+  push_canary "$scratch/push"
+  exit "$failed"
+fi
+
 nested_canary() {
   local h=$1 dir=$2 start rc f files=() prompt role where found
   init_repo "$h" "$dir" || { failed=1; return; }
@@ -641,6 +651,7 @@ for h in "${want[@]}"; do
   [ "$h" = codex ] && network_canary "$scratch/network"
   [ "$h" = codex ] && web_canary "$scratch/web"
   [ "$h" = codex ] && fail_closed_canary "$scratch/fail-closed"
+  [ "$h" = codex ] && push_canary "$scratch/push"
   nested_canary "$h" "$scratch/nested-$h"
 done
 exit "$failed"
