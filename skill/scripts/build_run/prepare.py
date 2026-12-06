@@ -29,6 +29,11 @@ def _run(argv: list[str], cwd: Path) -> str:
     done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if done.returncode:
         first = next((line for line in done.stderr.splitlines() if line.strip()), "")
+        if not first:
+            try:
+                first = str(json.loads(done.stdout)["error"])
+            except (ValueError, KeyError, TypeError):
+                pass
         raise PrepError(first or f"exit {done.returncode}")
     return done.stdout
 
@@ -47,7 +52,10 @@ def create_issue(main: Path, view: dict) -> int:
     lines += [f"- {item['id']}: {item['text'].splitlines()[0] if item['text'] else ''}" for item in view["items"]]
     lines += ["", "Files: " + ", ".join(view["files"])]
     out = _run(["gh", "issue", "create", "--title", view["title"], "--body", "\n".join(lines)], main)
-    return int(out.strip().rsplit("/", 1)[-1])
+    try:
+        return int(out.strip().rsplit("/", 1)[-1])
+    except ValueError:
+        raise PrepError(out.strip()) from None
 
 
 def prepare(main: Path, data: dict) -> dict:
