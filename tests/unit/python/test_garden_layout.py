@@ -80,6 +80,9 @@ class GardenLayoutTests(unittest.TestCase):
         self.assertIn("`/garden G1` (Codex `$garden G1`)", text)
         self.assertIn("### G1\n- a (encode, P2): b", text)
 
+    def test_cell_keeps_one_line(self) -> None:
+        self.assertEqual(layout.cell("a\n b\t|c\r\n"), "a b \\|c")
+
     def test_render_escapes_pipes(self) -> None:
         state, items = world([sl("G1", ["a"], ["a|b.py"], title="a | b")], {"a": "P1"}, body="a | b")
         text = layout.render(state, items, layout.plan(state, items))

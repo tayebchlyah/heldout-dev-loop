@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 from autonomy import write_atomic
-from garden_plan import model
+from garden_plan import layout, model
 from notes_path import NotesPathError, resolve
 from release import project_note
 from retro import LOG, cells
@@ -56,21 +56,43 @@ def read(path: Path) -> str | None:
     return None
 
 
+def _strings(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(x, str) for x in value)
+
+
+def _shaped(state: object) -> bool:
+    if not isinstance(state, dict):
+        return False
+    named, listed = state.get("items"), state.get("slices")
+    return (
+        isinstance(state.get("next"), int)
+        and isinstance(named, dict)
+        and all(isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("verdict", "tier", "reason")) for e in named.values())
+        and isinstance(listed, list)
+        and all(
+            isinstance(s, dict)
+            and all(isinstance(s.get(k), str) for k in ("id", "title", "track", "status"))
+            and all(_strings(s.get(k)) for k in ("items", "files", "depends_on"))
+            for s in listed
+        )
+    )
+
+
 def load_state(notes: Path) -> dict:
-    text = read(notes / PLAN_JSON)
+    try:
+        text = read(notes / PLAN_JSON)
+        state = None if text is None else json.loads(text)
+    except ValueError:
+        raise Fail({"error": "bad-state"}) from None
     if text is None:
         return model.empty()
-    try:
-        state = json.loads(text)
-    except ValueError:
-        state = None
-    if not isinstance(state, dict):
+    if not _shaped(state):
         raise Fail({"error": "bad-state"})
     return state
 
 
 def log_row(day: str, item: str, verdict: str, check: str = "", proof: str = "") -> str:
-    return "|" + "".join(f" {c} |" if c else " |" for c in (x.replace("|", "\\|") for x in (day, item, verdict, check, proof)))
+    return "|" + "".join(f" {c} |" if c else " |" for c in (layout.cell(x) for x in (day, item, verdict, check, proof)))
 
 
 def append_rows(log: str | None, rows: list[str]) -> str:

@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -18,6 +21,7 @@ sys.path.insert(0, str(HERE))
 from support import ROOT  # noqa: E402
 
 import retro  # noqa: E402
+from garden_plan import cli as garden_cli, model, store  # noqa: E402
 
 DEVLOOP = ROOT / "skill" / "scripts" / "devloop.py"
 TODAY = date.today().isoformat()
@@ -175,6 +179,51 @@ class GardenPlanCliTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertTrue(out["error"].startswith("bad input: "))
         self.assertEqual(self.cli("write", "--in", str(self.input([])))[0], 2)
+
+    def test_misshapen_input_exits_2(self) -> None:
+        good = {"key": "new-a", "title": "t", "items": [], "files": ["a"], "depends_on": [], "track": "S"}
+        entry = {"verdict": "keep", "tier": "P1", "reason": "r"}
+        bad = [
+            {"items": {}, "slices": [{**good, "key": 1}]},
+            {"items": {}, "slices": [{**good, "items": [{}]}]},
+            {"items": {}, "slices": [{**good, "title": None}]},
+            {"items": {}, "slices": [{**good, "track": 3}]},
+            {"items": {}, "slices": [{**good, "files": [1]}]},
+            {"items": {"a": {**entry, "verdict": 5}}, "slices": []},
+            {"items": {"a": {**entry, "tier": ["P1"]}}, "slices": []},
+            {"items": {"a": {**entry, "reason": None}}, "slices": []},
+        ]
+        for data in bad:
+            with self.subTest(data=data):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = garden_cli.cmd_write(argparse.Namespace(repo=str(self.repo), input=str(self.input(data))))
+                self.assertEqual(code, 2)
+                self.assertTrue(json.loads(out.getvalue())["error"].startswith("bad input: "))
+
+    def test_misshapen_state_is_bad_state(self) -> None:
+        shaped = model.empty()
+        slice_ = {"id": "G1", "title": "t", "items": [], "files": [], "depends_on": [], "track": "S", "status": "todo"}
+        bad = [
+            b"{}", b"\xff", b"[]",
+            json.dumps({**shaped, "slices": {}}).encode(),
+            json.dumps({**shaped, "slices": [{}]}).encode(),
+            json.dumps({**shaped, "slices": [{**slice_, "items": "x"}]}).encode(),
+            json.dumps({**shaped, "items": {"a": {}}}).encode(),
+            json.dumps({**shaped, "next": "1"}).encode(),
+        ]
+        for raw in bad:
+            with self.subTest(raw=raw):
+                self.state.write_bytes(raw)
+                with self.assertRaises(store.Fail) as caught:
+                    store.load_state(self.notes)
+                self.assertEqual(caught.exception.payload, {"error": "bad-state"})
+        self.state.write_text(json.dumps({**shaped, "slices": [slice_]}))
+        self.assertEqual(store.load_state(self.notes)["slices"], [slice_])
+
+    def test_log_row_cells_stay_on_one_line(self) -> None:
+        row = store.log_row("2026-12-06", "g-1: a\nb | c\r\n  d", "drop", "x\ty", "")
+        self.assertEqual(row, "| 2026-12-06 | g-1: a b \\| c d | drop | x y | |")
 
     def test_log_row_with_pipe_keeps_review_due_null(self) -> None:
         self.note.write_text("## Gardener\n\n- a | b\n")

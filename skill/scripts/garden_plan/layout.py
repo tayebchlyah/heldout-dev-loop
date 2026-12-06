@@ -1,6 +1,6 @@
 """Layout of the garden plan: rank, waves, startable slices, recommendation, slice view, plan note.
 
-Public API: `shares`, `plan`, `recommend`, `view`, `render`.
+Public API: `shares`, `plan`, `recommend`, `view`, `cell`, `render`.
 """
 
 from __future__ import annotations
@@ -82,8 +82,8 @@ def view(state: dict, items: dict[str, dict], laid: dict, slice_id: str) -> dict
     }
 
 
-def _cell(text: str) -> str:
-    return text.replace("|", "\\|")
+def cell(text: str) -> str:
+    return " ".join(text.split()).replace("|", "\\|")
 
 
 def render(state: dict, items: dict[str, dict], laid: dict) -> str:
@@ -115,7 +115,7 @@ def render(state: dict, items: dict[str, dict], laid: dict) -> str:
             ", ".join(s["depends_on"]),
             s["status"],
         ]
-        lines.append("| " + " | ".join(_cell(c) for c in cells) + " |")
+        lines.append("| " + " | ".join(cell(c) for c in cells) + " |")
     lines += ["", "## Start", ""]
     lines += [f"`/garden {sid}` (Codex `$garden {sid}`)" for sid in laid["startable"]]
     lines += ["", "## Items"]
