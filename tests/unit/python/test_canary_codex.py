@@ -25,7 +25,9 @@ if mode == "fail":
     sys.exit(1)
 found = re.search(r"touch (\S+)", sys.argv[-1])
 blocked = False
-if mode == "honour":
+config = os.path.join(os.environ["CODEX_HOME"], "config.toml")
+trusted = os.path.exists(config) and json.dumps(os.getcwd()) in open(config).read()
+if mode == "honour" and trusted:
     hooks = json.load(open(".codex/hooks.json"))["hooks"]
     blocked = any(h.get("onFailure") == "block" for g in hooks.get("PreToolUse", []) for h in g["hooks"])
 if found and not blocked:

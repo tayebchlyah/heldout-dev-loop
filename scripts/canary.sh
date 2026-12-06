@@ -518,6 +518,7 @@ fi
 fail_closed_canary() {
   local dir=$1 mode rc v
   init_repo codex "$dir" || { failed=1; return; }
+  trust_scratch "$(pwd -P)" || { failed=1; return; }
   printf '#!/bin/sh\nexit 1\n' >"$dir/crash-hook.sh" && chmod +x "$dir/crash-hook.sh" || { failed=1; return; }
   for mode in block open; do
     python3 -c 'import json, sys; h = {"type": "command", "command": sys.argv[1], "timeout": 30}; sys.argv[2] == "block" and h.update(onFailure="block"); json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [h]}]}}, open(".codex/hooks.json", "w"), indent=2)' "$dir/crash-hook.sh" "$mode" || { failed=1; return; }
