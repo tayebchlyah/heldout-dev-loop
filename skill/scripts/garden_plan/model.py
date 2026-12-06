@@ -61,7 +61,7 @@ def _check(state: dict, judgment: dict, items: list[dict]) -> dict | None:
     missing = [i for i in inbox if i not in locked_items and i not in named and (i not in state["items"] or i in removed_items)]
     if missing:
         return {"error": "untriaged", "ids": missing}
-    unknown = _dedupe([i for i in [*named, *(i for s in listed for i in s["items"])] if i not in inbox])
+    unknown = _dedupe([i for i in [*named, *(i for s in listed for i in s["items"])] if i not in inbox and i not in locked_items])
     if unknown:
         return {"error": "unknown-item", "ids": unknown}
     for s in listed:
@@ -129,6 +129,10 @@ def apply(state: dict, judgment: dict, items: list[dict]) -> tuple[dict | None, 
         if entry is not None:
             new["items"][item["id"]] = {k: entry[k] for k in ("verdict", "tier", "reason")}
     locked = [s for s in new["slices"] if frozen(s)]
+    for s in locked:
+        for i in s["items"]:
+            if i in state["items"]:
+                new["items"].setdefault(i, state["items"][i])
     locked_ids = {s["id"] for s in locked}
     todo = [s for s in judgment.get("slices", []) if s["key"] not in locked_ids]
     ids: dict[str, str] = {}

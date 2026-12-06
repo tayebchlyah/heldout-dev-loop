@@ -50,8 +50,8 @@
   devloop.py metrics [--repo PATH] [--feature SLUG] [--write]
                                                       the token cost of each stage of a feature, its row in Feature Metrics.md
   devloop.py sessions --since DAYS [--repo PATH]       the Claude Code and Codex sessions of the repo, for retro
-  devloop.py garden-plan items | write --in FILE | slice ID [--status TEXT] [--repo PATH]
-                                                      the weekly garden plan: read the inbox, write the judgment, claim a slice
+  devloop.py garden-plan items | write --in FILE | slice ID [--status TEXT] | sync [--repo PATH]
+                                                      the weekly garden plan: read the inbox, write the judgment, claim a slice, book the merged PRs
   devloop.py decide --kind decision|discovery --what T --why T --evidence T [--result T] [--risk] [--feature SLUG] [--repo PATH]
                                                       append one row to the decision log
   devloop.py pause [--event] [--intent T] [--verified T] [--open T] [--next T] [--agent ID=TASK ...] [--run LOG ...] [--feature SLUG] [--repo PATH]
@@ -526,6 +526,9 @@ def main() -> int:
     slice_.add_argument("--status")
     slice_.add_argument("--repo", default=".")
     slice_.set_defaults(run=("garden_plan.cli", "cmd_slice"))
+    sync = garden.add_parser("sync")
+    sync.add_argument("--repo", default=".")
+    sync.set_defaults(run=("garden_plan.sync", "cmd_sync"))
 
     decide = commands.add_parser("decide")
     decide.add_argument("--kind", choices=["decision", "discovery"], required=True)

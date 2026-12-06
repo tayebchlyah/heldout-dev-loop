@@ -1,6 +1,6 @@
 """`devloop.py garden-plan items`, `write` and `slice`: the weekly plan of the `## Gardener` and `## Deferred` items.
 
-Public API: `cmd_items`, `cmd_write`, `cmd_slice`. Contract: `reference/cli/garden-plan.md`.
+Public API: `cmd_items`, `cmd_write`, `cmd_slice`, `locked`, `load`, `run`. Contract: `reference/cli/garden-plan.md`.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ ENTRY_KEYS = {"verdict", "tier", "reason"}
 
 
 @contextmanager
-def _locked(repo: Path) -> Iterator[None]:
+def locked(repo: Path) -> Iterator[None]:
     with open(note_lock(repo), "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         yield
@@ -53,7 +53,7 @@ def _read_input(path: str) -> tuple[dict | None, str | None]:
     return (None, problem) if problem else (data, None)
 
 
-def _load(repo: Path) -> tuple[Path, Path, str, dict, dict, dict]:
+def load(repo: Path) -> tuple[Path, Path, str, dict, dict, dict]:
     notes, note = store.locate(repo)
     text = store.read(note) or ""
     state = store.load_state(notes)
@@ -61,7 +61,7 @@ def _load(repo: Path) -> tuple[Path, Path, str, dict, dict, dict]:
     return notes, note, text, state, parsed, {i["id"]: i for i in parsed["items"]}
 
 
-def _run(args: argparse.Namespace, body: Callable[[Path, argparse.Namespace], tuple[dict, int]]) -> int:
+def run(args: argparse.Namespace, body: Callable[[Path, argparse.Namespace], tuple[dict, int]]) -> int:
     from devloop import emit
 
     try:
@@ -72,7 +72,7 @@ def _run(args: argparse.Namespace, body: Callable[[Path, argparse.Namespace], tu
 
 
 def _items(repo: Path, args: argparse.Namespace) -> tuple[dict, int]:
-    _, _, _, state, parsed, by_id = _load(repo)
+    _, _, _, state, parsed, by_id = load(repo)
     slice_of = {i: s["id"] for s in state["slices"] for i in s["items"]}
     listed = []
     for item in parsed["items"]:
@@ -95,8 +95,8 @@ def _write(repo: Path, args: argparse.Namespace) -> tuple[dict, int]:
     judgment, problem = _read_input(args.input)
     if problem:
         return {"error": f"bad input: {problem}"}, 2
-    with _locked(repo):
-        notes, note, text, state, parsed, by_id = _load(repo)
+    with locked(repo):
+        notes, note, text, state, parsed, by_id = load(repo)
         new, error = model.apply(state, judgment, parsed["items"])
         if error:
             raise Fail(error)
@@ -131,8 +131,8 @@ def _write(repo: Path, args: argparse.Namespace) -> tuple[dict, int]:
 
 
 def _slice(repo: Path, args: argparse.Namespace) -> tuple[dict, int]:
-    with _locked(repo) if args.status is not None else nullcontext():
-        notes, note, _, state, _, by_id = _load(repo)
+    with locked(repo) if args.status is not None else nullcontext():
+        notes, note, _, state, _, by_id = load(repo)
         if not any(s["id"] == args.id for s in state["slices"]):
             raise Fail({"error": "unknown-slice"})
         if args.status is not None:
@@ -146,12 +146,12 @@ def _slice(repo: Path, args: argparse.Namespace) -> tuple[dict, int]:
 
 
 def cmd_items(args: argparse.Namespace) -> int:
-    return _run(args, _items)
+    return run(args, _items)
 
 
 def cmd_write(args: argparse.Namespace) -> int:
-    return _run(args, _write)
+    return run(args, _write)
 
 
 def cmd_slice(args: argparse.Namespace) -> int:
-    return _run(args, _slice)
+    return run(args, _slice)

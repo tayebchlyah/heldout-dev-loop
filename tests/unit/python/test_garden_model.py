@@ -89,6 +89,13 @@ class GardenModelTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(same["slices"], state["slices"])
 
+    def test_frozen_item_cut_from_note_keeps_entry(self) -> None:
+        state, _ = model.apply(model.empty(), {"items": {"g-1": entry(), "g-2": entry()}, "slices": [sl("new-a", ["g-1", "g-2"])]}, inbox("g-1", "g-2"))
+        model.set_status(state, "G1", PR)
+        again, error = model.apply(state, {"items": {}, "slices": [sl("G1", ["g-1", "g-2"])]}, inbox("g-2"))
+        self.assertIsNone(error)
+        self.assertEqual(again["items"], state["items"])
+
     def test_set_status(self) -> None:
         state, _ = model.apply(model.empty(), {"items": {"g-1": entry()}, "slices": [sl("new-a", ["g-1"])]}, inbox("g-1"))
         self.assertIsNone(model.set_status(state, "G1", "in progress"))
