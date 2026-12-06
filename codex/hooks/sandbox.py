@@ -192,11 +192,11 @@ def main():
         trusted, feature = (Path(x).resolve(strict=True) for x in sys.argv[1:3])
         codex = shutil.which('codex')
         if not codex:
-            raise ValueError('codex-cli is unavailable; require 0.166.0 or later')
+            raise ValueError('codex-cli is unavailable; require 0.173.0 or later')
         version = subprocess.run([codex, '--version'], capture_output=True, text=True, check=True)
         found = re.search(r'codex-cli (\d+)\.(\d+)\.(\d+)', version.stdout)
-        if not found or tuple(map(int, found.groups())) < (0, 166, 0):
-            raise ValueError('require codex-cli 0.166.0 or later')
+        if not found or tuple(map(int, found.groups())) < (0, 173, 0):
+            raise ValueError('require codex-cli 0.173.0 or later')
         profile, own, requirements = trusted_profile(codex, trusted)
         network = without_nulls(profile.get('network') or {})
         if not isinstance(network, dict):

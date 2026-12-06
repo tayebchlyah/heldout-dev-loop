@@ -360,7 +360,7 @@ def check_gate_guard(repo: Path) -> list[str]:
 
 MIN_VERSIONS = {
     "claude": ((2, 1, 295), "Claude Code {found} is older than 2.1.295 (onFailure needs it). Update Claude Code."),
-    "codex": ((0, 166, 0), "codex-cli {found} is older than 0.166.0 (native hook sandbox needs it). Update Codex."),
+    "codex": ((0, 173, 0), "codex-cli {found} is older than 0.173.0 (onFailure needs it). Update Codex."),
     "git": ((2, 45, 0), "git {found} does not honour GIT_NO_LAZY_FETCH (needs 2.45.0, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1 or later on its line). Update git."),
 }
 BACKPORT = {39: 4, 40: 2, 41: 1, 42: 2, 43: 4, 44: 1}

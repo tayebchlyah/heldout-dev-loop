@@ -588,11 +588,11 @@ class ProjectSetupCheckerTests(unittest.TestCase):
 
     def test_codex_older_than_the_minimum_fails(self) -> None:
         self.init("codex")
-        for found, ok in [("0.166.0", True), ("0.99.9", False)]:
+        for found, ok in [("0.173.0", True), ("0.172.0", False)]:
             with self.subTest(found=found):
                 self.versions = {"codex": f"codex-cli {found}"}
                 result = self.run_checker("codex")
-                line = f"- codex-cli {found} is older than 0.166.0 (native hook sandbox needs it). Update Codex.\n"
+                line = f"- codex-cli {found} is older than 0.173.0 (onFailure needs it). Update Codex.\n"
                 self.assertEqual(line in result.stdout, not ok, result.stdout)
 
     def test_old_git_fails_for_both_harnesses(self) -> None:
