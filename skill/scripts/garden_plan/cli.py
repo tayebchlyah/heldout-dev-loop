@@ -89,9 +89,11 @@ def _items(repo: Path, args: argparse.Namespace) -> tuple[dict, int]:
             "text": item["text"], "prefix": item["prefix"], "known": known,
         })
     laid = layout.plan(state, by_id)
+    fresh = sum(1 for i in listed if i["known"] is None)
     return {
         "items": listed,
-        "new": sum(1 for i in listed if i["known"] is None),
+        "new": fresh,
+        "recommend": layout.recommend(laid["startable"], fresh, {s["id"]: s["track"] for s in state["slices"]}),
         "fix_rulings": parsed["fix_rulings"],
         "plan": [layout.view(state, by_id, laid, sid) for sid in laid["order"]],
     }, 0
@@ -132,7 +134,7 @@ def _write(repo: Path, args: argparse.Namespace) -> tuple[dict, int]:
         "slices": [layout.view(new, by_id, laid, sid) for sid in laid["order"]],
         "waves": laid["count"],
         "startable": laid["startable"],
-        "recommend": layout.recommend(laid["startable"], fresh),
+        "recommend": layout.recommend(laid["startable"], fresh, {s["id"]: s["track"] for s in new["slices"]}),
     }, 0
 
 
