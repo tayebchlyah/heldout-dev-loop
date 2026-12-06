@@ -24,8 +24,12 @@ class DevloopPushHookTests(GuardRepo, unittest.TestCase):
 
     def test_lease_spellings_are_denied_to_a_subagent(self) -> None:
         for command in ("python3 skill/scripts/devloop.py push --lease", f"{KIT} push --repo . --lease",
-                        f"{KIT} push --le", f"cd /tmp && {KIT} push --lease", f"{KIT} push --lease 2>&1 | tail -5",
-                        f'sh -c "{KIT} push --lease"', "python3 -I .agents/skills/dev-loop/scripts/devloop.py push --lease", f'{KIT} push --lease "'):
+                        f"{KIT} push --le", "python3 -I .agents/skills/dev-loop/scripts/devloop.py push --lease"):
+            self.assert_decision(command, "deny", agent_id="a1")
+
+    def test_wrapped_lease_pushes_are_denied_to_a_subagent(self) -> None:
+        for command in (f"cd /tmp && {KIT} push --lease", f"{KIT} push --lease 2>&1 | tail -5",
+                        f'sh -c "{KIT} push --lease"', f'{KIT} push --lease "'):
             self.assert_decision(command, "deny", agent_id="a1")
 
     def test_the_main_session_lease_push_passes(self) -> None:

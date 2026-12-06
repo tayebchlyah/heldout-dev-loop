@@ -118,8 +118,7 @@ class PushTests(Sandbox):
     def test_lease_refuses_a_fetched_remote_commit_it_does_not_include(self) -> None:
         self.lease_after_a_remote_commit(fetch=True)
 
-    def test_non_feature_branches_are_refused(self) -> None:
-        cases = [("main", "main"), ("master", "master"), ("topic", "topic"), (None, None)]
+    def assert_not_feature(self, cases: list[tuple[str | None, str | None]]) -> None:
         for start, expected in cases:
             git(self.repo, "checkout", "-q", "main")
             if start is None:
@@ -129,6 +128,12 @@ class PushTests(Sandbox):
             for args in ((), ("--lease",)):
                 with self.subTest(branch=start, args=args):
                     self.assert_refused(args, "not-a-feature-branch", expected)
+
+    def test_main_and_master_are_refused(self) -> None:
+        self.assert_not_feature([("main", "main"), ("master", "master")])
+
+    def test_a_plain_name_and_a_detached_head_are_refused(self) -> None:
+        self.assert_not_feature([("topic", "topic"), (None, None)])
 
     def test_lease_needs_a_matching_upstream(self) -> None:
         self.branch("fix/a")
