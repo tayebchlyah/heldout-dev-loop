@@ -1,7 +1,8 @@
 """Supervisor of one `devloop build` run (`build _supervise <run>`): preparation of a queued run, the headless child and
 its stream events, timeout and nudge, the result, then the pause note or the cleanup, then the queue.
 
-Public API: `POLL_SECONDS`, `PR_POLL_SECONDS`, `STOP_GRACE_SECONDS`, `result_of`, `cmd_supervise`.
+Public API: `POLL_SECONDS`, `PR_POLL_SECONDS`, `STOP_GRACE_SECONDS`, `READER_GRACE_SECONDS`, `READ_TICK_SECONDS`,
+`result_of`, `cmd_supervise`.
 """
 
 from __future__ import annotations
@@ -9,13 +10,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
-from typing import Callable
+from typing import IO, Callable
 
 import autonomy
 from build_run import child, events, prepare, queue, runs
@@ -24,6 +27,8 @@ from status import feature_slug
 POLL_SECONDS = 0.5
 PR_POLL_SECONDS = 60
 STOP_GRACE_SECONDS = 60
+READER_GRACE_SECONDS = 2
+READ_TICK_SECONDS = 0.1
 DEVLOOP = Path(__file__).resolve().parent.parent / "devloop.py"
 
 
@@ -136,38 +141,53 @@ class _Supervisor:
             return self.same(harness, message, data, worktree, session)
         return self.fresh(harness, child.continue_prompt(harness, message), data, worktree)
 
-    def read_events(self, proc: subprocess.Popen, known: list[str | None]) -> None:
+    def record(self, out: IO[str], line: bytes, known: list[str | None]) -> None:
+        text = line.decode(errors="replace")
+        if not text.strip():
+            return
+        record = events.stamp(text, time.time())
+        out.write(record)
+        out.flush()
+        session = events.session_of(json.loads(record)["e"])
+        if session and session != known[0]:
+            known[0] = session
+            self.save(session=session)
+
+    def read_events(self, proc: subprocess.Popen, known: list[str | None], stop: threading.Event) -> None:
+        source, rest = proc.stdout.fileno(), b""
         fd = os.open(self.folder / "events.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "a") as out:
-            for line in proc.stdout:
-                if not line.strip():
+            while not stop.is_set():
+                if not select.select([source], [], [], READ_TICK_SECONDS)[0]:
                     continue
-                record = events.stamp(line, time.time())
-                out.write(record)
-                out.flush()
-                session = events.session_of(json.loads(record)["e"])
-                if session and session != known[0]:
-                    known[0] = session
-                    self.save(session=session)
+                chunk = os.read(source, 65536)
+                if not chunk:
+                    break
+                *lines, rest = (rest + chunk).split(b"\n")
+                for line in lines:
+                    self.record(out, line, known)
+            self.record(out, rest, known)
 
-    def start_child(self, argv: list[str], worktree: Path, known: list[str | None]) -> tuple[subprocess.Popen, threading.Thread]:
+    def start_child(self, argv: list[str], worktree: Path, known: list[str | None]) -> tuple[subprocess.Popen, threading.Thread, threading.Event]:
         err = os.open(self.folder / "stderr.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
             proc = subprocess.Popen(argv, cwd=worktree, env=dict(os.environ), stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=err, text=True)
+                                    stdout=subprocess.PIPE, stderr=err)
         finally:
             os.close(err)
-        reader = threading.Thread(target=self.read_events, args=(proc, known), daemon=True)
+        stop = threading.Event()
+        reader = threading.Thread(target=self.read_events, args=(proc, known, stop), daemon=True)
         reader.start()
         stamp = runs.now_iso()
         with self.guard, runs.locked(self.common):
             current = runs.read(self.folder) or {}
             runs.update(self.folder, child_pid=proc.pid, child_started=stamp, state="running",
                         started=current.get("started") or stamp)
-        return proc, reader
+        return proc, reader, stop
 
     def wait(self, proc: subprocess.Popen, timeout: float | None, first_start: float, poll_pr: Callable[[], None]) -> bool:
-        timed_out, sigint_at, termed, last_pr = False, None, False, time.monotonic()
+        escalation = [signal.SIGINT, signal.SIGTERM, signal.SIGKILL]
+        timed_out, signalled_at, last_pr = False, 0.0, time.monotonic()
         while True:
             try:
                 proc.wait(timeout=POLL_SECONDS)
@@ -175,12 +195,11 @@ class _Supervisor:
             except subprocess.TimeoutExpired:
                 pass
             now = time.monotonic()
-            if timeout is not None and sigint_at is None and now - first_start > timeout * 60:
-                timed_out, sigint_at = True, now
-                proc.send_signal(signal.SIGINT)
-            elif sigint_at is not None and not termed and now - sigint_at > STOP_GRACE_SECONDS:
-                termed = True
-                proc.terminate()
+            due = (not timed_out and timeout is not None and now - first_start > timeout * 60) or (
+                timed_out and escalation and now - signalled_at > STOP_GRACE_SECONDS)
+            if due:
+                timed_out, signalled_at = True, now
+                proc.send_signal(escalation.pop(0))
             if now - last_pr >= PR_POLL_SECONDS:
                 last_pr = now
                 poll_pr()
@@ -198,19 +217,23 @@ class _Supervisor:
         while launch is not None:
             argv, harness = launch
             try:
-                proc, reader = self.start_child(argv, worktree, known)
+                proc, reader, stop = self.start_child(argv, worktree, known)
             except OSError as exc:
                 print(f"child start failed: {exc}", file=sys.stderr)
                 return None, timed_out, harness
             first_start = first_start if first_start is not None else time.monotonic()
             timed_out = self.wait(proc, data.get("timeout"), first_start, lambda: self.poll_pr(branch))
+            reader.join(READER_GRACE_SECONDS)
+            stop.set()
             reader.join()
+            proc.stdout.close()
             exit_code, launch = proc.returncode, None
             nudge = self.folder / "nudge.json"
-            if nudge.exists() and not self.cancelled and not timed_out:
-                message = json.loads(nudge.read_text())["message"]
+            if nudge.exists():
+                text = nudge.read_text()
                 nudge.unlink()
-                launch = self.nudge_argv(message, data, worktree, harness), harness
+                if not self.cancelled and not timed_out:
+                    launch = self.nudge_argv(json.loads(text)["message"], data, worktree, harness), harness
         return exit_code, timed_out, harness
 
     def end(self, worktree: Path, branch: str, exit_code: int | None, timed_out: bool, harness: str) -> str:
@@ -229,6 +252,20 @@ class _Supervisor:
                      "--next", f"devloop build resume {self.run}", cwd=worktree)
         return result
 
+    def life(self) -> str:
+        with runs.locked(self.common):
+            data = runs.read(self.folder) or {}
+            if not data.get("worktree"):
+                try:
+                    data = runs.update(self.folder, **prepare.prepare(self.main, data))
+                except prepare.PrepError as exc:
+                    runs.update(self.folder, state="ended", ended=runs.now_iso(), exit=None, result="failed",
+                                report=str(exc), pr=None, reasons=[])
+                    return "failed"
+        worktree, branch = Path(data["worktree"]), data["branch"]
+        exit_code, timed_out, harness = self.child_loop(data, worktree, branch)
+        return self.end(worktree, branch, exit_code, timed_out, harness)
+
 
 def cmd_supervise(args: argparse.Namespace) -> int:
     paths = runs.repo_paths(Path(args.repo))
@@ -237,27 +274,20 @@ def cmd_supervise(args: argparse.Namespace) -> int:
         return 1
     main, common = paths
     sup = _Supervisor(main, common, args.run_id)
+    if runs.read(sup.folder) is None:
+        print(json.dumps({"error": "unknown-run", "run": args.run_id}))
+        return 1
     signal.signal(signal.SIGINT, sup.on_signal)
     signal.signal(signal.SIGTERM, sup.on_signal)
-    with runs.locked(common):
-        data = runs.read(sup.folder)
-        if data is None:
-            print(json.dumps({"error": "unknown-run", "run": args.run_id}))
-            return 1
-        failure = None
-        if not data.get("worktree"):
-            try:
-                data = runs.update(sup.folder, **prepare.prepare(main, data))
-            except prepare.PrepError as exc:
-                failure = str(exc)
-                runs.update(sup.folder, state="ended", ended=runs.now_iso(), exit=None, result="failed", report=failure,
-                            pr=None, reasons=[])
-    if failure is None:
-        worktree, branch = Path(data["worktree"]), data["branch"]
-        exit_code, timed_out, harness = sup.child_loop(data, worktree, branch)
-        result = sup.end(worktree, branch, exit_code, timed_out, harness)
-    else:
+    try:
+        result = sup.life()
+    except Exception as exc:
+        traceback.print_exc()
         result = "failed"
+        try:
+            sup.save(state="ended", ended=runs.now_iso(), exit=None, result="failed", report=f"supervisor error: {exc}")
+        except Exception:
+            traceback.print_exc()
     queue.promote(main, common, os.environ)
     print(json.dumps({"run": args.run_id, "result": result}))
     return 0

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import json
 import os
 import signal
@@ -12,7 +15,7 @@ from unittest import mock
 
 import support  # noqa: F401
 from build_fixtures import BuildSandbox
-from build_run import child, prepare, runs, targets
+from build_run import child, prepare, queue, runs, supervise, targets
 from test_devloop import git
 
 URL = "https://github.com/o/r/pull/5"
@@ -158,3 +161,59 @@ class SuperviseTests(BuildSandbox):
         self.assertTrue(Path(data["worktree"]).is_dir())
         self.assertEqual(self.invocations()[0]["cwd"], str(Path(data["worktree"]).resolve()))
         self.assertEqual(data["result"], "stopped")
+
+    def supervise_here(self, run: str) -> int:
+        for number in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        env = child.child_env(self.env, runs.folder(self.common, run), 3)
+        with mock.patch.dict("os.environ", env, clear=True), contextlib.redirect_stdout(io.StringIO()):
+            return supervise.cmd_supervise(argparse.Namespace(run_id=run, repo=str(self.repo)))
+
+    def script(self, text: str) -> mock._patch:
+        path = self.root / "child.py"
+        path.write_text(text)
+        return mock.patch.object(child, "claude_argv", lambda *a, **k: [sys.executable, str(path), str(self.root)])
+
+    def test_a_grandchild_holding_stdout_does_not_hang_the_end(self) -> None:
+        run = self.prepared("G1")
+        with self.script(GRANDCHILD), mock.patch.object(supervise, "READER_GRACE_SECONDS", 0.1):
+            self.addCleanup(self.kill_grandchild)
+            self.supervise_here(run)
+        data = self.run_json(run)
+        self.assertEqual((data["state"], data["result"], data["session"]), ("ended", "stopped", "g-1"))
+
+    def kill_grandchild(self) -> None:
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            os.kill(int((self.root / "grandchild.pid").read_text()), signal.SIGKILL)
+
+    def test_a_supervisor_error_ends_the_run_failed_and_promotes_the_queue(self) -> None:
+        run = self.prepared("G1")
+        (self.run_folder(run) / "nudge.json").write_text("not json")
+        runs.create(self.common, "queued-b", {"state": "queued", "jobs": 3, "depends_on": [], "worktree": None})
+        sleeper = [sys.executable, "-c", "import time; time.sleep(5)", "build", "_supervise", "queued-b"]
+        with mock.patch.object(queue, "supervisor_argv", lambda main, name: sleeper):
+            self.assertEqual(self.supervise_here(run), 0)
+        data = self.run_json(run)
+        self.assertEqual((data["state"], data["result"]), ("ended", "failed"))
+        self.assertTrue(data["report"].startswith("supervisor error: "), data["report"])
+        self.assertFalse((self.run_folder(run) / "nudge.json").exists())
+        self.assertEqual(self.run_json("queued-b")["state"], "running")
+
+    def test_timeout_kills_a_child_that_ignores_sigint_and_sigterm(self) -> None:
+        run = self.prepared("G1", timeout=0.002)
+        nudge = self.run_folder(run) / "nudge.json"
+        nudge.write_text(json.dumps({"message": "late"}))
+        with self.script(STUBBORN), mock.patch.multiple(supervise, POLL_SECONDS=0.05, STOP_GRACE_SECONDS=0.05):
+            self.supervise_here(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["exit"]), ("timeout", -signal.SIGKILL))
+        self.assertFalse(nudge.exists())
+
+
+INIT = 'print(json.dumps({"type": "system", "subtype": "init", "session_id": "g-1"}), flush=True)\n'
+GRANDCHILD = ("import json, os, subprocess, sys\n"
+              "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+              "open(os.path.join(sys.argv[1], 'grandchild.pid'), 'w').write(str(p.pid))\n" + INIT)
+STUBBORN = ("import json, signal, time\n"
+            "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" + INIT + "time.sleep(30)\n")
