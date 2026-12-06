@@ -1,6 +1,7 @@
 """Fixtures of the `build` tests: a fake `claude` and `codex` harness, a stub `gh`, a stub `check_setup.py` and `BuildSandbox`.
 
-Public API: `BuildSandbox` (`spec`, `plan`, `build`, `run_json`, `run_folder`, `wait_ended`, `invocations`, `gh_calls`, `fail_gh`).
+Public API: `BuildSandbox` (`spec`, `plan`, `build`, `run_json`, `run_folder`, `wait_ended`, `invocations`, `gh_calls`, `fail_gh`,
+`fail_issue_once`).
 """
 
 from __future__ import annotations
@@ -122,6 +123,11 @@ os.makedirs(state, exist_ok=True)
 with open(os.path.join(state, "calls.jsonl"), "a") as handle:
     handle.write(json.dumps(args) + "\\n")
 if args[:2] == ["issue", "create"]:
+    once = os.path.join(state, "fail-issue")
+    if os.path.exists(once):
+        os.unlink(once)
+        print("issue create refused", file=sys.stderr)
+        sys.exit(1)
     counter = os.path.join(state, "issues")
     n = int(open(counter).read()) + 1 if os.path.exists(counter) else 101
     with open(counter + ".tmp", "w") as handle:
@@ -286,3 +292,6 @@ class BuildSandbox(Sandbox):
 
     def fail_gh(self) -> None:
         put(self.gh_state / "fail")
+
+    def fail_issue_once(self) -> None:
+        put(self.gh_state / "fail-issue")

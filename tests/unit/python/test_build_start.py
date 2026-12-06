@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import json
 import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest import mock
 
 import support  # noqa: F401
 from build_fixtures import HANG_SECONDS, STRIP, BuildSandbox
-from build_run import prepare, runs
+from build_run import prepare, runs, start
 from test_devloop import git
 
 
@@ -167,6 +171,36 @@ class StartTests(BuildSandbox):
         self.assertEqual(self.wait_ended(first["run"])["result"], "stopped")
         data = self.wait_ended(fifth["run"])
         self.assertEqual((data["result"], data["worktree"]), ("cancelled", None))
+
+    def test_failed_issue_ends_that_run_and_the_next_still_starts(self) -> None:
+        self.plan({"sleep": 30})
+        self.fail_issue_once()
+        first, second = self.start("G1", "G2")["runs"]
+        self.assertEqual((first["run"], first["state"], first["error"]), ("first-slice", "failed", "issue create refused"))
+        data = self.run_json("first-slice")
+        self.assertEqual((data["state"], data["result"], data["report"]), ("ended", "failed", "issue create refused"))
+        self.assertEqual((second["run"], second["state"], second["issue"]), ("101-second-slice", "starting", 101))
+
+    def test_failed_start_cancels_its_queued_dependent(self) -> None:
+        self.fail_issue_once()
+        first, fifth = self.start("G1", "G5")["runs"]
+        self.assertEqual((first["state"], fifth["state"]), ("failed", "queued"))
+        data = self.run_json(fifth["run"])
+        self.assertEqual((data["state"], data["result"]), ("ended", "cancelled"))
+        self.assertEqual(data["report"], f"dependency {first['run']} ended failed")
+        self.assertEqual(self.start("G5", "G1")["runs"][1]["state"], "starting")
+
+    def test_unexpected_error_ends_the_run_failed(self) -> None:
+        args = argparse.Namespace(targets=["G1"], jobs=3, model=None, effort="medium", timeout=None, stall=20, issue=[],
+                                  no_issue=True, harness=None, repo=str(self.repo))
+        with mock.patch.dict("os.environ", self.env, clear=True), \
+                mock.patch.object(prepare, "prepare", side_effect=ValueError("odd")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(start.cmd_start(args), 0)
+        entry = json.loads(out.getvalue())["runs"][0]
+        self.assertEqual((entry["state"], entry["error"]), ("failed", "start error: odd"))
+        data = self.run_json(entry["run"])
+        self.assertEqual((data["state"], data["result"], data["report"]), ("ended", "failed", "start error: odd"))
 
     def test_dependency_outside_the_call_is_refused(self) -> None:
         code, out = self.build("start", "G5")
