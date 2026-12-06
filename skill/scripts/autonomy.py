@@ -157,8 +157,9 @@ def find_transcript(session: str, harness: str, env: Mapping[str, str], home: Pa
 
 def branch_slug(repo: Path) -> str | None:
     """The slug of the checked-out branch `<prefix>/<slug>` (a rebase in progress: its branch), or None."""
+    from status import feature_slug
     branch = checked_out_branch(repo)
-    return branch.rsplit("/", 1)[1].lower() if branch and "/" in branch else None
+    return feature_slug(repo, branch.rsplit("/", 1)[1]) if branch and "/" in branch else None
 
 
 def log_target(repo: Path, slug: str, notes: Path) -> Path | None:
