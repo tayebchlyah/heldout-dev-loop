@@ -55,7 +55,7 @@ Six phases, in order. First rebase onto `origin/main`, fresh stack, `GATE_SHA` =
 
 1. **Review wave, once.** First the second review (SKILL.md Stage 6), a background run watched to its end: `python3 .agents/skills/dev-loop/scripts/devloop.py logged --name second-review -- python3 .agents/skills/dev-loop/scripts/devloop.py second-review --harness codex` (reviewer `claude`). Then three reviewers, in parallel where the session allows it, otherwise in sequence. Each works in the feature worktree on `origin/main...GATE_SHA`: whole branch, report only, and returns its table (SKILL.md Stage 6 table contract). The reviewers are read-only: the controller saves each table with `python3 .agents/skills/dev-loop/scripts/devloop.py review-save --reviewer <reviewer>` from the feature worktree, table on stdin, to `<git-dir>/dev-loop/review/<reviewer>.md` (`<reviewer>`: `final-reviewer`, `code-review`, `security-reviewer`).
    - Custom read-only agent `final_reviewer`. In the CLI, Codex `/review` is the interactive equivalent.
-   - Invoke skill `code-review` with fixed point `origin/main`.
+   - Invoke skill `code-review` with fixed point `origin/main`, on `git diff origin/main...GATE_SHA` from the feature worktree, not the working tree.
    - Custom read-only agent `security_reviewer`.
    - Both custom reviewers run at `model_reasoning_effort = "high"` (their agent files).
    - The Claude reviewer runs inside `dev-workspace`: the managed proxy allows `api.anthropic.com`, and `second-review` passes the proxy and CA variables to it. It cannot write its config folder and does not need to.
