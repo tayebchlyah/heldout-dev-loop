@@ -531,8 +531,9 @@ class AutonomyContractTests(unittest.TestCase):
     def test_handoff_commands_target_the_paused_checkout(self) -> None:
         cases = [(ROOT / "skills" / "continue" / "SKILL.md", ["pause --clear --feature <slug> --repo <checkout>",
                                                              "decide --kind discovery --feature <slug> --repo <checkout>"]),
-                 (ROOT / "skill" / "SKILL.md", ["as the `continue` skill says (`--feature <slug> --repo <checkout>`)",
-                                                "`scripts/devloop.py pause` (Shaping: `--feature <slug>`)"])]
+                 (ROOT / "skill" / "references" / "pause.md",
+                  ["as the `continue` skill says (`--feature <slug> --repo <checkout>`)",
+                   "`scripts/devloop.py pause` (Shaping: `--feature <slug>`)"])]
         for path, values in cases:
             text = path.read_text()
             for value in values:
@@ -540,6 +541,23 @@ class AutonomyContractTests(unittest.TestCase):
                     self.assertIn(value, text)
             with self.subTest(path=path.name):
                 self.assertNotRegex(text, r"pause --clear`")
+
+    def test_pause_procedure_lives_in_its_reference(self) -> None:
+        pause = (ROOT / "skill" / "references" / "pause.md").read_text()
+        for value in ["`scripts/devloop.py pause`", "`<git-dir>/dev-loop/pause.json`", "`next` `resume from the pause note`",
+                      "No `paused`, same session: wake.", "Never dispatch a new agent on unfinished work.",
+                      "Re-attach to each background run still alive", "`StopFailure` `rate_limit`"]:
+            with self.subTest(value=value):
+                self.assertIn(value, pause)
+        skill = (ROOT / "skill" / "SKILL.md").read_text()
+        pointer = skill.split("\n## Pause and continue\n", 1)[1].split("\n## ", 1)[0]
+        for value in ["[references/pause.md](references/pause.md)", "/pause", "/continue", "`paused`",
+                      "Never dispatch a new agent on unfinished work."]:
+            with self.subTest(value=value):
+                self.assertIn(value, pointer)
+        for value in ["pause.json", "send_input", "SendMessage", "last 20 assistant messages"]:
+            with self.subTest(gone=value):
+                self.assertNotIn(value, pointer)
 
     def test_old_sections_are_gone(self) -> None:
         cases = [(ROOT / "skill" / "SKILL.md", ["## Assumptions", "## Discoveries"]),
