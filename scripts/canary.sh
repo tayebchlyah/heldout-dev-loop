@@ -27,6 +27,8 @@
 # non-zero or the role left no transcript.
 # #401: then, for Codex, the fail-closed check: lines codex fail-closed block refused|LEAK|ERROR, codex fail-closed open ran|ERROR.
 # #412: then, for Codex, the push probe: codex push devloop ok|ERROR.
+# #413: then, for Codex, the build children: `build codex-caller <child> <verdict>`, `build shell <child> <verdict>`, in
+# scripts/canary_build.sh. launched passes, ERROR fails, `build codex-caller - refused` (escalation refused) is a warning.
 set -u
 # #136: the pinned busybox image of the sandbox and network canaries
 busybox_image=busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
@@ -106,6 +108,7 @@ done
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/scripts/canary_verdicts.sh"
 . "$root/scripts/canary_push.sh"
+. "$root/scripts/canary_build.sh"
 scratch=$(mktemp -d)
 codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml" codex_used= trusted=
 
@@ -653,5 +656,6 @@ for h in "${want[@]}"; do
   [ "$h" = codex ] && fail_closed_canary "$scratch/fail-closed"
   [ "$h" = codex ] && push_canary "$scratch/push"
   nested_canary "$h" "$scratch/nested-$h"
+  [ "$h" = codex ] && build_canary "$scratch"
 done
 exit "$failed"
