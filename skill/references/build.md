@@ -10,13 +10,15 @@ Two or more units can start now when no `depends_on` links them and no file is s
 devloop build start <a> <b> ...
 ```
 
+A spec unit with no `issue:` needs `--issue <target>=<n>` or `--no-issue`; a `<target>:<harness>` suffix picks the harness per unit.
+
 Propose it at: Stage 1 end, Stage 2 end, the `/garden` recommendation (`recommend.build`), the Delivery report end.
 
 A request for a parallel build uses `devloop build`, never a hand-run `claude -p` or `codex exec`.
 
 ## Caller
 
-The caller does no Delivery work and never edits a child worktree. It runs `build`, runs `status`, reads `build log`, repairs the environment (stack, disk, a lock left behind), nudges, reports. It has the Delivery autonomy grant. Its stop items: the Delivery stop items plus a run it cannot repair.
+The caller does no Delivery work and never edits a child worktree. It runs `build`, runs `build status`, reads `build log`, repairs the environment (stack, disk, a lock left behind), nudges, reports. It has the Delivery autonomy grant. Its stop items: the Delivery stop items plus a run it cannot repair.
 
 ## Watch
 
@@ -38,7 +40,7 @@ One final report in the Delivery format. First what waits on the user. Then each
 
 ## Codex caller
 
-Run `build start`, `nudge` and `resume` with `sandbox_permissions: "require_escalated"`: an `allow` rule does not leave the sandbox under the kit profile. `watch`, `status` and `log` stay in the sandbox. A launch that fails: print the `build start` line for the user to run in a terminal.
+Run `build start`, `nudge`, `resume` and `stop` with `sandbox_permissions: "require_escalated"`: an `allow` rule does not leave the sandbox under the kit profile, and `stop` signals a process group started outside it. `build watch`, `build status` and `build log` stay in the sandbox. A launch that fails: print the `build start` line for the user to run in a terminal.
 
 ## Child
 
