@@ -29,7 +29,7 @@ Dogfood: repo runs dev-loop on itself, installed kit pinned to the latest tag, r
 - `claude/`: Claude Code payload: agents, hooks, `settings.fragment.json`.
 - `codex/`: Codex payload: agents, hooks, `config.permissions.toml`, `hooks.fragment.json`, `rules/default.rules`.
 - `tests/unit/python/`: skill suite, one file per subject. File index: `tests/unit/python/README.md` (new test file: its line there). No test file under `skill/`.
-- `tests/unit/node/`: installer suite (`project-init`, `project-upgrade`, `project-hooks`, shared `helpers.mjs`), board render and `drive.mjs` tests.
+- `tests/unit/node/`: installer suite (`project-init`, `project-upgrade`, `project-hooks`, shared `helpers.mjs`), board render and `drive.mjs` tests, `frontmatter` (strict YAML of each kit `SKILL.md` and `claude/agents/*.md`, `yaml` devDependency).
 - `tests/acceptance/`: held-out suite. Written only by `spec-tester`, through `devloop.py seal`. Run by `commands.acceptance` (CI job `acceptance`), never the gate. Implementers never read, list or run it.
 - `scripts/gate.sh`: repo gate, node and skill suites at once; `GATE_SCOPE=changed`: `impact_map.py select` modules (`tests/impact-map.json`).
 - `scripts/temp_leak.sh`, `scripts/suite_lock.sh`: leak rule of `gate.sh`, `acceptance.sh` (empty `TMPDIR`, leftover fails); one suite run at a time.
