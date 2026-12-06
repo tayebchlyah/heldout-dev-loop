@@ -296,6 +296,7 @@ class SkillStackContractTests(unittest.TestCase):
                 "Change or answer, first", "no cap check, no grilling", "Done when the answer note is written",
                 "docs/agents/issue-tracker.md",
                 "`$NOTES/Features/<YYYYMMDD> <Title>/Framing.md`",
+                "`$NOTES/Maps/<Effort Title>/handoff.md` (dated, format: `references/maps.md`)",
             ]),
             (stage_text(2), ["`wc -w`", "1,500 words", "map decisions"]),
             (stage_text(6), [
@@ -308,6 +309,8 @@ class SkillStackContractTests(unittest.TestCase):
             ]),
             ((REFERENCES / "maps.md").read_text(), [
                 "Wayfinding operations", "Destination (the map's first section)", "is dropped", "Maps/<Effort Title>/map.md", "Blocked by:", "docs/agents/issue-tracker.md", "notes_path.py",
+                "First line `Written: <YYYY-MM-DD>`", '"Claims may be stale: check branches, PRs and issues before you act"',
+                "before you act on a claim in it, do that check",
             ]),
             ((REFERENCES / "benchmark.md").read_text(), ["sysctl -n hw.ncpu", "performance check", "the Stage 1 answer line added"]),
             (self.claude, ["`mattpocock-skills:wayfinder` SKILL.md", "plugins/cache/"]),
