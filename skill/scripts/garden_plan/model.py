@@ -67,6 +67,12 @@ def _check(state: dict, judgment: dict, items: list[dict]) -> dict | None:
     for s in listed:
         if s["key"] not in stored and not s["key"].startswith("new-"):
             return {"error": "unknown-slice", "slice": s["key"]}
+    for n, s in enumerate(listed):
+        if s["key"] in (t["key"] for t in listed[:n]):
+            return {"error": "duplicate-slice", "slice": s["key"]}
+    for s in listed:
+        if not s["items"]:
+            return {"error": "empty-slice", "slice": s["key"]}
     for s in listed:
         old = locked.get(s["key"])
         if old and (s["items"], s["files"], s["depends_on"], s["track"]) != (old["items"], old["files"], old["depends_on"], old["track"]):
@@ -163,6 +169,8 @@ def set_status(state: dict, slice_id: str, status: str) -> dict | None:
         return {"error": "unknown-slice"}
     if status == "todo":
         allowed = target["status"] == "in progress"
+    elif status == "in progress":
+        allowed = target["status"] in ("todo", "in progress")
     else:
         allowed = bool(STATUS_RE.fullmatch(status)) and (target["status"] == "todo" or frozen(target))
     if not allowed:

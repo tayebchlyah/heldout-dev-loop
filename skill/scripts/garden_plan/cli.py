@@ -19,7 +19,8 @@ from garden_plan.store import Fail
 from release import note_lock
 
 SLICE_LISTS = ("items", "files", "depends_on")
-SLICE_KEYS = ("key", "title", "track", *SLICE_LISTS)
+SLICE_STRINGS = ("key", "title", "track")
+SLICE_KEYS = (*SLICE_STRINGS, *SLICE_LISTS)
 ENTRY_KEYS = {"verdict", "tier", "reason"}
 
 
@@ -34,13 +35,18 @@ def _problem(data: object) -> str | None:
     if not isinstance(data, dict):
         return "not an object"
     named, listed = data.setdefault("items", {}), data.setdefault("slices", [])
-    if not isinstance(named, dict) or not all(isinstance(e, dict) and ENTRY_KEYS <= e.keys() for e in named.values()):
-        return "items: each entry needs verdict, tier and reason"
+    if not isinstance(named, dict) or not all(
+        isinstance(e, dict) and ENTRY_KEYS <= e.keys() and all(isinstance(e[k], str) for k in ENTRY_KEYS) for e in named.values()
+    ):
+        return "items: each entry needs string verdict, tier and reason"
     if not isinstance(listed, list) or not all(
-        isinstance(s, dict) and all(k in s for k in SLICE_KEYS) and all(isinstance(s[k], list) for k in SLICE_LISTS)
+        isinstance(s, dict)
+        and all(k in s for k in SLICE_KEYS)
+        and all(isinstance(s[k], str) for k in SLICE_STRINGS)
+        and all(isinstance(s[k], list) and all(isinstance(x, str) for x in s[k]) for k in SLICE_LISTS)
         for s in listed
     ):
-        return "slices: each slice needs key, title, items, files, depends_on and track"
+        return "slices: each slice needs string key, title and track, and string lists items, files and depends_on"
     return None
 
 

@@ -44,6 +44,14 @@ class GardenModelTests(unittest.TestCase):
             "no-files": ({"items": {"g-1": entry()}, "slices": [sl("new-a", ["g-1"], files=[])]}, {"error": "no-files", "slice": "new-a"}),
             "double-slice": ({"items": {"g-1": entry()}, "slices": [sl("new-a", ["g-1"]), sl("new-b", ["g-1"])]}, {"error": "double-slice", "id": "g-1"}),
             "drop-sliced": ({"items": {"g-1": entry("drop")}, "slices": [sl("new-a", ["g-1"])]}, {"error": "drop-sliced", "id": "g-1"}),
+            "duplicate-slice": (
+                {"items": {"g-1": entry(), "g-2": entry()}, "slices": [sl("new-a", ["g-1"]), sl("new-a", ["g-2"])]},
+                {"error": "duplicate-slice", "slice": "new-a"},
+            ),
+            "empty-slice": (
+                {"items": {"g-1": entry()}, "slices": [sl("new-a", ["g-1"]), sl("new-b", [])]},
+                {"error": "empty-slice", "slice": "new-b"},
+            ),
             "unknown-item": ({"items": {"g-9": entry()}, "slices": []}, {"error": "unknown-item", "ids": ["g-9"]}),
             "unknown-dependency": (
                 {"items": {"g-1": entry()}, "slices": [sl("new-a", ["g-1"], depends_on=["new-z"])]},
@@ -103,6 +111,8 @@ class GardenModelTests(unittest.TestCase):
         self.assertEqual(state["slices"][0]["status"], "todo")
         model.set_status(state, "G1", PR)
         self.assertEqual(model.set_status(state, "G1", "todo"), {"error": "bad-status"})
+        self.assertEqual(model.set_status(state, "G1", "in progress"), {"error": "bad-status"})
+        self.assertEqual(state["slices"][0]["status"], PR)
         self.assertEqual(model.set_status(state, "G1", "done"), {"error": "bad-status"})
         self.assertEqual(model.set_status(state, "G9", "in progress"), {"error": "unknown-slice"})
 
