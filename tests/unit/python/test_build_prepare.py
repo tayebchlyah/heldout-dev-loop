@@ -78,6 +78,11 @@ class PrepareTests(BuildSandbox):
         self.assertEqual(self.gh_calls(), [])
         self.assertEqual(self.claim("G1"), "todo")
 
+    def test_slice_view_keeps_the_garden_plan_error(self) -> None:
+        with mock.patch.dict("os.environ", self.env, clear=True), self.assertRaises(prepare.PrepError) as caught:
+            prepare.slice_view(self.main, "G9")
+        self.assertEqual(str(caught.exception), "unknown-slice")
+
     def test_prepare_failure_names_the_step(self) -> None:
         git(self.repo, "branch", "fix/101-first-slice")
         with self.assertRaises(prepare.PrepError) as caught:
