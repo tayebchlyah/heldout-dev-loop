@@ -139,6 +139,18 @@ class SuperviseTests(BuildSandbox):
         self.supervise(run)
         self.assertEqual(self.run_json(run)["result"], "timeout")
 
+    def test_a_signal_during_the_first_argv_starts_no_child(self) -> None:
+        sup = supervise._Supervisor(self.main, self.common, "x")
+
+        def first(data: dict, worktree: Path) -> tuple[list[str], str]:
+            sup.cancelled = True
+            return ["claude"], "claude"
+
+        with mock.patch.object(sup, "first_argv", side_effect=first), mock.patch.object(sup, "start_child") as start:
+            got = sup.child_loop({"harness": "claude"}, Path("."), "b")
+        start.assert_not_called()
+        self.assertEqual(got, (None, False, "claude"))
+
     def test_codex_grant_uses_the_real_worktree_git_dir(self) -> None:
         stale = self.common / "worktrees" / "101-first-slice"
         stale.mkdir(parents=True)

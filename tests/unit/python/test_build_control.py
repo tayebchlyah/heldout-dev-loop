@@ -9,6 +9,8 @@ import json
 import os
 import signal
 import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -69,6 +71,13 @@ class ControlTests(BuildSandbox):
         runs.create(self.common, run, data)
         return run
 
+    def leader(self, run: str) -> subprocess.Popen:
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "build", "_supervise", run],
+                                start_new_session=True, stdin=subprocess.DEVNULL)
+        self.addCleanup(proc.kill)
+        threading.Thread(target=proc.wait, daemon=True).start()
+        return proc
+
     def worktree_dir(self, name: str) -> str:
         path = self.root / name
         path.mkdir()
@@ -116,7 +125,7 @@ class ControlTests(BuildSandbox):
         self.wait_ended(run)
         self.assertTrue(self.pause_note(run).exists())
 
-    def test_resume_reads_the_environment_at_its_call(self) -> None:
+    def test_resume_reads_the_environment_at_its_call_slow(self) -> None:
         run = self.ended_run(env={**self.env, "CLAUDE_CONFIG_DIR": "/acc/a"})
         self.assertEqual(self.run_json(run)["account"], "/acc/a")
         code, _ = self.build("resume", run, env={**self.env, "CLAUDE_CONFIG_DIR": "/acc/b"})
@@ -147,8 +156,10 @@ class ControlTests(BuildSandbox):
         self.synthetic("r-running", state="running", supervisor_pid=other.pid)
         self.synthetic("r-nowt", worktree=str(self.root / "gone"))
         self.synthetic("r-setup", worktree=self.worktree_dir("wt"))
+        self.synthetic("r-alive", worktree=self.worktree_dir("wt2"), supervisor_pid=self.leader("r-alive").pid)
         for run, args, env, error in (
             ("r-running", [], self.env, "not-ended"),
+            ("r-alive", [], self.env, "not-ended"),
             ("r-nowt", [], self.env, "no-worktree"),
             ("r-setup", ["--harness", "codex"], {**self.env, "FAKE_SETUP_FAIL": "codex"}, "check-setup-failed"),
         ):
@@ -174,6 +185,55 @@ class ControlTests(BuildSandbox):
         finally:
             other.kill()
             other.wait()
+
+    def test_nudge_refusals(self) -> None:
+        other = subprocess.Popen(["sleep", "30"], start_new_session=True, stdin=subprocess.DEVNULL)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.synthetic("n-ended")
+        self.synthetic("n-nosession", state="running", session=None)
+        self.synthetic("n-foreign", state="running", supervisor_pid=other.pid)
+        for run, error in (("n-ended", "not-running"), ("n-nosession", "no-session"), ("n-foreign", "not-supervisor")):
+            with self.subTest(error):
+                code, out = self.build("nudge", run, "hello")
+                self.assertEqual((code, out["error"]), (1, error))
+                self.assertFalse((self.run_folder(run) / "nudge.json").exists())
+
+    def test_stop_ends_cancelled_when_the_supervisor_dies_of_the_signal(self) -> None:
+        proc = self.leader("s-dies")
+        self.synthetic("s-dies", state="running", supervisor_pid=proc.pid)
+        deadline = time.monotonic() + HANG_SECONDS
+        while time.monotonic() < deadline and not runs.is_supervisor(proc.pid, "s-dies"):
+            time.sleep(0.02)
+        code, out = self.build("stop", "s-dies")
+        self.assertEqual((code, out["state"]), (0, "ended"))
+        data = self.run_json("s-dies")
+        self.assertEqual((data["state"], data["result"], data["report"]), ("ended", "cancelled", "supervisor gone"))
+
+    def resume_in_process(self, run: str, *patchers: object) -> tuple[int, str]:
+        args = argparse.Namespace(repo=str(self.repo), run_id=run, all=False, harness=None, message=None)
+        out = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict("os.environ", self.env, clear=True))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            for patcher in patchers:
+                stack.enter_context(patcher)
+            return control.cmd_resume(args), out.getvalue()
+
+    def test_resume_failure_restores_the_run(self) -> None:
+        self.synthetic("e-run", worktree=self.worktree_dir("wt3"))
+        before = self.run_json("e-run")
+        code, out = self.resume_in_process("e-run", mock.patch.object(control.child, "child_env", side_effect=ValueError("boom")))
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["error"], "resume error: boom")
+        self.assertEqual(self.run_json("e-run"), before)
+
+    def test_resume_removes_a_stale_nudge(self) -> None:
+        self.synthetic("n-stale", worktree=self.worktree_dir("wt4"))
+        (self.run_folder("n-stale") / "nudge.json").write_text('{"message": "old"}')
+        code, _ = self.resume_in_process("n-stale", mock.patch.object(control.queue, "spawn", return_value=999999))
+        self.assertEqual(code, 0)
+        self.assertFalse((self.run_folder("n-stale") / "nudge.json").exists())
 
     def test_stop_queued_and_all(self) -> None:
         self.plan({"sleep": 30})
