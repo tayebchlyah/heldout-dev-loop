@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -64,10 +66,16 @@ class ViewTests(BuildSandbox):
                 seen.append(json.loads(lines.get(timeout=0.1)))
             except queue.Empty:
                 pass
+        time.sleep(3 * view.WATCH_SECONDS)
+        while not lines.empty():
+            seen.append(json.loads(lines.get()))
         self.assertEqual([item["event"] for item in seen].count("stalled"), 1, seen)
         self.assertEqual(self.status()["runs"][0]["state"], "stalled")
         git_dir = git(Path(run["worktree"]), "rev-parse", "--absolute-git-dir").strip()
-        put(Path(git_dir) / "dev-loop" / "logs" / "fresh.log", "x")
+        fresh = Path(git_dir) / "dev-loop" / "logs" / "fresh.log"
+        put(fresh, "x")
+        future = time.time() + 600
+        os.utime(fresh, (future, future))
         self.assertEqual(self.status()["runs"][0]["state"], "running")
 
     def test_watch_prints_started_and_ended_then_exits(self) -> None:
@@ -82,6 +90,17 @@ class ViewTests(BuildSandbox):
             kinds = [e["event"] for e in events if e["run"] == entry["run"]]
             self.assertEqual((kinds.count("started"), kinds.count("ended")), (1, 1), events)
 
+    def test_watch_exits_when_a_watched_run_vanishes(self) -> None:
+        self.plan({"tools": 0, "sleep": 30})
+        code, out = self.build("start", "G1")
+        self.assertEqual(code, 0, out)
+        run = out["runs"][0]["run"]
+        proc, lines = self.spawn_watch("--run", run)
+        self.assertEqual(json.loads(lines.get(timeout=HANG_SECONDS))["event"], "started")
+        self.kill_runs()
+        shutil.rmtree(self.run_folder(run))
+        self.assertEqual(proc.wait(timeout=HANG_SECONDS), 0)
+
     def test_changes_rules(self) -> None:
         ended = snapshot(state="ended", result="stopped", report="done")
         rows = [
@@ -95,6 +114,7 @@ class ViewTests(BuildSandbox):
             (snapshot(state="running"), snapshot(state="stalled", idle_minutes=30.0), False, ["stalled"]),
             (snapshot(state="stalled"), snapshot(state="stalled"), False, []),
             (snapshot(state="ended"), snapshot(state="running"), False, ["started"]),
+            (None, snapshot(state="stalled", idle_minutes=30.0), True, ["started", "stalled"]),
         ]
         for prev, cur, first, expected in rows:
             with self.subTest(prev=prev and prev["state"], cur=cur["state"], first=first):

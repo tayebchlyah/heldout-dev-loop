@@ -1,8 +1,8 @@
 """Run folders and run state of `devloop build`: one folder per run under `<common git dir>/dev-loop/builds/<run>/`.
 
 Public API: `RUN_RE`, `WINDOW_SECONDS`, `repo_paths`, `root`, `folder`, `locked`, `allocate`, `create`, `read`, `write`,
-`update`, `all_runs`, `now_iso`, `parse_iso`, `alive`, `is_supervisor`, `effective`, `idle_minutes`, `shown_state`,
-`in_window`.
+`update`, `all_runs`, `now_iso`, `parse_iso`, `alive`, `is_supervisor`, `effective`, `idle_minutes`, `state_at`,
+`shown_state`, `in_window`.
 """
 
 from __future__ import annotations
@@ -181,12 +181,16 @@ def idle_minutes(path: Path, data: dict, now: float) -> float | None:
     return round(max(0.0, now - max(known)) / 60, 1) if known else None
 
 
-def shown_state(path: Path, data: dict, now: float) -> str:
+def state_at(data: dict, idle: float | None) -> str:
     state = effective(data).get("state", "queued")
     if state != "running":
         return state
-    idle, stall = idle_minutes(path, data, now), data.get("stall")
+    stall = data.get("stall")
     return "stalled" if idle is not None and stall is not None and idle >= stall else "running"
+
+
+def shown_state(path: Path, data: dict, now: float) -> str:
+    return state_at(data, idle_minutes(path, data, now))
 
 
 def in_window(data: dict, now: float) -> bool:
