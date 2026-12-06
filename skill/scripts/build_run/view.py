@@ -39,12 +39,13 @@ def _stage(main: Path, notes: Path | None, data: dict, state: str) -> int | str 
 
 def row(main: Path, notes: Path | None, folder: Path, data: dict, now: float) -> dict:
     shown = runs.effective(data)
-    state = runs.shown_state(folder, data, now)
+    idle = runs.idle_minutes(folder, data, now)
+    state = runs.state_at(data, idle)
     return {
         "run": data.get("run", folder.name), "target": data.get("target"), "harness": data.get("harness"),
         "worktree": data.get("worktree"), "state": state, "stage": _stage(main, notes, data, state),
         "result": shown.get("result"), "report": shown.get("report"), "pr": shown.get("pr"),
-        "reasons": shown.get("reasons"), "idle_minutes": runs.idle_minutes(folder, data, now),
+        "reasons": shown.get("reasons"), "idle_minutes": idle,
         "session": data.get("session"), "account": data.get("account"),
     }
 
@@ -133,13 +134,20 @@ def cmd_watch(args: argparse.Namespace) -> int:
     while True:
         now = time.time()
         current = chosen if first else _selected(common, args.run_id)
+        present = set()
         for path, data in current if isinstance(current, list) else []:
             if not args.run_id and not runs.in_window(data, now):
                 continue
+            name = data.get("run", path.name)
+            present.add(name)
+            if name in seen and seen[name]["state"] == "ended" and runs.effective(data).get("state") == "ended":
+                continue
             cur = row(main, notes, path, data, now)
-            for event in changes(seen.get(cur["run"]), cur, first):
+            for event in changes(seen.get(name), cur, first):
                 print(json.dumps(event), flush=True)
-            seen[cur["run"]] = cur
+            seen[name] = cur
+        for name in seen.keys() - present:
+            seen[name] = {**seen[name], "state": "ended"}
         first = False
         if not any(r["state"] in ("queued", *LIVE) for r in seen.values()):
             return 0
