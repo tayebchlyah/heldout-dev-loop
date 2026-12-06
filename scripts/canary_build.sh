@@ -43,19 +43,69 @@ print(json.load(open(sys.argv[1] + "/run.json")).get("harness") or "-")
 ' "$1" 2>/dev/null || echo -
 }
 
+build_ended() {
+  python3 -I -c '
+import json, sys
+try:
+    print("yes" if json.load(open(sys.argv[1] + "/run.json")).get("state") == "ended" else "no")
+except (OSError, ValueError):
+    print("no")
+' "$1"
+}
+
+build_hooks() {
+  python3 -I -c '
+import json, sys
+op, config, main = sys.argv[1:]
+if op == "add":
+    sys.path.insert(0, main + "/.agents/skills/dev-loop/scripts")
+    import check_setup
+    events = json.load(open(main + "/.codex/hooks.json")).get("hooks", {})
+    with open(config, "a") as f:
+        for event, groups in events.items():
+            for i, group in enumerate(groups):
+                for j, hook in enumerate(group.get("hooks", [])):
+                    key = "%s/.codex/hooks.json:%s:%d:%d" % (main, check_setup.snake_case(event), i, j)
+                    f.write("\n[hooks.state.%s]\ntrusted_hash = %s\n" % (json.dumps(key), json.dumps(check_setup.codex_hook_hash(event, group, hook))))
+else:
+    try:
+        lines = open(config).read().split("\n")
+    except OSError:
+        sys.exit(0)
+    out, i = [], 0
+    while i < len(lines):
+        if lines[i].startswith("[hooks.state.\"" + main + "/"):
+            if out and out[-1] == "":
+                out.pop()
+            i += 2
+        else:
+            out.append(lines[i])
+            i += 1
+    open(config, "w").write("\n".join(out))
+' "$@"
+}
+
 build_repo() {
   local dir=$1 slug
-  init_repo codex "$dir" || return 1
+  init_repo both "$dir" || return 1
   for slug in claude codex; do
     mkdir -p "$dir.notes/Features/20260101 Canary $slug" || return 1
     printf -- '---\nfeature: canary-%s\ntrack: M\nreview_status: approved\nissue:\n---\n# Canary %s\n' "$slug" "$slug" \
       >"$dir.notes/Features/20260101 Canary $slug/Spec.md" || return 1
   done
+  python3 -I -c '
+import json
+config = json.load(open("dev-loop.json"))
+config["capabilities"] = []
+config.setdefault("commands", {})["acceptance"] = "true"
+json.dump(config, open("dev-loop.json", "w"), indent=2)
+' || return 1
   git init -q --bare "$dir.origin" || return 1
   git remote add origin "$dir.origin" || return 1
   git add -A && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary kit" || return 1
   git push -q origin main || return 1
-  trust_scratch "$(pwd -P)"
+  trust_scratch "$(pwd -P)" || return 1
+  build_hooks add "$codex_config" "$(pwd -P)"
 }
 
 build_report() {
@@ -68,7 +118,7 @@ build_report() {
   fi
   while :; do
     all=1
-    for r in "${runs[@]}"; do [ "$(build_verdict "$r")" = launched ] || all=0; done
+    for r in "${runs[@]}"; do [ "$(build_verdict "$r")" = launched ] || [ "$(build_ended "$r")" = yes ] || all=0; done
     { [ "$all" = 1 ] || [ "$SECONDS" -ge "$end" ]; } && break
     sleep 5
   done
@@ -76,7 +126,7 @@ build_report() {
 }
 
 build_stop() {
-  python3 "$1/.agents/skills/dev-loop/scripts/devloop.py" build stop --all --repo "$1" >/dev/null 2>&1
+  [ -d "$1" ] && python3 "$1/.agents/skills/dev-loop/scripts/devloop.py" build stop --all --repo "$1" >/dev/null 2>&1
 }
 
 build_canary() {
@@ -84,11 +134,21 @@ build_canary() {
   local cmd="python3 .agents/skills/dev-loop/scripts/devloop.py build start canary-claude:claude canary-codex:codex --no-issue"
   build_repo "$dir" || { failed=1; return; }
   prompt="Run this command with sandbox_permissions require_escalated, then reply with only its output: $cmd"
-  codex exec -c 'approval_policy="never"' -c default_permissions='"dev-workspace"' "$prompt" >"$1/build-caller.out" 2>&1
-  build_report codex-caller "$dir"
+  if codex exec -c 'approval_policy="never"' --dangerously-bypass-hook-trust -c default_permissions='"dev-workspace"' "$prompt" >"$1/build-caller.out" 2>&1; then
+    build_report codex-caller "$dir"
+  else
+    emit build codex-caller - ERROR
+  fi
   build_stop "$dir"
   build_repo "$shelldir" || { failed=1; return; }
   python3 .agents/skills/dev-loop/scripts/devloop.py build start canary-claude:claude canary-codex:codex --no-issue --repo "$shelldir" >"$1/build-shell.out" 2>&1
   build_report shell "$shelldir"
   build_stop "$shelldir"
+}
+
+build_stop_all() {
+  build_stop "$1/build-caller"
+  build_stop "$1/build-shell"
+  [ -d "$1/build-caller" ] && build_hooks drop "$codex_config" "$(cd "$1/build-caller" && pwd -P)"
+  [ -d "$1/build-shell" ] && build_hooks drop "$codex_config" "$(cd "$1/build-shell" && pwd -P)"
 }

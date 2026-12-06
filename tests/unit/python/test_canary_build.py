@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -39,6 +40,34 @@ class CanaryBuildTests(unittest.TestCase):
     def test_verdict_error_without_session_or_tool(self):
         self.assertEqual(self.verdict("", [CLAUDE_TOOL]), "ERROR")
         self.assertEqual(self.verdict("s1", [CHATTER]), "ERROR")
+
+    def test_slow_build_repo_passes_setup_check_of_both_harnesses(self):
+        repo = self.tmp / "repo"
+        script = (
+            'init_repo() { mkdir -p "$2" "$2.notes" && cd "$2" && git init -q -b main '
+            '&& git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init '
+            '&& node "$ROOT/bin/install.mjs" init --yes --harness="$1" --notes="$2.notes" >/dev/null; }\n'
+            'codex_config="$CODEX_HOME/config.toml"\n'
+            "trust_scratch() { printf '[projects.\"%s\"]\\ntrust_level = \"trusted\"\\n' \"$1\" >>\"$codex_config\"; }\n"
+            ". scripts/canary_build.sh\n"
+            'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false\n'
+            'build_repo "$1"\n'
+        )
+        config = self.tmp / "codex"
+        config.mkdir()
+        env = {**os.environ, "ROOT": str(ROOT), "CODEX_HOME": str(config)}
+        checker = repo / ".agents" / "skills" / "dev-loop" / "scripts" / "check_setup.py"
+        subprocess.run(["bash", "-c", script, "x", str(repo)],
+                       cwd=ROOT, env=env, check=True, stdin=subprocess.DEVNULL)
+        for harness in ("claude", "codex"):
+            done = subprocess.run(["python3", str(checker), "--harness", harness, "--repo", str(repo)],
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+            self.assertEqual(done.returncode, 0, (harness, done.stdout))
+        subprocess.run(["bash", "-c", '. scripts/canary_build.sh; build_hooks drop "$1" "$2"', "x",
+                        str(config / "config.toml"), str(repo.resolve())], cwd=ROOT, check=True, stdin=subprocess.DEVNULL)
+        left = (config / "config.toml").read_text()
+        self.assertNotIn("hooks.state", left)
+        self.assertIn("trust_level", left)
 
     def test_canary_sources_the_build_file(self):
         text = (ROOT / "scripts" / "canary.sh").read_text()
