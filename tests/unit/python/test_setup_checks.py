@@ -381,8 +381,8 @@ class HarnessMinimumVersionTests(unittest.TestCase):
     def test_claude_and_codex_minimum_rows(self) -> None:
         rows = [("claude", "2.1.294", False), ("claude", "2.1.295", True), ("claude", "2.2.0", True),
                 ("claude", "2.1.309", True), ("claude", "1.9.999", False), ("codex", "0.161.0", False),
-                ("codex", "0.164.0", False), ("codex", "0.164.9", False), ("codex", "0.165.0", False),
-                ("codex", "0.165.9", False), ("codex", "0.166.0", True), ("codex", "0.200.0", True),
+                ("codex", "0.166.0", False), ("codex", "0.172.0", False), ("codex", "0.172.9", False),
+                ("codex", "0.173.0", True), ("codex", "0.174.0", True), ("codex", "0.200.0", True),
                 ("codex", "0.99.9", False)]
         for exe, found, ok in rows:
             with self.subTest(exe=exe, found=found), mock.patch.object(

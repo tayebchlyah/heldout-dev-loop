@@ -189,7 +189,7 @@ class CodexHookSandboxTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), [str(self.feature), 'feature stdin'])
 
     def test_missing_or_old_launcher_blocks(self):
-        for version in ['0.165.0', 'missing']:
+        for version in ['0.165.0', '0.172.0', 'missing']:
             with self.subTest(version=version):
                 self.env['PROBE_VERSION'] = version
                 if version == 'missing':
@@ -439,11 +439,11 @@ def native_codex():
     if found:
         version = subprocess.run([found, '--version'], capture_output=True, text=True).stdout
         match = re.search(r'codex-cli (\d+)\.(\d+)\.(\d+)', version)
-        if match and tuple(map(int, match.groups())) >= (0, 166, 0):
+        if match and tuple(map(int, match.groups())) >= (0, 173, 0):
             return found
 
 
-@unittest.skipUnless(native_codex(), 'native codex-cli 0.166.0 or later required')
+@unittest.skipUnless(native_codex(), 'native codex-cli 0.173.0 or later required')
 @unittest.skipIf(os.environ.get('DEVLOOP_MACOS_BROKER'), 'macOS refuses a nested sandbox_apply inside the hook sandbox')
 class NativeCodexPolicyTests(unittest.TestCase):
     """The table that sandbox.py hands to the real `codex sandbox` is the whole effective policy."""

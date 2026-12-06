@@ -105,7 +105,7 @@ def ready_config(repo: Path) -> None:
     path.write_text(json.dumps(config, indent=2) + "\n")
 
 
-def checker_env(bins: Path, claude: str | None = "2.1.309 (Claude Code)", codex: str | None = "codex-cli 0.166.0",
+def checker_env(bins: Path, claude: str | None = "2.1.309 (Claude Code)", codex: str | None = "codex-cli 0.173.0",
                 **extra: str) -> dict[str, str]:
     """An env whose PATH holds git and fake claude and codex binaries printing the given version text, and a clean SHELL."""
     bins.mkdir(parents=True, exist_ok=True)
@@ -339,7 +339,7 @@ CODEX_GATE_FIXTURE = r'''import json,os,subprocess,sys,tomllib
 from pathlib import Path
 args=sys.argv[1:]
 if args==['--version']:
- print('codex-cli '+os.environ.get('PROBE_VERSION','0.166.0'));sys.exit(0)
+ print('codex-cli '+os.environ.get('PROBE_VERSION','0.173.0'));sys.exit(0)
 if 'app-server' in args:
  if os.environ.get('DEVLOOP_MACOS_BROKER'):
   if 'PROBE_ARGV' in os.environ:Path(os.environ['PROBE_ARGV']).write_text(json.dumps(args))
