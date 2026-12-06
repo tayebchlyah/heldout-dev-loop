@@ -141,18 +141,19 @@ class KitTextFlowTests(unittest.TestCase):
         self.assertRegex(frontmatter, r"(?m)^disable-model-invocation:\s*true\s*$")
         self.assertRegex(GARDEN_OPENAI.read_text(), r"(?m)^\s*allow_implicit_invocation:\s*false\s*$")
 
-        # O4: the procedure names.
+        # O4 (as replaced by Garden Plan): the procedure names.
         for name in ("## Gardener", "Gardener Log.md", "Proof: red at", "stacks:", "Track S",
-                     "CODING_STANDARDS.md"):
+                     "CODING_STANDARDS.md", "garden-plan"):
             self.assertIn(name, text)
         for verdict in ("encode", "fix", "keep", "drop"):
             self.assertRegex(text, rf"`{verdict}`")
-        self.assertRegex(text, re.compile(r"\bat most 3\b", re.I))
         self.assertRegex(text, re.compile(r"structure or type", re.I))
         self.assertRegex(text, re.compile(r"lint rule", re.I))
         self.assertRegex(text, re.compile(r"guard test", re.I))
         self.assertRegex(text, re.compile(r"\bone commit\b[^.\n]*\bcheck\b", re.I))
-        self.assertRegex(text, re.compile(r"\bnever builds?\b[^.\n]*\bopen PR\b", re.I))
+        self.assertRegex(text, re.compile(r"\bplan run\b[^.\n]*\bbuilds nothing\b", re.I))
+        self.assertRegex(text, re.compile(r"\bslice\b[^.\n]*\bin.progress\b[^.\n]*\bnever changes?\b|"
+                                          r"\bin.progress\b[^.\n]*\bslice\b[^.\n]*\bnever changes?\b", re.I))
 
         # O5: the log header and the run verdict.
         self.assertIn("| Date | Item | Verdict | Check | Proof |", text)
