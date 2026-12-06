@@ -17,7 +17,7 @@ from unittest import mock
 
 import support  # noqa: F401
 from build_fixtures import HANG_SECONDS, BuildSandbox
-from build_run import control, runs, supervise
+from build_run import control, prepare, runs, supervise, targets
 from test_devloop import run_cli
 
 
@@ -59,12 +59,15 @@ class ControlTests(BuildSandbox):
                               stdin=subprocess.DEVNULL)
         return Path(done.stdout.strip()) / "dev-loop" / "pause.json"
 
-    def ended_run(self, *args: str, env: dict | None = None) -> str:
-        run = self.start(*(args or ("alpha",)), env=env)[0]
-        supervisor = self.wait_ended(run)["supervisor_pid"]
-        deadline = time.monotonic() + HANG_SECONDS
-        while time.monotonic() < deadline and runs.alive(supervisor):
-            time.sleep(0.05)
+    def ended_run(self, **extra: object) -> str:
+        with mock.patch.dict("os.environ", self.env, clear=True):
+            unit = targets.resolve(self.main, self.notes, [("alpha", "claude")], {}, False)[0]
+            run = runs.allocate(self.common, self.main, prepare.run_base(unit["kind"], unit["issue"], unit["slug"]))
+            data = {"state": "ended", "jobs": 3, "stall": 20, "timeout": None, "model": None, "effort": "medium",
+                    "harness": "claude", "account": "default", "depends_on": [], "no_issue": False, "worktree": None,
+                    "session": "s-0", "ended": runs.now_iso(), "result": "stopped", **unit, **extra}
+            folder = runs.create(self.common, run, data)
+            runs.update(folder, **prepare.prepare(self.main, {**data, "run": run}))
         return run
 
     def synthetic(self, run: str, **fields: object) -> str:
@@ -103,7 +106,7 @@ class ControlTests(BuildSandbox):
         run = self.ended_run()
         code, out = self.build("resume", run)
         self.assertEqual((code, out["run"], out["state"]), (0, run, "running"))
-        record = self.wait_invocations(2)[1]
+        record = self.wait_invocations(1)[0]
         argv = record["argv"]
         self.assertEqual(record["name"], "claude")
         self.assertIn("-p", argv)
@@ -115,24 +118,27 @@ class ControlTests(BuildSandbox):
     def test_resume_other_harness(self) -> None:
         run = self.ended_run()
         tree = self.run_json(run)["worktree"]
+        note = self.pause_note(run)
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("{}")
         code, out = self.build("resume", run, "--harness", "codex")
         self.assertEqual((code, out["state"]), (0, "running"))
-        record = self.wait_invocations(2)[1]
+        record = self.wait_invocations(1)[0]
         argv = record["argv"]
         self.assertEqual(record["name"], "codex")
         self.assertEqual(argv[argv.index("-C") + 1], tree)
         self.assertEqual(argv.count("--add-dir"), 5)
         self.assertEqual(argv[-1], "$continue")
         self.assertNotIn("resume", argv)
+        self.assertTrue(note.exists())
         self.wait_ended(run)
-        self.assertTrue(self.pause_note(run).exists())
 
     def test_resume_reads_the_environment_at_its_call_slow(self) -> None:
-        run = self.ended_run(env={**self.env, "CLAUDE_CONFIG_DIR": "/acc/a"})
+        run = self.ended_run(account="/acc/a")
         self.assertEqual(self.run_json(run)["account"], "/acc/a")
         code, _ = self.build("resume", run, env={**self.env, "CLAUDE_CONFIG_DIR": "/acc/b"})
         self.assertEqual(code, 0)
-        record = self.wait_invocations(2)[1]
+        record = self.wait_invocations(1)[0]
         self.assertEqual(record["env"]["CLAUDE_CONFIG_DIR"], "/acc/b")
         self.assertEqual(self.run_json(run)["account"], "/acc/b")
         self.wait_ended(run)
@@ -273,10 +279,10 @@ class ControlTests(BuildSandbox):
             with self.subTest(args):
                 code, out = run_cli("build", args[0], *repo, *args[1:], cwd=self.repo, env=self.env)
                 self.assertEqual(code, 2, out)
-        self.assertEqual(len(self.invocations()), 1)
+        self.assertEqual(self.invocations(), [])
         code, _ = run_cli("build", "resume", *repo, run, "$(touch x)", cwd=self.repo, env=self.env)
         self.assertEqual(code, 0)
-        record = self.wait_invocations(2)[1]
+        record = self.wait_invocations(1)[0]
         self.assertEqual(record["argv"][record["argv"].index("-p") + 1], "$(touch x)")
         self.wait_ended(run)
         self.assertFalse((self.repo / "x").exists())
