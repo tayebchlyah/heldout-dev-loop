@@ -11,7 +11,7 @@ Remove the 1.4 global install first: `npx github:tayebchlyah/heldout-dev-loop#<t
 - **Rollback of a project:** `git revert` the upgrade commit.
 - **Rollback of a machine to 1.4:** `npx github:tayebchlyah/heldout-dev-loop#v1.4.0` reinstalls the global install. Do not keep it on a machine whose projects use the kit.
 
-Upgrade notes per version (board, seal, 2.0.0): [`reference/kit.md`](../reference/kit.md) `## Upgrade`.
+Upgrade notes per version (board, seal, 3.0.0): [`reference/kit.md`](../reference/kit.md) `## Upgrade`.
 
 ## Upgrade to 2.0.0
 
@@ -26,6 +26,6 @@ Upgrade notes per version (board, seal, 2.0.0): [`reference/kit.md`](../referenc
 
 From 1.4.0: write `dev-loop.local.json` with your notes path, run `npx github:tayebchlyah/heldout-dev-loop#v2.0.0 uninstall-global` (try `--dry-run` first, and keep a personal vault guard first), then `init`, change the user deny list, install the Codex skills, rename `CONTEXT.md` to `GLOSSARY.md` if you want, and run `check_setup.py`.
 
-From 1.5.x: run `upgrade` on a branch, then the user steps above.
+From 1.5.x: run `upgrade` on a branch, then the user steps above, the optional rename of `CONTEXT.md` to `GLOSSARY.md`, and `check_setup.py`.
 
 Rollback: `git revert` the upgrade commit, then `npx github:tayebchlyah/heldout-dev-loop#v1.4.0` on each machine for a 1.4 project.
