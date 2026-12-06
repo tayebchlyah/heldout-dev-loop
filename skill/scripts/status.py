@@ -15,6 +15,13 @@ import devloop
 from devloop import emit, find_plan, frontmatter, git, specs
 from notes_path import NotesPathError, TrackedLocalFile, resolve
 
+GLOSSARIES = ("GLOSSARY.md", "GLOSSARY-MAP.md", "CONTEXT.md", "CONTEXT-MAP.md")
+
+
+def has_glossary(top: Path) -> bool:
+    """True when a glossary or a glossary map is a file at the repo root `top`."""
+    return any((top / name).is_file() for name in GLOSSARIES)
+
 
 def git_dir_of(worktree: Path) -> str | None:
     """The git dir of a worktree top level, read from its `.git` (a folder, or a `gitdir:` file in a linked worktree),
@@ -200,8 +207,8 @@ def detect(repo: Path, feature: str | None, notes: Path) -> dict:
     top = git(repo, "rev-parse", "--show-toplevel")
     if top is None or git(repo, "rev-parse", "HEAD") is None:
         return result(0, "git rev-parse HEAD fails", "Stage 0 Bootstrap: git init and a first commit")
-    if not any((Path(top) / name).is_file() for name in ("GLOSSARY.md", "CONTEXT.md")):
-        return result(0, "no glossary: GLOSSARY.md or CONTEXT.md", "Stage 0 Bootstrap: write GLOSSARY.md")
+    if not has_glossary(Path(top)):
+        return result(0, "no glossary: GLOSSARY.md, GLOSSARY-MAP.md or CONTEXT.md", "Stage 0 Bootstrap: write GLOSSARY.md")
     if feature is None:
         branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD")
         if branch and "/" in branch:

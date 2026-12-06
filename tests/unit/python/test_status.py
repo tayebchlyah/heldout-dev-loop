@@ -38,8 +38,20 @@ class StatusTests(Sandbox):
     def test_stage_0_without_a_glossary(self) -> None:
         git(self.repo, "rm", "-q", "GLOSSARY.md")
         out = self.status()
-        self.assertEqual(out["stage"], 0)
-        self.assertIn("glossary", out["check"].lower())
+        self.assertEqual((out["stage"], out["check"], out["next"]),
+                         (0, "no glossary: GLOSSARY.md, GLOSSARY-MAP.md or CONTEXT.md",
+                          "Stage 0 Bootstrap: write GLOSSARY.md"))
+
+    def test_only_a_root_glossary_file_ends_stage_0(self) -> None:
+        git(self.repo, "rm", "-q", "GLOSSARY.md")
+        for name in ("GLOSSARY.md", "GLOSSARY-MAP.md", "CONTEXT.md", "CONTEXT-MAP.md"):
+            with self.subTest(name=name):
+                put(self.repo / name, "# Map\n\n- [Ordering](src/ordering/GLOSSARY.md)\n")
+                self.assertEqual(self.status()["stage"], 1)
+                (self.repo / name).unlink()
+        (self.repo / "GLOSSARY-MAP.md").mkdir()
+        put(self.repo / "src" / "GLOSSARY-MAP.md", "# Map\n")
+        self.assertEqual(self.status()["stage"], 0)
 
     def test_stage_0_without_a_notes_path(self) -> None:
         env = {k: v for k, v in self.env.items() if k != "DEV_LOOP_NOTES"}
