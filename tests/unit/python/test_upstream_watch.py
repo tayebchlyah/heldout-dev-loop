@@ -303,6 +303,46 @@ class UpstreamWatchTests(unittest.TestCase):
         for text in ("rc notes", "draft notes", "pin notes", "older notes"):
             self.assertNotIn(text, body)
 
+    def test_keyword_lines_above_the_cut_note(self) -> None:
+        listing = [release("v1.2.0", "- plain fix"), release("v1.1.0", "x" * 3000 + "\n- Hooks can block @ann in #7\n"
+                                                                  "- other line\n- `codex EXEC` uses ``policy``"),
+                   release("v1.0.0")]
+        routes = {"repos/o/rel/releases/latest": {"tag_name": "v1.2.0"},
+                  **compare("o/rel", "v1.0.0", "v1.2.0", []), **trees("o/rel", "v1.0.0", "v1.2.0", {}, {}),
+                  "repos/o/rel/releases?per_page=20&page=1": listing}
+        hits = ("Note lines of ` v1.1.0 ` that name a keyword:\n\n```text\n- Hooks can block @ann in #7\n"
+                "- `codex EXEC` uses ``policy``\n```\n\n<details><summary><code>v1.1.0</code></summary>")
+        for name, extra, shown in (("keywords", {"keywords": ["hook", "Exec"]}, True), ("no keywords", {}, False)):
+            with self.subTest(name):
+                src = source("rel", "release", pin="v1.0.0", version="1.0.0", **extra)
+                code, out = self.run_watch([src], routes, "--dry-run")
+                self.assertEqual(code, 0, out)
+                body = out["body"]
+                self.assertEqual(hits in body, shown)
+                self.assertEqual(body.count("that name a keyword"), int(shown))
+                self.assertEqual(body.count("- other line"), 0)
+
+    def test_body_too_long_keeps_keyword_lines_after_the_notes(self) -> None:
+        src = source("rel", "release", pin="v1.0.0", version="1.0.0", keywords=["hook"])
+        log = [("1" * 40, "fix: commit number 1")]
+        base = {"repos/o/rel/releases/latest": {"tag_name": "v1.1.0"},
+                **compare("o/rel", "v1.0.0", "v1.1.0", [{"filename": "AGENTS.md", "status": "modified"}],
+                          commits=["1" * 40]),
+                **trees("o/rel", "v1.0.0", "v1.1.0", {"AGENTS.md": "1"}, {"AGENTS.md": "2"}),
+                **path_commits("o/rel", "v1.1.0", "AGENTS.md", log)}
+        for name, hit, kept in (("short hits", "- hook line {n}", True), ("long hits", "- hook " + "k" * 2600, False)):
+            with self.subTest(name):
+                notes = [release(f"v1.{n}.0", "z" * 3000 + "\n" + hit.format(n=n)) for n in range(30, 0, -1)]
+                _, out = self.run_watch([src], {**base, "repos/o/rel/releases?per_page=20&page=1": notes + [release("v1.0.0")]},
+                                        "--dry-run")
+                body = out["body"]
+                self.assertLess(len(body), 65536)
+                self.assertNotIn("z" * 100, body)
+                self.assertIn("Release note bodies left out", body)
+                self.assertEqual("Note lines of ` v1.30.0 ` that name a keyword" in body, kept)
+                self.assertEqual("Keyword note lines left out" in body, not kept)
+                self.assertIn("commit number 1", body)
+
     def test_release_notes_when_the_pin_is_not_listed(self) -> None:
         src = source("rel", "release", pin="v1.0.0", version="1.0.0")
         routes = {"repos/o/rel/releases/latest": {"tag_name": "v1.1.0"},
