@@ -239,7 +239,7 @@ def command(reviewer: str, export: Path, entry: dict, output: Path) -> list[str]
     model = entry.get("model")
     if reviewer == "codex":
         return ["codex", "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check",
-                "-C", str(export), "-c", 'default_permissions="devloop-review"', "-c", CODEX_FILESYSTEM,
+                "-C", str(export), "-c", 'default_permissions="devloop-review"', "-c", CODEX_FILESYSTEM, "-c", 'approval_policy="never"',
                 "-c", f'model_reasoning_effort="{entry["effort"]}"', *(["-m", model] if model else []),
                 "-o", str(output), "-"]
     return ["claude", "-p", "--restricted", "--strict-mcp-config", "--tools=Read,Grep,Glob", "--output-format", "json",

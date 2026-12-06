@@ -96,7 +96,7 @@ class SecondReviewRunTests(unittest.TestCase):
         self.assertEqual(Path(argv[6]).resolve(), cwd)
         for value in ['default_permissions="devloop-review"',
                       'permissions.devloop-review.filesystem={":minimal"="read", ":project_roots"="read", '
-                      '":tmpdir"="none", ":slash_tmp"="none"}', 'model_reasoning_effort="high"']:
+                      '":tmpdir"="none", ":slash_tmp"="none"}', 'approval_policy="never"', 'model_reasoning_effort="high"']:
             self.assertEqual(argv[argv.index(value) - 1], "-c")
         self.assertIn("-o", argv)
         self.assertEqual(argv[-1], "-")
