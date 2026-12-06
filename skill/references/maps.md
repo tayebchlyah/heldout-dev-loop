@@ -4,7 +4,7 @@ Work larger than one feature gets a map: the Stage 1 map trigger, then the route
 
 Root: `<notes>/Maps/<Effort Title>/`, `<notes>` the output of `scripts/notes_path.py`. Never inside the repo. `<Effort Title>`: the effort's title.
 
-- `handoff.md`: the grilling state Stage 1 hands over. Read it first when the user says "chart the map from" its path.
+- `handoff.md`: the grilling state Stage 1 hands over. First line `Written: <YYYY-MM-DD>`, the day Stage 1 writes it; next line "Claims may be stale: check branches, PRs and issues before you act"; then the state. Read it first when the user says "chart the map from" its path; before you act on a claim in it, do that check.
 - Destination (the map's first section): when you chart, write it as the list of dev-loop features, by slug, each with the map decisions it relies on. Stage 1 of each feature reads it to find its map.
 
 ## Wayfinding operations
