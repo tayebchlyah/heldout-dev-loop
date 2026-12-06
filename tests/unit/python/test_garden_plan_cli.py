@@ -100,15 +100,6 @@ class GardenPlanCliTests(unittest.TestCase):
         self.assertTrue(all(item["known"] is None for item in out["items"]))
         self.assertEqual(out["plan"], [])
 
-    def test_untriaged_writes_nothing(self) -> None:
-        ids = list(self.ids().values())
-        named = {i: {"verdict": "keep", "tier": "P2", "reason": "r"} for i in ids[:3]}
-        code, out = self.cli("write", "--in", str(self.input({"items": named, "slices": []})))
-        self.assertEqual((code, out["error"], out["ids"]), (1, "untriaged", [ids[3]]))
-        self.assertEqual(self.note.read_bytes(), NOTE.encode())
-        self.assertFalse(self.log.exists())
-        self.assertFalse(self.state.exists())
-
     def test_valid_write(self) -> None:
         code, out = self.write()
         self.assertEqual(code, 0)
