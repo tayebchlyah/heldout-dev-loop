@@ -20,6 +20,7 @@ Fixture choices the spec leaves open:
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import subprocess
@@ -40,6 +41,11 @@ MINIMUM = "0.173.0"
 TOO_OLD = "0.172.0"
 MISSING_ON_FAILURE = 'missing onFailure: "block" on '
 APPROVAL = 'approval_policy="never"'
+MISSING_TRUST = "missing trusted Codex hook hash"
+EVENT_LABELS = {"PreToolUse": "pre_tool_use", "PostToolUse": "post_tool_use", "SessionStart": "session_start",
+                "UserPromptSubmit": "user_prompt_submit", "Stop": "stop", "SubagentStart": "subagent_start",
+                "SubagentStop": "subagent_stop", "PermissionRequest": "permission_request",
+                "PreCompact": "pre_compact", "PostCompact": "post_compact", "SessionEnd": "session_end"}
 USER_GROUP = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo heron-user-guard", "timeout": 5}]}
 
 
@@ -50,6 +56,20 @@ def script_of(hook: dict) -> str | None:
         if f"/{script}\"" in command or command.rstrip().endswith(f"/{script}"):
             return script
     return None
+
+
+def trust_hash(event: str, group: dict, hook: dict, on_failure: bool) -> str:
+    """Codex rust-v0.174.0 trust hash of one hook entry (the Stage 4 `discovery` row of the spec)."""
+    handler = {"type": hook.get("type", "command"), "command": hook["command"],
+               "timeout": hook.get("timeout", 600), "async": hook.get("async", False)}
+    for key in ("statusMessage", "onFailure") if on_failure else ("statusMessage",):
+        if hook.get(key) is not None:
+            handler[key] = hook[key]
+    identity = {"event_name": EVENT_LABELS[event], "hooks": [handler]}
+    if group.get("matcher") is not None:
+        identity["matcher"] = group["matcher"]
+    text = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def version_lines(output: str) -> list[str]:
@@ -138,6 +158,27 @@ class FailClosedProject(unittest.TestCase):
                                "--repo", str(project)], env=env, capture_output=True, text=True, timeout=300)
         return done.returncode, done.stdout + done.stderr
 
+    def hooks_trust(self, project: Path, walls_on_failure: bool) -> str:
+        """`check_setup.py --hooks-trust` output, with a Codex config root that trusts each project hook entry; the
+        two wall hashes cover `onFailure` only when `walls_on_failure`."""
+        codex_home = self.home / ".codex"
+        codex_home.mkdir(exist_ok=True)
+        lines = [f"[projects.{json.dumps(str(project))}]", 'trust_level = "trusted"']
+        for event, groups in self.hooks(project).items():
+            for g, group in enumerate(groups):
+                for h, hook in enumerate(group.get("hooks", [])):
+                    covered = walls_on_failure or script_of(hook) is None
+                    key = f"{project}/{HOOKS}:{EVENT_LABELS[event]}:{g}:{h}"
+                    lines += ["", f"[hooks.state.{json.dumps(key)}]",
+                              f"trusted_hash = {json.dumps(trust_hash(event, group, hook, covered))}"]
+        (codex_home / "config.toml").write_text("\n".join(lines) + "\n")
+        env = {**self.env, "CODEX_HOME": str(codex_home),
+               "PATH": f"{self.stub_codex(MINIMUM)}{os.pathsep}{self.env.get('PATH', '')}"}
+        done = subprocess.run([sys.executable, str(CHECKER), "--harness", "codex", "--home", str(self.home),
+                               "--repo", str(project), "--hooks-trust"], cwd=project, env=env,
+                              capture_output=True, text=True, timeout=300)
+        return done.stdout + done.stderr
+
     def assert_walls_fail_closed(self, hooks: dict) -> None:
         """O1 and O2 on a parsed `.codex/hooks.json`."""
         for script in WALLS:
@@ -161,15 +202,22 @@ class FailClosedProject(unittest.TestCase):
 
 class FreshInstallTests(FailClosedProject):
     def test_f1_fresh_install_writes_fail_closed_walls_that_setup_accepts(self) -> None:
-        """F1, O1, O2, O4: `init` with both harnesses gives the two Codex walls `onFailure` "block" with timeout
+        """F1, O1, O2, O4, O8: `init` with both harnesses gives the two Codex walls `onFailure` "block" with timeout
         30, matcher and status message kept, and no other Codex entry the key; `check_setup.py --harness codex`
-        with codex-cli 0.173.0 names no version and no `onFailure` failure."""
+        with codex-cli 0.173.0 names no version and no `onFailure` failure; `--hooks-trust` with each entry's
+        trusted hash names no missing hash when the wall hashes cover `onFailure`, and `pre_tool_use` when not."""
         project = self.init("heron-bakery")
         self.assert_walls_fail_closed(self.hooks(project))
         with self.subTest(oracle=4):
             _, output = self.check_setup(project)
             self.assertEqual(version_lines(output), [], output)
             self.assertEqual(on_failure_lines(output), [], output)
+        with self.subTest(oracle=8, walls="hash with onFailure"):
+            output = self.hooks_trust(project, walls_on_failure=True)
+            self.assertEqual([line for line in output.splitlines() if MISSING_TRUST in line], [], output)
+        with self.subTest(oracle=8, walls="hash without onFailure"):
+            output = self.hooks_trust(project, walls_on_failure=False)
+            self.assertTrue([line for line in output.splitlines() if "pre_tool_use" in line], output)
 
 
 class UpgradeTests(FailClosedProject):
