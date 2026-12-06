@@ -10,6 +10,7 @@ import tempfile
 import unicodedata
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from source_fixtures import key, set_branch, set_main, source_repo
 from support import git_in
@@ -237,11 +238,13 @@ class SourceWallTests(unittest.TestCase):
 
     def test_unreadable_main_file_is_an_error(self) -> None:
         origin = self.repo
-        git_in(origin, "config", "uploadpack.allowFilter", "true")
         clone = origin.parent / "clone"
-        git_in(origin.parent, "clone", "-q", "--filter=blob:none", "-b", "main", f"file://{origin}", str(clone))
-        set_main(origin, key(["internal/"]))
-        git_in(clone, "fetch", "-q", "origin")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GIT_NO_LAZY_FETCH", None)
+            git_in(origin, "config", "uploadpack.allowFilter", "true")
+            git_in(origin.parent, "clone", "-q", "--filter=blob:none", "-b", "main", f"file://{origin}", str(clone))
+            set_main(origin, key(["internal/"]))
+            git_in(clone, "fetch", "-q", "origin")
         env = dict(os.environ, HOME=str(clone.parent), GIT_NO_LAZY_FETCH="1")
         set_main(self.repo, key(["cmd/"]))
         blob = git_in(self.repo, "rev-parse", "main:dev-loop.json").strip()
