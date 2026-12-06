@@ -1,6 +1,6 @@
 """Targets of `devloop build start`: syntax, resolution to units, refusal of a busy unit.
 
-Public API: `BadTarget`, `parse`, `slice_slug`, `resolve`, `busy`.
+Public API: `BadTarget`, `parse`, `slice_slug`, `resolve`, `run_busy`, `busy`.
 """
 
 from __future__ import annotations
@@ -104,17 +104,25 @@ def _worktrees(main: Path) -> list[tuple[str, str]]:
     return found
 
 
-def busy(main: Path, common: Path, units: list[dict]) -> dict | None:
+def run_busy(common: Path, names: list[str]) -> dict | None:
     every = runs.all_runs(common)
-    owned = {str(Path(data["worktree"]).resolve()) for _, data in every if data.get("worktree")}
-    trees = _worktrees(main)
-    for unit in units:
-        mine = [data for _, data in every if data.get("target") == unit["target"]]
+    for target in names:
+        mine = [data for _, data in every if data.get("target") == target]
         for data in mine:
             if runs.effective(data).get("state") in ("queued", "running"):
-                return {"error": "busy", "target": unit["target"], "run": data["run"]}
+                return {"error": "busy", "target": target, "run": data["run"]}
         if mine and runs.effective(mine[-1]).get("result") != "merged":
-            return {"error": "busy", "target": unit["target"], "run": mine[-1]["run"]}
+            return {"error": "busy", "target": target, "run": mine[-1]["run"]}
+    return None
+
+
+def busy(main: Path, common: Path, units: list[dict]) -> dict | None:
+    taken = run_busy(common, [unit["target"] for unit in units])
+    if taken:
+        return taken
+    owned = {str(Path(data["worktree"]).resolve()) for _, data in runs.all_runs(common) if data.get("worktree")}
+    trees = _worktrees(main)
+    for unit in units:
         pattern = re.compile(rf"(\d+-)?{re.escape(unit['slug'])}")
         for path, branch in trees:
             if pattern.fullmatch(branch.rsplit("/", 1)[-1]) and str(Path(path).resolve()) not in owned:
