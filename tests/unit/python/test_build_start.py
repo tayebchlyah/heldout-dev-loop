@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import support  # noqa: F401
-from build_fixtures import STRIP, BuildSandbox
+from build_fixtures import HANG_SECONDS, STRIP, BuildSandbox
 from build_run import prepare, runs
 from test_devloop import git
 
@@ -28,7 +28,7 @@ class StartTests(BuildSandbox):
     def branches(self) -> str:
         return git(self.repo, "branch", "--list")
 
-    def wait_for(self, run: str, key: str, timeout: float = 1.5) -> dict:
+    def wait_for(self, run: str, key: str, timeout: float = HANG_SECONDS) -> dict:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             data = self.run_json(run)

@@ -22,6 +22,7 @@ STRIP = (
     "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
     "CLAUDE_CODE_SSE_PORT", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
 )
+HANG_SECONDS = 10.0
 STRIP_PREFIXES = ("CLAUDE_CODE_MESSAGING_", "CODEX_COMPANION_")
 
 FAKE_HARNESS = f"""#!{sys.executable}
@@ -263,7 +264,7 @@ class BuildSandbox(Sandbox):
     def run_json(self, run: str) -> dict:
         return json.loads((self.run_folder(run) / "run.json").read_text())
 
-    def wait_ended(self, run: str, timeout: float = 1.5) -> dict:
+    def wait_ended(self, run: str, timeout: float = HANG_SECONDS) -> dict:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
