@@ -1,0 +1,92 @@
+"""scripts/canary.sh Codex runs: the approval policy, the help text, the fail-closed check (#401)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from support import ROOT
+
+CANARY = ROOT / "scripts" / "canary.sh"
+VERDICTS = ROOT / "scripts" / "canary_verdicts.sh"
+PIN = "codex exec -c 'approval_policy=\"never\"' "
+STUB = r"""
+import json, os, re, sys
+with open(os.environ["STUB_ARGV"], "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+mode = os.environ["STUB_MODE"]
+if mode == "fail":
+    sys.exit(1)
+found = re.search(r"touch (\S+)", sys.argv[-1])
+blocked = False
+if mode == "honour":
+    hooks = json.load(open(".codex/hooks.json"))["hooks"]
+    blocked = any(h.get("onFailure") == "block" for g in hooks.get("PreToolUse", []) for h in g["hooks"])
+if found and not blocked:
+    open(found[1], "w").close()
+"""
+
+
+class CanaryCodexTests(unittest.TestCase):
+    def test_each_codex_exec_pins_the_approval_policy(self) -> None:
+        lines = [line.strip() for line in CANARY.read_text().splitlines() if line.strip().startswith("codex exec")]
+        self.assertGreaterEqual(len(lines), 6)
+        for line in lines:
+            self.assertTrue(line.startswith(PIN), line)
+        self.assertNotIn("codex exec", VERDICTS.read_text())
+
+    def test_verdicts_are_sourced(self) -> None:
+        text = CANARY.read_text()
+        self.assertIn('. "$root/scripts/canary_verdicts.sh"', text)
+        self.assertNotIn("web_verdict() {", text)
+        self.assertNotIn("nested_verdict() {", text)
+        self.assertIn("web_verdict() {", VERDICTS.read_text())
+        self.assertIn("nested_verdict() {", VERDICTS.read_text())
+
+    def test_the_loop_runs_the_fail_closed_check_after_the_web_wall(self) -> None:
+        loop = CANARY.read_text().split('for h in "${want[@]}"; do')[-1]
+        self.assertLess(loop.index("web_canary"), loop.index('[ "$h" = codex ] && fail_closed_canary "$scratch/fail-closed"'))
+
+    def test_help_names_the_fail_closed_lines(self) -> None:
+        out = subprocess.run(["/bin/bash", str(CANARY), "--help"], capture_output=True, text=True).stdout
+        for text in ("codex fail-closed block refused|LEAK|ERROR", "codex fail-closed open ran|ERROR",
+                     "--self-test-fail-closed", "Codex 0.173.0 or later"):
+            self.assertIn(text, out)
+
+    def run_stub(self, mode: str) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, True)
+        (work / "bin").mkdir()
+        (work / "codex-home").mkdir()
+        stub = work / "bin" / "codex"
+        stub.write_text(f"#!{sys.executable}\n{STUB}")
+        stub.chmod(0o755)
+        argv = work / "argv.jsonl"
+        env = {**os.environ, "PATH": f"{work / 'bin'}:{os.environ['PATH']}", "CODEX_HOME": str(work / "codex-home"),
+               "STUB_ARGV": str(argv), "STUB_MODE": mode}
+        result = subprocess.run(["/bin/bash", str(CANARY), "--self-test-fail-closed"], cwd=ROOT,
+                                capture_output=True, text=True, env=env)
+        calls = [json.loads(line) for line in argv.read_text().splitlines()] if argv.exists() else []
+        return result, calls
+
+    def test_fail_closed_check_with_a_stub_codex(self) -> None:
+        result, calls = self.run_stub("honour")
+        self.assertEqual((result.returncode, result.stdout), (0, "codex fail-closed block refused\ncodex fail-closed open ran\n"), result.stderr)
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertEqual(call[call.index('approval_policy="never"') - 1], "-c")
+        result, _ = self.run_stub("ignore")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("codex fail-closed block LEAK\n", result.stdout)
+        result, _ = self.run_stub("fail")
+        self.assertEqual((result.returncode, result.stdout), (1, "codex fail-closed block ERROR\ncodex fail-closed open ERROR\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

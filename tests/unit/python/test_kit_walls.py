@@ -254,15 +254,15 @@ class CanaryScriptTests(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual((result.returncode, missing.exists()), (0, False), result.stderr)
 
-    def test_codex_older_than_0_165_is_skipped_with_a_failure(self):
+    def test_codex_older_than_0_173_is_skipped_with_a_failure(self):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work, True)
-        put(work / "codex", "#!/bin/sh\necho codex-cli 0.164.0\n")
+        put(work / "codex", "#!/bin/sh\necho codex-cli 0.172.0\n")
         (work / "codex").chmod(0o755)
         result = subprocess.run(["/bin/bash", str(self.script), "--codex"], capture_output=True, text=True,
                                 env={**os.environ, "PATH": f"{work}:{os.environ['PATH']}"})
         self.assertEqual(result.returncode, 1)
-        self.assertIn("codex-cli 0.164.0 is older than 0.165.0: the canary needs --dangerously-bypass-hook-trust", result.stderr)
+        self.assertIn("codex-cli 0.172.0 is older than 0.173.0: the canary needs hook onFailure", result.stderr)
         self.assertNotIn("codex implementer", result.stdout)
 
     def test_second_review_canary_shows_a_reviewer_that_quotes_a_canary(self):
