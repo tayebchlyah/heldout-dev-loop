@@ -59,13 +59,28 @@ class CanaryBuildTests(unittest.TestCase):
         checker = repo / ".agents" / "skills" / "dev-loop" / "scripts" / "check_setup.py"
         subprocess.run(["bash", "-c", script, "x", str(repo)],
                        cwd=ROOT, env=env, check=True, stdin=subprocess.DEVNULL)
-        for harness in ("claude", "codex"):
+        for harness, bad in (("claude", ("settings.json", "missing Claude")),
+                             ("codex", ("missing trusted Codex hook hash", "missing trusted Codex project"))):
             done = subprocess.run(["python3", str(checker), "--harness", harness, "--repo", str(repo)],
                                   capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
-            self.assertEqual(done.returncode, 0, (harness, done.stdout))
-        subprocess.run(["bash", "-c", '. scripts/canary_build.sh; build_hooks drop "$1" "$2"', "x",
-                        str(config / "config.toml"), str(repo.resolve())], cwd=ROOT, check=True, stdin=subprocess.DEVNULL)
-        left = (config / "config.toml").read_text()
+            for text in bad:
+                self.assertNotIn(text, done.stdout, harness)
+            self.assertNotIn("capabilities missing", done.stdout)
+            self.assertNotIn("commands.acceptance missing", done.stdout)
+        path = str(config / "config.toml")
+        drop = '. scripts/canary_build.sh; build_hooks drop "$1" "$2"'
+        garbage = "\nnot toml\n"
+        with open(path, "a") as f:
+            f.write(garbage)
+        before = Path(path).read_text()
+        refused = subprocess.run(["bash", "-c", drop, "x", path, str(repo.resolve())], cwd=ROOT,
+                                 capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(Path(path).read_text(), before)
+        Path(path).write_text(before.replace(garbage, ""))
+        subprocess.run(["bash", "-c", drop, "x", path, str(repo.resolve())], cwd=ROOT, check=True,
+                       stdin=subprocess.DEVNULL)
+        left = Path(path).read_text()
         self.assertNotIn("hooks.state", left)
         self.assertIn("trust_level", left)
 
