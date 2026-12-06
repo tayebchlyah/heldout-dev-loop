@@ -392,6 +392,7 @@ class GateScopeTests(unittest.TestCase):
             put(repo / "tests" / "unit" / "python" / "test_dev_loop.py", "print('SKILL-RAN')\n")
             put(repo / "tests" / "unit" / "node" / "a.test.mjs", "")
             (repo / "node_modules" / "playwright").mkdir(parents=True)
+            (repo / "node_modules" / "yaml").mkdir()
             put(repo / ".gitignore", "node_modules/\n")
             for path in ("reference/cli/status.md", "README.md", "scripts/repo_rules.py", "cliff.toml", "x.txt"):
                 put(repo / path, "a\n")
@@ -432,6 +433,7 @@ class GateTempLeakTests(unittest.TestCase):
             put(repo / "tests" / "unit" / "node" / "a.test.mjs", "")
             put(repo / "blat.txt", "blat")
             (repo / "node_modules" / "playwright").mkdir(parents=True)
+            (repo / "node_modules" / "yaml").mkdir()
             for entries, left in rows:
                 with self.subTest(entries=entries):
                     put(repo / "tests" / "unit" / "python" / "test_dev_loop.py",
@@ -458,7 +460,7 @@ class GateFailureReportTests(unittest.TestCase):
         return subprocess.run(["bash", "scripts/gate.sh"], cwd=repo, capture_output=True, text=True,
                               env=env, timeout=60)
 
-    def make_repo(self, root: Path, py: str, playwright: bool = True) -> Path:
+    def make_repo(self, root: Path, py: str, packages: tuple = ("playwright", "yaml")) -> Path:
         repo = root / "repo"
         for name in ("gate.sh", "temp_leak.sh", "suite_lock.sh"):
             put(repo / "scripts" / name, (ROOT / "scripts" / name).read_text())
@@ -466,8 +468,8 @@ class GateFailureReportTests(unittest.TestCase):
             (ROOT / "tests" / "unit" / "python" / "junit_report.py").read_text())
         put(repo / "tests" / "unit" / "python" / "test_dev_loop.py", py)
         put(repo / "tests" / "unit" / "node" / "a.test.mjs", "")
-        if playwright:
-            (repo / "node_modules" / "playwright").mkdir(parents=True)
+        for package in packages:
+            (repo / "node_modules" / package).mkdir(parents=True)
         return repo
 
     def temp_leak_case(self, reports: Path) -> ET.Element:
@@ -498,12 +500,13 @@ class GateFailureReportTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout)
             self.assertIsNone(self.temp_leak_case(reports).find("failure"))
 
-    def test_missing_playwright_prints_a_failed_line(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = self.make_repo(Path(tmp).resolve(), "pass\n", playwright=False)
-            run = self.run_gate(repo, None)
-            self.assertEqual(run.returncode, 1)
-            self.assertEqual(run.stdout.strip(), "FAILED setup: run npm ci && npx playwright install chromium")
+    def test_a_missing_node_package_prints_a_failed_line(self) -> None:
+        for packages in ((), ("playwright",), ("yaml",)):
+            with self.subTest(packages=packages), tempfile.TemporaryDirectory() as tmp:
+                repo = self.make_repo(Path(tmp).resolve(), "pass\n", packages)
+                run = self.run_gate(repo, None)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(run.stdout.strip(), "FAILED setup: run npm ci && npx playwright install chromium")
 
 
 class TempLeakRuleTests(unittest.TestCase):
