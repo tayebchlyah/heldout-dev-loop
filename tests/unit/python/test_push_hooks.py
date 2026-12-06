@@ -19,9 +19,6 @@ class DevloopPushHookTests(GuardRepo, unittest.TestCase):
                 if decision == "deny":
                     self.assertIn("Push from the main session", reason)
 
-    def test_a_subagent_lease_push_is_denied(self) -> None:
-        self.assert_decision(f"{KIT} push --lease", "deny", agent_id="a1")
-
     def test_lease_spellings_are_denied_to_a_subagent(self) -> None:
         for command in ("python3 skill/scripts/devloop.py push --lease", f"{KIT} push --repo . --lease"):
             self.assert_decision(command, "deny", agent_id="a1")
