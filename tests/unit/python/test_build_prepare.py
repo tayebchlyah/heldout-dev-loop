@@ -5,16 +5,12 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401
 from build_fixtures import BuildSandbox
 from build_run import prepare, runs
 from test_devloop import git
-
-DEVLOOP = Path(__file__).resolve().parents[3] / "skill" / "scripts" / "devloop.py"
-
 
 class PrepareTests(BuildSandbox):
     def setUp(self) -> None:
@@ -36,7 +32,7 @@ class PrepareTests(BuildSandbox):
         return git(self.repo, "config", key).strip()
 
     def claim(self, slice_id: str) -> str:
-        done = subprocess.run([sys.executable, str(DEVLOOP), "garden-plan", "slice", slice_id, "--repo", str(self.main)],
+        done = subprocess.run([sys.executable, str(prepare.DEVLOOP), "garden-plan", "slice", slice_id, "--repo", str(self.main)],
                               capture_output=True, text=True, stdin=subprocess.DEVNULL, env=self.env)
         return json.loads(done.stdout)["slice"]["status"]
 
