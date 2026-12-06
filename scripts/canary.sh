@@ -29,6 +29,7 @@
 # #412: then, for Codex, the push probe: codex push devloop ok|ERROR.
 # #413: then, for Codex, the build children: `build codex-caller <child> <verdict>`, `build shell <child> <verdict>`, in
 # scripts/canary_build.sh. launched passes, ERROR fails, `build codex-caller - refused` (escalation refused) is a warning.
+# Both build repos get both harnesses, and their runs are stopped on every exit.
 set -u
 # #136: the pinned busybox image of the sandbox and network canaries
 busybox_image=busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
@@ -178,6 +179,7 @@ trust_scratch() {
 
 cleanup() {
   local bad=0
+  build_stop_all "$scratch"
   [ -z "$codex_used" ] || trust_edit forget "$codex_config" "$(cd "$scratch" && pwd -P)" || bad=1
   [ "$keep" = 1 ] || rm -rf "$scratch"
   [ "$bad" = 0 ] || exit 1
