@@ -5,8 +5,6 @@ Public API: `shares`, `plan`, `recommend`, `view`, `render`.
 
 from __future__ import annotations
 
-import re
-
 from garden_plan.model import TIERS, frozen
 
 HEADER = "| Slice | Tier | Track | Items | Files | Wave | Depends on | Status |"
