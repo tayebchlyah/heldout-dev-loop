@@ -135,6 +135,19 @@ class PushTests(Sandbox):
     def test_a_plain_name_and_a_detached_head_are_refused(self) -> None:
         self.assert_not_feature([("topic", "topic"), (None, None)])
 
+    def test_a_tag_named_like_main_does_not_hide_the_branch(self) -> None:
+        git(self.repo, "tag", "main")
+        self.assert_refused((), "not-a-feature-branch", "main")
+
+    def test_a_tag_named_like_the_branch_pushes_the_plain_branch(self) -> None:
+        self.branch("feat/x")
+        git(self.repo, "tag", "feat/x")
+        code, payload = self.push()
+        self.assertEqual(code, 0, payload)
+        self.assertEqual(payload["branch"], "feat/x")
+        self.assertEqual(self.remote_sha("refs/heads/feat/x"), self.head())
+        self.assertEqual(self.remote_sha("refs/heads/heads/feat/x"), "")
+
     def test_lease_needs_a_matching_upstream(self) -> None:
         self.branch("fix/a")
         self.assert_refused(("--lease",), "no-upstream", "fix/a")
