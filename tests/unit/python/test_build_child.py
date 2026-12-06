@@ -1,0 +1,114 @@
+"""Tests for build_run/child.py: child environment, prompts, argv of both harnesses, kit setup check."""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+import support  # noqa: F401
+from build_run import child
+
+COMMON = Path("/c/.git")
+WT_GIT = Path("/c/.git/worktrees/w")
+RUN = Path("/c/.git/dev-loop/builds/r1")
+
+
+class ChildTests(unittest.TestCase):
+    def test_child_env_strips_session_variables_and_keeps_accounts(self) -> None:
+        env = {name: "x" for name in child.STRIP}
+        env.update({"CLAUDE_CODE_MESSAGING_X": "1", "CODEX_COMPANION_Y": "1", "CLAUDE_CONFIG_DIR": "/a", "CODEX_HOME": "/b", "PATH": "/bin", "ANTHROPIC_API_KEY": "k"})
+        out = child.child_env(env, RUN, 3, cpus=4)
+        for name in child.STRIP + ("CLAUDE_CODE_MESSAGING_X", "CODEX_COMPANION_Y"):
+            self.assertNotIn(name, out)
+        for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH", "ANTHROPIC_API_KEY"):
+            self.assertEqual(out[name], env[name])
+        self.assertEqual(out["TMPDIR"], str(RUN / "tmp"))
+        self.assertEqual(out["DEVLOOP_TEST_JOBS"], "2")
+        self.assertEqual(child.child_env(env, RUN, 3, cpus=12)["DEVLOOP_TEST_JOBS"], "4")
+        self.assertEqual(child.child_env(out, RUN, 3, cpus=12), child.child_env(env, RUN, 3, cpus=12))
+
+    def test_caller_harness(self) -> None:
+        cases = [
+            ({"CLAUDECODE": "1"}, "claude"),
+            ({"CLAUDE_CODE_SESSION_ID": "s"}, "claude"),
+            ({"CODEX_THREAD_ID": "t"}, "codex"),
+            ({"CLAUDECODE": "", "CODEX_THREAD_ID": "t"}, "codex"),
+            ({"CLAUDECODE": "", "CODEX_THREAD_ID": ""}, None),
+            ({}, None),
+        ]
+        for env, want in cases:
+            with self.subTest(env=env):
+                self.assertEqual(child.caller_harness(env), want)
+
+    def test_account(self) -> None:
+        self.assertEqual(child.account("claude", {"CLAUDE_CONFIG_DIR": "/a"}), "/a")
+        self.assertEqual(child.account("claude", {"CODEX_HOME": "/b"}), "default")
+        self.assertEqual(child.account("codex", {"CODEX_HOME": "/b"}), "/b")
+        self.assertEqual(child.account("codex", {}), "default")
+
+    def test_prompts(self) -> None:
+        wt = Path("/w/t")
+        text = child.prompt("slice", "G1", "claude", "101-first-slice", 101, wt)
+        self.assertTrue(text.startswith("/garden G1\nBuild run: 101-first-slice\nIssue: #101\nWorktree: "))
+        self.assertTrue(text.endswith("Track S accepted by the build caller."))
+        self.assertTrue(child.prompt("slice", "G1", "codex", "r", 1, wt).startswith("$garden G1\n"))
+        slug = child.prompt("slug", "widget", "claude", "r", None, wt)
+        self.assertEqual(slug.split("\n")[0], "Start Delivery of widget")
+        self.assertNotIn("Track S", slug)
+        self.assertIn("\nIssue: none\n", slug)
+        self.assertEqual(child.continue_prompt("codex", "fix it"), "$continue\n\nfix it")
+        self.assertEqual(child.continue_prompt("claude", None), "/continue")
+
+    def test_claude_argv(self) -> None:
+        base = ["claude", "-p", "go", "--permission-mode", "auto", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose", "--model", "opus", "--effort", "high"]
+        self.assertEqual(child.claude_argv("go", None, "high"), base)
+        self.assertEqual(child.claude_argv("go", "sonnet", "low")[11], "sonnet")
+        self.assertEqual(child.claude_argv("go", None, "high", "s1"), base + ["--resume", "s1"])
+        self.assertEqual(child.claude_argv("$(touch x)", None, "high")[2], "$(touch x)")
+
+    def test_codex_argv(self) -> None:
+        grants = child.codex_grants(COMMON, WT_GIT)
+        self.assertEqual(grants, [COMMON / "objects", COMMON / "refs", COMMON / "logs", COMMON / "dev-loop", WT_GIT])
+        argv = child.codex_argv("do it", Path("/w/t"), RUN, "high", None, grants)
+        self.assertEqual(argv[:5], ["codex", "exec", "-C", "/w/t", "--json"])
+        self.assertEqual(argv[5:7], ["-o", str(RUN / "last.md")])
+        self.assertIn('approval_policy="never"', argv)
+        self.assertIn('default_permissions="dev-workspace"', argv)
+        self.assertIn("model_reasoning_effort=high", argv)
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"], [str(g) for g in grants])
+        self.assertNotIn(str(COMMON), argv)
+        for banned in ("--sandbox", "--dangerously-bypass-hook-trust", "--model"):
+            self.assertNotIn(banned, argv)
+        self.assertEqual(argv[-1], "do it")
+        with_model = child.codex_argv("do it", Path("/w/t"), RUN, "high", "gpt-x", grants)
+        self.assertEqual(with_model[with_model.index("--model") + 1], "gpt-x")
+        self.assertEqual(with_model[-1], "do it")
+
+    def test_codex_resume_argv(self) -> None:
+        grants = child.codex_grants(COMMON, WT_GIT)
+        argv = child.codex_resume_argv("sess", "again", RUN, "high", "gpt-x", grants)
+        self.assertEqual(argv[:3], ["codex", "exec", "--json"])
+        self.assertEqual(argv[-3:], ["resume", "sess", "again"])
+        self.assertIn('default_permissions="dev-workspace"', argv)
+        self.assertIn("gpt-x", argv)
+        values = [a for a in argv if a.startswith("permissions.dev-workspace.filesystem.")]
+        self.assertEqual(values, [f'permissions.dev-workspace.filesystem."{g}"="write"' for g in grants])
+        self.assertNotIn("-C", argv)
+        self.assertNotIn("--add-dir", argv)
+
+    def test_setup_failures(self) -> None:
+        main = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, main)
+        self.assertEqual(child.setup_failures(main, "claude"), [f"no kit check_setup.py in {main}"])
+        script = main / ".agents/skills/dev-loop/scripts/check_setup.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("raise SystemExit(0)\n")
+        self.assertIsNone(child.setup_failures(main, "claude"))
+        script.write_text("print('a bad')\nprint()\nprint('b bad')\nraise SystemExit(1)\n")
+        self.assertEqual(child.setup_failures(main, "codex"), ["a bad", "b bad"])
+
+
+if __name__ == "__main__":
+    unittest.main()
