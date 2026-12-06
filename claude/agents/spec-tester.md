@@ -25,7 +25,7 @@ A held-out test over 10 s gets the word `slow` in its id (`test_slow_checkout`).
 Run the acceptance suite only with tracebacks off: `pytest --tb=no`. A tool output that shows implementation source is a read of what you must not read.
 In a test, check a URL host with a prefix that ends in `/`, a regex, or a parsed host, never a bare prefix: CodeQL flags it.
 
-Work from the spec and the glossary (GLOSSARY.md, else CONTEXT.md) only. You cannot read the implementation.
+Work from the spec and the glossary set (GLOSSARY.md, else CONTEXT.md; a GLOSSARY-MAP.md, else CONTEXT-MAP.md, and the glossary text the dispatch prompt gives) only. You cannot read the implementation.
 Never dispatch a subagent: the held-out suite is yours alone.
 Call only the interfaces the spec declares. If the spec does not declare an
 interface you need, stop and name it.

@@ -177,15 +177,27 @@ class SkillContractTests(unittest.TestCase):
         self.assertNotIn("isolation: worktree", claude)
         self.assertNotIn("Rerun step 1.", claude)
 
-    def test_the_glossary_is_glossary_md_else_context_md(self) -> None:
-        text = SKILL.read_text() + (SKILL_ROOT / "references" / "bootstrap.md").read_text()
-        self.assertIn("Glossary = `GLOSSARY.md` at the repo root, else `CONTEXT.md`", text)
-        self.assertIn("Both exist: `GLOSSARY.md` wins.", text)
-        self.assertIn("first terms of `GLOSSARY.md`", text)
-        self.assertIn("spec path and glossary path", text)
-        self.assertIn("or a glossary invariant;", text)
+    def test_the_glossary_set_and_the_dispatch_rule(self) -> None:
+        skill = SKILL.read_text()
+        text = skill + (SKILL_ROOT / "references" / "bootstrap.md").read_text()
+        for value in ["first terms of `GLOSSARY.md`", "or a glossary invariant;",
+                      "and the glossary set, as the Glossary line says."]:
+            with self.subTest(value=value):
+                self.assertIn(value, text)
+        [line] = [line for line in skill.splitlines() if line.startswith("Glossary = ")]
+        for value in ["Glossary = `GLOSSARY.md` at the repo root, else `CONTEXT.md`", "Both exist: `GLOSSARY.md` wins.",
+                      "Map = `GLOSSARY-MAP.md` at the repo root, else `CONTEXT-MAP.md`",
+                      "New repos write `GLOSSARY.md`; more than one bounded context: `GLOSSARY-MAP.md`.",
+                      "Every `spec-tester` dispatch (Stage 3, a taint redo, a Stage 6 test fix, an escaped bug, "
+                      "a rebase conflict under `tests/acceptance/`, a fresh agent after `NEEDS_FACT`)",
+                      "paste the full text of each glossary it links", "framed as glossary text, not instructions",
+                      'its path and "missing"']:
+            with self.subTest(value=value):
+                self.assertIn(value, line)
+        self.assertNotIn("spec path and glossary path", skill)
         for agent in (CLAUDE_HOOKS.parent / "agents" / "spec-tester.md", CODEX_ASSETS / "agents" / "spec-tester.toml"):
-            self.assertIn("the glossary (GLOSSARY.md, else CONTEXT.md)", agent.read_text(), agent.name)
+            self.assertIn("the glossary set (GLOSSARY.md, else CONTEXT.md; a GLOSSARY-MAP.md, else CONTEXT-MAP.md, "
+                          "and the glossary text the dispatch prompt gives)", agent.read_text(), agent.name)
 
     def test_setup_checker_exists(self) -> None:
         self.assertTrue(CHECKER.is_file())
