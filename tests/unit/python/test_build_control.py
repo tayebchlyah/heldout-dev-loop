@@ -27,6 +27,8 @@ class ControlTests(BuildSandbox):
         paths = runs.repo_paths(self.repo)
         assert paths is not None
         self.main, self.common = paths
+        self.spec("alpha")
+        self.spec("beta")
 
     def start(self, *args: str, env: dict | None = None) -> list[str]:
         code, out = self.build("start", *args, env=env)
@@ -58,10 +60,10 @@ class ControlTests(BuildSandbox):
         return Path(done.stdout.strip()) / "dev-loop" / "pause.json"
 
     def ended_run(self, *args: str, env: dict | None = None) -> str:
-        run = self.start(*(args or ("G1",)), env=env)[0]
-        self.wait_ended(run)
+        run = self.start(*(args or ("alpha",)), env=env)[0]
+        supervisor = self.wait_ended(run)["supervisor_pid"]
         deadline = time.monotonic() + HANG_SECONDS
-        while time.monotonic() < deadline and not self.pause_note(run).exists():
+        while time.monotonic() < deadline and runs.alive(supervisor):
             time.sleep(0.05)
         return run
 
@@ -72,7 +74,7 @@ class ControlTests(BuildSandbox):
         return run
 
     def leader(self, run: str) -> subprocess.Popen:
-        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "build", "_supervise", run],
+        proc = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGINT, signal.SIG_DFL); time.sleep(30)", "build", "_supervise", run],
                                 start_new_session=True, stdin=subprocess.DEVNULL)
         self.addCleanup(proc.kill)
         threading.Thread(target=proc.wait, daemon=True).start()
@@ -85,7 +87,7 @@ class ControlTests(BuildSandbox):
 
     def test_nudge_resumes_the_same_session_slow(self) -> None:
         self.plan({"session": "s1", "sleep": 30}, {"session": "s1", "sleep": 0.3})
-        run = self.start("G1")[0]
+        run = self.start("alpha")[0]
         self.wait_for(run, "session")
         code, out = self.build("nudge", run, "check the stack")
         self.assertEqual((code, out["run"], out["state"]), (0, run, "running"))
@@ -137,7 +139,7 @@ class ControlTests(BuildSandbox):
 
     def test_resume_after_lost_supervisor(self) -> None:
         self.plan({"sleep": 30}, {})
-        run = self.start("G1")[0]
+        run = self.start("alpha")[0]
         data = self.wait_for(run, "child_pid")
         self.wait_invocations(1)
         os.killpg(data["supervisor_pid"], signal.SIGKILL)
@@ -169,7 +171,7 @@ class ControlTests(BuildSandbox):
 
     def test_stop_cancels_and_checks_the_leader(self) -> None:
         self.plan({"sleep": 30})
-        run = self.start("G1")[0]
+        run = self.start("alpha")[0]
         data = self.wait_for(run, "child_pid")
         code, out = self.build("stop", run)
         self.assertEqual((code, out["run"], out["state"]), (0, run, "ended"))
@@ -239,7 +241,7 @@ class ControlTests(BuildSandbox):
 
     def test_stop_queued_and_all(self) -> None:
         self.plan({"sleep": 30})
-        first, second = self.start("--jobs", "1", "G1", "G2")
+        first, second = self.start("--jobs", "1", "alpha", "beta")
         self.wait_for(first, "child_pid")
         self.assertEqual(self.run_json(second)["state"], "queued")
         code, out = self.build("stop", "--all")
@@ -252,7 +254,7 @@ class ControlTests(BuildSandbox):
 
     def test_stop_terms_a_child_that_ignores_sigint(self) -> None:
         self.plan({"sleep": 30, "ignore_sigint": True})
-        run = self.start("G1")[0]
+        run = self.start("alpha")[0]
         self.wait_for(run, "child_pid")
         args = argparse.Namespace(repo=str(self.repo), run_id=run, all=False)
         with mock.patch.dict("os.environ", self.env, clear=True), mock.patch.object(supervise, "STOP_GRACE_SECONDS", 0.3), \
