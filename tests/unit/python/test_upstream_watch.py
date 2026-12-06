@@ -342,6 +342,10 @@ class UpstreamWatchTests(unittest.TestCase):
                 self.assertEqual("Note lines of ` v1.30.0 ` that name a keyword" in body, kept)
                 self.assertEqual("Keyword note lines left out" in body, not kept)
                 self.assertIn("commit number 1", body)
+                rows = body.split("\n")
+                labels = [i for i, row in enumerate(rows) if row.startswith("Note lines of")]
+                self.assertEqual(len(labels), 30 * int(kept))
+                self.assertTrue(all(rows[i - 1] == "" for i in labels))
 
     def test_release_notes_when_the_pin_is_not_listed(self) -> None:
         src = source("rel", "release", pin="v1.0.0", version="1.0.0")

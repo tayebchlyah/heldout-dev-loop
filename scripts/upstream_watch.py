@@ -108,10 +108,13 @@ def span(text: str) -> str:
     return f"{ticks(text, 1)} {text} {ticks(text, 1)}"
 
 
+def body_text(item: dict) -> str:
+    return (item["body"] or "").replace("\r\n", "\n")
+
+
 def keyword_lines(item: dict, keywords: list[str]) -> list[str]:
     words = [word.lower() for word in keywords]
-    return [line for line in (item["body"] or "").replace("\r\n", "\n").splitlines()
-            if any(word in line.lower() for word in words)]
+    return [line for line in body_text(item).splitlines() if any(word in line.lower() for word in words)]
 
 
 def notes_block(item: dict, keep: set[str], keywords: list[str]) -> list[str]:
@@ -123,7 +126,7 @@ def notes_block(item: dict, keep: set[str], keywords: list[str]) -> list[str]:
         lines += [f"Note lines of {span(item['tag_name'])} that name a keyword:", "", f"{fence}text", text, fence, ""]
     if "notes" not in keep:
         return lines + [f"- {span(item['tag_name'])}: {item['html_url']}"]
-    text = (item["body"] or "").replace("\r\n", "\n")
+    text = body_text(item)
     if len(text) > NOTES_LIMIT:
         text = text[:NOTES_LIMIT] + f"\n[cut at {NOTES_LIMIT} characters, full notes at the link]"
     fence = ticks(text, 3)
@@ -134,11 +137,12 @@ def notes_block(item: dict, keep: set[str], keywords: list[str]) -> list[str]:
 def section(src: dict, old: str, new: str, cmp: dict, files: list[tuple[str, str]], log: list[tuple[str, str]],
             notes: tuple[list[dict], str] | None, keep: set[str]) -> str:
     lines = [f"## {src['name']}: {span(old)} to {span(new)}", "", f"`{src['repo']}`, compare: {cmp['html_url']}", ""]
+    keywords = src.get("keywords", [])
     patch_of = {f["filename"]: f.get("patch") for f in cmp["files"]}
     over = bool(files) and cmp["total_commits"] > len(cmp["commits"])
     had = {"diffs": any(patch_of.get(path) for path, _ in files), "notes": bool(notes and notes[0]),
            "commits": bool(log) or over,
-           "keywords": any(keyword_lines(item, src.get("keywords", [])) for item in (notes[0] if notes else []))}
+           "keywords": any(keyword_lines(item, keywords) for item in (notes[0] if notes else []))}
     for part, text in (("diffs", "Diffs"), ("notes", "Release note bodies"), ("keywords", "Keyword note lines"),
                        ("commits", "Commits")):
         if part not in keep and had[part]:
@@ -170,8 +174,8 @@ def section(src: dict, old: str, new: str, cmp: dict, files: list[tuple[str, str
         elif state == "complete":
             lines += ["The pin has no release in the list: every release is shown.", ""]
         for item in after:
-            lines += notes_block(item, keep, src.get("keywords", []))
-            if "notes" in keep:
+            lines += notes_block(item, keep, keywords)
+            if keep & {"notes", "keywords"}:
                 lines.append("")
         lines.append("")
     return "\n".join(lines)
