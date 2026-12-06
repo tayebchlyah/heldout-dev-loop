@@ -220,10 +220,10 @@ class BuildSandbox(Sandbox):
         for pid in pids:
             try:
                 os.killpg(pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 try:
                     os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
                     pass
         deadline = time.monotonic() + 1
         while time.monotonic() < deadline and any(self._alive(pid) for pid in pids):

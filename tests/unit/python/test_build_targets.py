@@ -88,6 +88,13 @@ class TargetTests(BuildSandbox):
         self.add_run("r-merged", "G1", "ended", result="merged")
         self.assertIsNone(targets.busy(self.main, self.common, units))
 
+    def test_run_busy_needs_no_resolve(self) -> None:
+        self.assertIsNone(targets.run_busy(self.common, ["G4", "nope"]))
+        self.add_run("r-stopped", "G4", "ended", result="stopped")
+        self.add_run("r-merged", "nope", "ended", result="merged")
+        self.assertIsNone(targets.run_busy(self.common, ["G1", "nope"]))
+        self.assertEqual(targets.run_busy(self.common, ["nope", "G4"]), {"error": "busy", "target": "G4", "run": "r-stopped"})
+
     def test_busy_worktree_without_run(self) -> None:
         units = self.resolve("G1")
         git(self.repo, "worktree", "add", "-q", "-b", "fix/55-first-slice", str(self.root / "wt"))

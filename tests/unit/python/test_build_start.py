@@ -1,0 +1,220 @@
+"""Tests for build_run/start.py: `devloop build start`, from the target checks to the started supervisors and the queue."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import support  # noqa: F401
+from build_fixtures import STRIP, BuildSandbox
+from build_run import prepare, runs
+from test_devloop import git
+
+
+class StartTests(BuildSandbox):
+    def start(self, *args: str, env: dict | None = None) -> dict:
+        code, out = self.build("start", *args, env=env)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def slice_status(self, slice_id: str) -> str:
+        done = subprocess.run([sys.executable, str(prepare.DEVLOOP), "garden-plan", "slice", slice_id, "--repo",
+                               str(self.repo)], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=self.env)
+        return json.loads(done.stdout)["slice"]["status"]
+
+    def branches(self) -> str:
+        return git(self.repo, "branch", "--list")
+
+    def wait_for(self, run: str, key: str, timeout: float = 1.5) -> dict:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            data = self.run_json(run)
+            if data.get(key):
+                return data
+            time.sleep(0.05)
+        self.fail(f"run {run} has no {key} within {timeout} s")
+
+    @staticmethod
+    def after(argv: list[str], option: str) -> str:
+        return argv[argv.index(option) + 1]
+
+    def test_two_slices_start_with_issues_branches_and_worktrees(self) -> None:
+        out = self.start("G1", "G2")
+        got = [(r["run"], r["target"], r["state"], r["issue"], r["branch"], r["worktree"]) for r in out["runs"]]
+        trees = self.repo / ".claude" / "worktrees"
+        self.assertEqual(got, [
+            ("101-first-slice", "G1", "starting", 101, "fix/101-first-slice", str(trees / "101-first-slice")),
+            ("102-second-slice", "G2", "starting", 102, "fix/102-second-slice", str(trees / "102-second-slice")),
+        ])
+        for branch in ("fix/101-first-slice", "fix/102-second-slice"):
+            self.assertEqual(git(self.repo, "config", f"branch.{branch}.merge").strip(), f"refs/heads/{branch}")
+        self.assertTrue((trees / "101-first-slice").is_dir() and (trees / "102-second-slice").is_dir())
+        self.assertEqual((self.slice_status("G1"), self.slice_status("G2")), ("in progress", "in progress"))
+        self.assertEqual([r["account"] for r in out["runs"]], ["default", "default"])
+        self.assertEqual(self.run_json("101-first-slice")["account"], "default")
+
+    def test_start_returns_before_the_child_and_survives_the_caller(self) -> None:
+        self.plan({"sleep": 30})
+        begin = time.monotonic()
+        out = self.start("G1")
+        self.assertLess(time.monotonic() - begin, 1.5)
+        run = out["runs"][0]["run"]
+        data = self.wait_for(run, "child_pid")
+        self.assertTrue(runs.is_supervisor(data["supervisor_pid"], run))
+        self.assertTrue(runs.alive(data["child_pid"]))
+
+    def test_claude_child_argv_cwd_and_prompt(self) -> None:
+        run = self.start("G1")["runs"][0]["run"]
+        data = self.wait_ended(run)
+        record = self.invocations()[0]
+        argv = record["argv"]
+        self.assertEqual(record["name"], "claude")
+        self.assertIn("-p", argv)
+        pairs = {"--permission-mode": "auto", "--permission-prompts": "none", "--output-format": "stream-json",
+                 "--model": "opus", "--effort": "medium"}
+        self.assertEqual({k: self.after(argv, k) for k in pairs}, pairs)
+        self.assertEqual(record["cwd"], str(Path(data["worktree"]).resolve()))
+        prompt = self.after(argv, "-p")
+        self.assertTrue(prompt.startswith("/garden G1"), prompt)
+        self.assertIn("Issue: #101", prompt)
+
+    def test_codex_child_argv(self) -> None:
+        run = self.start("G1:codex")["runs"][0]["run"]
+        data = self.wait_ended(run)
+        record = self.invocations()[0]
+        argv = record["argv"]
+        self.assertEqual((record["name"], record["stdin"]), ("codex", ""))
+        self.assertEqual(argv[:4], ["exec", "-C", data["worktree"], "--json"])
+        self.assertEqual(self.after(argv, "-o"), str(self.run_folder(run) / "last.md"))
+        configs = [argv[n + 1] for n, a in enumerate(argv) if a == "-c"]
+        self.assertEqual(configs, ['approval_policy="never"', 'default_permissions="dev-workspace"',
+                                   "model_reasoning_effort=medium"])
+        self.assertNotIn("--model", argv)
+        self.assertTrue(argv[-1].startswith("$garden G1"), argv[-1])
+
+    def test_child_environment_and_account(self) -> None:
+        env = {**self.env, "CLAUDE_CONFIG_DIR": "/acc/a", "CODEX_HOME": "/acc/c",
+               "CLAUDE_CODE_MESSAGING_PORT": "1", "CODEX_COMPANION_TOKEN": "1",
+               **{name: "x" for name in STRIP if name != "CLAUDE_CODE_SESSION_ID"}}
+        out = self.start("G1", env=env)
+        run = out["runs"][0]["run"]
+        self.assertEqual(out["runs"][0]["account"], "/acc/a")
+        self.wait_ended(run)
+        child_env = self.invocations()[0]["env"]
+        self.assertEqual((child_env["CLAUDE_CONFIG_DIR"], child_env["CODEX_HOME"]), ("/acc/a", "/acc/c"))
+        self.assertTrue(child_env["TMPDIR"].startswith(str(self.run_folder(run))), child_env["TMPDIR"])
+        self.assertGreaterEqual(int(child_env["DEVLOOP_TEST_JOBS"]), 2)
+        leaked = [k for k in child_env if k in STRIP or k.startswith(("CLAUDE_CODE_MESSAGING_", "CODEX_COMPANION_"))]
+        self.assertEqual(leaked, [])
+        self.assertEqual(self.run_json(run)["account"], "/acc/a")
+
+    def test_no_harness_exits_2(self) -> None:
+        env = {k: v for k, v in self.env.items() if k != "CLAUDE_CODE_SESSION_ID"}
+        code, out = self.build("start", "G1", env=env)
+        self.assertEqual(code, 2, out)
+        self.assertIn("error", out)
+        for args in (["--issue", "G1"], ["--issue", "G2=5"], ["--issue", "G1=x"], ["--issue", "G1=5", "--no-issue"]):
+            code, out = self.build("start", "G1", *args)
+            self.assertEqual(code, 2, (args, out))
+            self.assertIn("error", out)
+        self.assertFalse(runs.root(self.repo / ".git").exists())
+        self.assertEqual(self.gh_calls(), [])
+        out = self.start("G1", "--harness", "claude", env=env)
+        self.assertEqual(out["runs"][0]["harness"], "claude")
+
+    def test_bad_targets_make_nothing(self) -> None:
+        self.spec("draft-spec", review_status="draft")
+        self.spec("old-spec", shipped="2026-11-01")
+        before = self.branches()
+        for bad in ("draft-spec", "old-spec", "G3", "G4", "nope"):
+            code, out = self.build("start", "G1", bad)
+            self.assertEqual((code, out["error"], out["target"]), (1, "bad-target", bad), out)
+        builds = runs.root(self.repo / ".git")
+        self.assertEqual([p for p in builds.glob("*") if p.is_dir()] if builds.exists() else [], [])
+        self.assertFalse((self.repo / ".claude" / "worktrees").exists())
+        self.assertEqual(self.branches(), before)
+        self.assertEqual([c for c in self.gh_calls() if c[:2] == ["issue", "create"]], [])
+
+    def test_failed_setup_check(self) -> None:
+        code, out = self.build("start", "G1:codex", env={**self.env, "FAKE_SETUP_FAIL": "codex"})
+        self.assertEqual((code, out["error"], out["harness"]), (1, "check-setup-failed", "codex"), out)
+        self.assertIn("- project hooks are not trusted", out["lines"])
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_busy_running_target(self) -> None:
+        self.plan({"sleep": 30})
+        run = self.start("G1")["runs"][0]["run"]
+        code, out = self.build("start", "G1")
+        self.assertEqual((code, out), (1, {"error": "busy", "target": "G1", "run": run}))
+
+    def test_jobs_1_queues_the_second(self) -> None:
+        self.plan({"sleep": 0.2})
+        out = self.start("--jobs", "1", "G1", "G2")
+        second = out["runs"][1]
+        self.assertEqual((second["state"], second["issue"], second["branch"], second["worktree"]),
+                         ("queued", None, None, None))
+        self.assertEqual(out["runs"][0]["state"], "starting")
+        self.assertTrue(Path(self.wait_for(second["run"], "worktree")["worktree"]).is_dir())
+
+    def test_dependency_that_stops_cancels_the_queued_slice(self) -> None:
+        out = self.start("G1", "G5")
+        first, fifth = out["runs"]
+        self.assertEqual((first["state"], fifth["state"]), ("starting", "queued"))
+        self.assertEqual(self.run_json(fifth["run"])["depends_on"], [first["run"]])
+        self.assertEqual(self.wait_ended(first["run"])["result"], "stopped")
+        data = self.wait_ended(fifth["run"])
+        self.assertEqual((data["result"], data["worktree"]), ("cancelled", None))
+
+    def test_dependency_outside_the_call_is_refused(self) -> None:
+        code, out = self.build("start", "G5")
+        self.assertEqual((code, out["error"], out["why"]), (1, "bad-target", "depends-on"))
+
+    def test_unsafe_target_and_modes(self) -> None:
+        code, out = self.build("start", "G1;touch x")
+        self.assertEqual((code, out["error"]), (1, "bad-target"))
+        self.assertFalse((self.repo / "x").exists())
+        run = self.start("G1")["runs"][0]["run"]
+        self.wait_ended(run)
+        folder = self.run_folder(run)
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        for name in ("run.json", "events.jsonl"):
+            self.assertEqual((folder / name).stat().st_mode & 0o777, 0o600, name)
+
+    def test_run_json_holds_caller_session_and_no_env_values(self) -> None:
+        run = self.start("G1")["runs"][0]["run"]
+        data = self.wait_ended(run)
+        self.assertEqual(data["caller_session"], "caller-1")
+        for key in ("state", "created", "child_started", "jobs", "timeout", "stall", "no_issue", "depends_on", "resume"):
+            self.assertIn(key, data)
+        secrets = {v for v in self.env.values() if len(v) > 8}
+        shown = {str(v) for k, v in data.items() if k != "account"}
+        self.assertEqual(secrets & shown, set())
+
+    def test_no_issue(self) -> None:
+        entry = self.start("--no-issue", "G1")["runs"][0]
+        self.assertEqual((entry["run"], entry["branch"], entry["issue"]), ("first-slice", "fix/first-slice", None))
+        self.assertEqual([c for c in self.gh_calls() if c[:2] == ["issue", "create"]], [])
+
+    def test_spec_target_uses_feat_branch(self) -> None:
+        self.spec("widget")
+        entry = self.start("widget")["runs"][0]
+        self.assertEqual((entry["run"], entry["branch"], entry["issue"]), ("7-widget", "feat/7-widget", 7))
+        self.wait_ended(entry["run"])
+        prompt = self.after(self.invocations()[0]["argv"], "-p")
+        self.assertTrue(prompt.startswith("Start Delivery of widget"), prompt)
+        self.assertIn("Issue: #7", prompt)
+
+    def test_concurrent_starts_of_one_target_make_one_run(self) -> None:
+        self.plan({"sleep": 30})
+        argv = [sys.executable, str(prepare.DEVLOOP), "build", "start", "G1", "--repo", str(self.repo)]
+        procs = [subprocess.Popen(argv, cwd=self.repo, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) for _ in range(2)]
+        outs = [(p.communicate(timeout=10)[0], p.returncode) for p in procs]
+        self.assertEqual(sorted(code for _, code in outs), [0, 1], outs)
+        failed = next(json.loads(text) for text, code in outs if code == 1)
+        self.assertEqual(failed["error"], "busy")
+        mine = [d for _, d in runs.all_runs(self.repo / ".git") if d.get("target") == "G1"]
+        self.assertEqual(len(mine), 1)
