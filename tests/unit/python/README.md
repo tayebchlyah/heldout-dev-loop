@@ -30,6 +30,7 @@ One file per subject. A new test file adds its line here.
 - `test_release_guard.py`, `test_sandbox_run.py`: release guards, setup, kit, text; `sandbox-run.py` (real Docker; none: skip, `DEVLOOP_REQUIRE_DOCKER=1` fails, set in CI).
 - `test_release_workflow.py`: the workflows as text: CI jobs, shards and their aggregate jobs, the release workflow, its config and scripts, the impact map refresh.
 - `test_metrics.py`, `test_metrics_cli.py`, `test_ci.py`, `test_ci_skip.py`, `test_kit_reference.py`: `metrics`; `ci wait` (stub `gh`), `ci-skip`; `kit_reference`, `kit_matches`, kit-source flows.
+- `test_build_text.py`: kit text of the parallel build procedure.
 - `test_gardener.py`, `test_retro.py`, `test_feature_gate.py`: `garden` skill, kit text, harness names; `review_due`, `sessions`; `review-merge`, `acceptance`.
 - `test_garden_inbox.py`: `garden_plan/inbox.py`: Gardener and Deferred items, ids, groups, open rule, removal, ruling insert.
 - `test_garden_model.py`: `garden_plan/model.py`: judgment check errors, kept and new slice ids, frozen slices, status changes.

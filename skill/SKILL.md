@@ -28,6 +28,7 @@ Stage 1 sizes the work:
 
 Shaping: Stages 1 and 2, on `main`, high effort. Stops at the spec approval. Track S: Stage 1, then build in the same session under the grant.
 Delivery: Stages 3 to 7 chained, under the grant, medium effort. Both run in one session by default. A new session is optional: a full context, another machine or harness, kit drift (`/pause`, `/continue`). Each stage ends: run `scripts/devloop.py status` again, then the next stage. Stage 3 start, `status` `kit_drift` `direction` `worktree-newer`: `git fetch origin`; `git show origin/main:.dev-loop/MANIFEST.json` has the worktree kit version: main checkout is behind, not an unmerged upgrade: rebase it as the Stage 2 start does, then stop; tell the user to start a new session. Else stop; tell the user to merge the kit upgrade to `main` and start a new session there. `main-newer`: see Where each stage runs. Kit upgrade: own PR on `main` before Delivery.
+Parallel build (two or more units can start, a request for one, or a `Build run:` prompt line): read [references/build.md](references/build.md), section Child: a child.
 
 Autonomy grant (Delivery, Track S after Stage 1):
 

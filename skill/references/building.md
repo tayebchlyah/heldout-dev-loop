@@ -15,6 +15,10 @@ Source: pstack 0.15.51 principle skills (https://github.com/cursor/plugins/tree/
 7. **Separate before serializing shared state.** Apply when concurrent actors can write the same file, branch, key or state object. Give each actor its own target first. Use a lock only when one shared writer is a real invariant.
 8. **Explain the number.** Apply before you measure, and before you trust, report or act on a number you measured. Before the run, write down the result that would change a decision and the noise floor. Name what limits it and rule out that it measured something else. For a performance number, run [benchmark.md](benchmark.md).
 
+## Temp files
+
+A temp file goes under `$TMPDIR` with a unique name (`mktemp`), never at a fixed path.
+
 ## Merge danger
 
 SKILL.md Stage 7. Merge danger: a one-way door, or a `human-path` reason. Before the PR waits for the user, find the one fact the change is safe because of. Prove it as far down this ladder as is cheap: 1 You said so (worthless alone). 2 You pointed at the line (`file:line`). 3 You showed the bad case cannot happen. 4 You ran it: a script or test that calls the real code and fails loud if the fact is false. 5 You reproduced it in the running app. Once the danger is known (a one-way door at PR time, `human-path` after `merge-check`), add the fact, the step reached, the proof, or `unproven` to the PR body with `gh pr edit`.
