@@ -120,5 +120,6 @@ Rung 4 runs nothing. Its proof is each quoted past instance, body line `Proof: s
 - `run`: at `write`, row format of the contract.
 - `drop`: at `write`, the item leaves `## Gardener`.
 - `encode`, `fix`: at `sync`, when the slice PR merges. `Check`: the test name, the lint rule or the standards line (`fix`: empty). `Proof`: `red at <sha>` (rung 4: `seen at <sha>`; `fix`: the PR URL).
-- `keep`: no row.
+- `keep`: no row at `write`. A `keep` item (P0 to P2) delivered by a slice gets a row at `sync`: `Check` empty, `Proof` the PR URL.
+- A cell: whitespace run is one space, `|` is `\|`.
 - A delivered Deferred item: no row, `sync` adds `  - Ruling <date>: close fixed by <PR URL>`.
