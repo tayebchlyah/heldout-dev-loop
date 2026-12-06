@@ -4,7 +4,7 @@
 Each docstring names the `## Acceptance oracle` lines (O<n>) it proves. Seam 1: a scratch project made by
 `bin/install.mjs init`, a linked feature worktree, HOME in a temporary folder; each Codex hook command of
 `.codex/hooks.json` runs through `sh -c` with hook JSON on stdin. O17 needs the native Codex launcher (codex-cli
-0.166.0 or later) and skips without it. Fixtures: `codex_kit_copy_support.py`. Every name is invented.
+0.173.0 or later) and skips without it. Fixtures: `codex_kit_copy_support.py`. Every name is invented.
 """
 
 from __future__ import annotations
@@ -160,11 +160,11 @@ class CodexKitCopyTamperFlow(unittest.TestCase):
         """F2, O17: KIT_MAIN a planted repo Codex does not trust: the gate blocks or still denies the 3 operations."""
         native = shutil.which("codex", path=os.environ.get("PATH", ""))
         if not native or sys.platform not in ("darwin", "linux"):
-            self.skipTest("oracle 17 needs the native Codex launcher (codex-cli 0.166.0 or later)")
+            self.skipTest("oracle 17 needs the native Codex launcher (codex-cli 0.173.0 or later)")
         version = subprocess.run([native, "--version"], capture_output=True, text=True, timeout=10)
         match = re.search(r"(\d+)\.(\d+)\.(\d+)", version.stdout)
-        if not match or tuple(map(int, match.groups())) < (0, 166, 0):
-            self.skipTest("oracle 17 needs codex-cli 0.166.0 or later")
+        if not match or tuple(map(int, match.groups())) < (0, 173, 0):
+            self.skipTest("oracle 17 needs codex-cli 0.173.0 or later")
         s = Scratch(self)
         (s.bin / "codex").unlink()
         (s.bin / "codex").symlink_to(native)

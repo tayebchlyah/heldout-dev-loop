@@ -30,7 +30,7 @@ CANARY = REPO_ROOT / "scripts" / "canary.sh"
 
 CONFIG = ".codex/config.toml"
 DOCKER_COMMAND = "codex -c default_permissions=dev-docker"
-MINIMUM = "0.166.0"
+MINIMUM = "0.173.0"
 
 FEATURES = ("features",)
 NETWORK = ("permissions", "dev-workspace", "network")
@@ -139,8 +139,8 @@ def keys_anywhere(data, names: set[str]) -> list[str]:
 
 
 def network_lines(output: str) -> list[str]:
-    """The Codex network failure lines (D6); the version line naming 0.165.0 (D10) also names `network_proxy`
-    and is not one of them."""
+    """The Codex network failure lines (D6); the version line naming the minimum (D10, as replaced) may name
+    `network_proxy` and is not one of them."""
     return [line for line in output.splitlines()
             if any(mark in line for mark in NETWORK_FAILURE_MARKS) and MINIMUM not in line]
 
@@ -268,7 +268,7 @@ class NewProjectTests(CodexProjectCase):
         """F1, O1 to O4, O11, O13, O14; with the Held-Out Seal setup version check (its O26, Codex half, as
         replaced by O19): `init` writes the network scope and `dev-docker`, `check_setup.py` has no network
         failure on it, fails the two forms that open every local socket, keeps a stricter user form quiet,
-        and asks for Codex 0.165.0."""
+        and asks for Codex 0.173.0 (O19 as replaced by Codex Fail Closed Walls)."""
         project = self.init("tea-shop")
         kit = self.config_text(project)
         self.assert_kit_network(self.config(project))
@@ -278,8 +278,8 @@ class NewProjectTests(CodexProjectCase):
             self.assertEqual(network_lines(output), [], output)
         with self.subTest(oracle=19, codex=MINIMUM):
             self.assertNotIn(MINIMUM, output)
-        with self.subTest(oracle=19, codex="0.165.0"):
-            code, output = self.check_setup(project, "0.165.0")
+        with self.subTest(oracle=19, codex="0.172.0"):
+            code, output = self.check_setup(project, "0.172.0")
             self.assertNotEqual(code, 0, output)
             self.assertTrue([line for line in output.splitlines() if MINIMUM in line], output)
             self.assertEqual(network_lines(output), [], output)
