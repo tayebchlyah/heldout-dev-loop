@@ -50,6 +50,8 @@
   devloop.py metrics [--repo PATH] [--feature SLUG] [--write]
                                                       the token cost of each stage of a feature, its row in Feature Metrics.md
   devloop.py sessions --since DAYS [--repo PATH]       the Claude Code and Codex sessions of the repo, for retro
+  devloop.py garden-plan items | write --in FILE | slice ID [--status TEXT] [--repo PATH]
+                                                      the weekly garden plan: read the inbox, write the judgment, claim a slice
   devloop.py decide --kind decision|discovery --what T --why T --evidence T [--result T] [--risk] [--feature SLUG] [--repo PATH]
                                                       append one row to the decision log
   devloop.py pause [--event] [--intent T] [--verified T] [--open T] [--next T] [--agent ID=TASK ...] [--run LOG ...] [--feature SLUG] [--repo PATH]
@@ -510,6 +512,20 @@ def main() -> int:
     sessions.add_argument("--since", type=positive_int, required=True)
     sessions.add_argument("--repo", default=".")
     sessions.set_defaults(run=("retro", "cmd_sessions"))
+
+    garden = commands.add_parser("garden-plan").add_subparsers(dest="garden_command", required=True)
+    items = garden.add_parser("items")
+    items.add_argument("--repo", default=".")
+    items.set_defaults(run=("garden_plan.cli", "cmd_items"))
+    write = garden.add_parser("write")
+    write.add_argument("--in", dest="input", required=True)
+    write.add_argument("--repo", default=".")
+    write.set_defaults(run=("garden_plan.cli", "cmd_write"))
+    slice_ = garden.add_parser("slice")
+    slice_.add_argument("id")
+    slice_.add_argument("--status")
+    slice_.add_argument("--repo", default=".")
+    slice_.set_defaults(run=("garden_plan.cli", "cmd_slice"))
 
     decide = commands.add_parser("decide")
     decide.add_argument("--kind", choices=["decision", "discovery"], required=True)

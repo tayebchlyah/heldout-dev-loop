@@ -20,6 +20,7 @@ Dogfood: repo runs dev-loop on itself, installed kit pinned to the latest tag, r
 - `skill/scripts/autonomy.py`: `decide`, `pause`, pause note in `status`; `verify.py`, `drive.mjs`, `capture.py`: `verify-init`, `drive`, `capture`.
 - `skill/scripts/ci.py`: `ci wait`, the GitHub settings check; `ci_skip.py`: `ci-skip`.
 - `skill/scripts/metrics.py`: `metrics`; `retro.py`: `status` `review_due`, `sessions`.
+- `skill/scripts/garden_plan/`: `garden-plan`: `inbox` (items, ids, edits), `model` (judgment check), `layout` (waves, note), `store` (notes files, log), `cli`.
 - `skill/scripts/release.py`: `release-check`, `release-plan`, `release-record`, `release-notes`; `release_carry.py`: the `accept` carry; `release_rulings.py`: `## Deferred` parser; `sandbox-run.py`: audit sandbox (Docker).
 - `skill/scripts/audit/`: `audit-run` package: one module per step, shared `common`, `skilltext`, `safefs`.
 - `skill/scripts/mutation/`: `mutation`: `run.py` (selection, protocol, checks, report), built-in adapters `mutmut.py`, `stryker.py`, `mutago.py` (`adapter.py` shared), `setup.py` (its `check_setup.py` lines), `heldout.py` (held-out folder rules `setup.py` and adapters share).
@@ -82,6 +83,7 @@ Read `reference/cli/<command>.md` before you change, test or debug a command, or
 - `cleanup`: `reference/cli/cleanup.md`
 - `metrics`: `reference/cli/metrics.md`
 - `sessions`: `reference/cli/sessions.md`
+- `garden-plan`: `reference/cli/garden-plan.md`
 - `release-check`: `reference/cli/release-check.md`
 - `ci-skip`: `reference/cli/ci-skip.md`
 - `release-notes`: `reference/cli/release-notes.md`
