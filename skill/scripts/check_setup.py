@@ -670,6 +670,15 @@ def project_trust_groups(home: Path, repo: Path, env: Mapping[str, str]) -> list
     return [("Trust the project, then run /hooks in Codex.", trust_failures)] if trust_failures else []
 
 
+def user_sandbox_mode_lines(home: Path, env: Mapping[str, str]) -> list[str]:
+    """#412: a root sandbox_mode key in the user Codex config makes Codex ignore the kit permission profile."""
+    path = codex_home(env, home) / "config.toml"
+    config, _ = load_toml(path, [])
+    if "sandbox_mode" not in config:
+        return []
+    return [f"Remove the root sandbox_mode key from {path}: Codex ignores the kit permission profile while it is set."]
+
+
 def check_project(home: Path, repo: Path, harness: str, env: Mapping[str, str]) -> tuple[list[str], list[tuple[str, list[str]]]]:
     """D10: the kit against its manifest, the project merged files, and no user-level skill."""
     failures = check_manifest(repo) + check_user_skill(home, env) + check_gate_guard(repo)
@@ -678,7 +687,8 @@ def check_project(home: Path, repo: Path, harness: str, env: Mapping[str, str]) 
         return failures + check_on_failure(repo) + check_claude_repo(repo), security_audit_groups(home, harness, env)
     root = repo / ".codex"
     failures += check_codex_root(root, root / "rules" / "dev-loop.rules")
-    return failures, project_trust_groups(home, repo, env) + codex_skill_groups(home) + security_audit_groups(home, harness, env)
+    legacy = [(line, []) for line in user_sandbox_mode_lines(home, env)]
+    return failures, project_trust_groups(home, repo, env) + legacy + codex_skill_groups(home) + security_audit_groups(home, harness, env)
 
 
 def main() -> int:
