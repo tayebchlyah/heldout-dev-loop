@@ -44,7 +44,7 @@ Verification budget, tiers T0 to T4: [references/tests.md](references/tests.md) 
 
 ## Pause and continue
 
-A usage limit, a switch of account or of harness stops the work. `/pause` writes the pause note; `/continue` (Codex `$pause`, `$continue`) wakes the stopped subagents, or takes over from the note when `status` shows `paused`. Read [references/pause.md](references/pause.md) for either, or a plain "continue" after a stop. Never dispatch a new agent on unfinished work.
+A usage limit, a switch of account or of harness stops the work. `/pause` (Codex `$pause`) writes the pause note; `/continue` (Codex `$continue`) wakes the stopped subagents, or takes over from the note when `status` shows `paused`. Read [references/pause.md](references/pause.md) for either, or a plain "continue" after a stop. Never dispatch a new agent on unfinished work.
 
 ## Detect the stage
 
