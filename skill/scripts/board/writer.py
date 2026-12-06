@@ -17,7 +17,7 @@ from typing import Callable
 import autonomy  # the scripts folder, on sys.path wherever the board package loads
 import release_rulings
 from notes_path import main_ref
-from status import cherry, detect_feature, rebasing
+from status import cherry, detect_feature, has_glossary, rebasing
 
 from . import sources, state, store
 
@@ -265,7 +265,7 @@ def run(dl: ModuleType, repo: Path, notes: Path, home: Path, *, event: str | Non
         payload["skipped"].append(skip("no-dev-loop"))
         return 0, payload
     # Stage 0 (the conditions of `detect`, without its scan of every spec): no HEAD, or no glossary.
-    glossary = any((Path(top) / name).is_file() for name in ("GLOSSARY.md", "CONTEXT.md"))
+    glossary = has_glossary(Path(top))
     if dl.git(repo, "rev-parse", "HEAD") is None or not glossary:
         payload["skipped"].append(skip("stage-0"))
         return 0, payload
