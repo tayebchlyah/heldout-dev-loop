@@ -35,17 +35,6 @@ class BoardRobustTests(Board):
         log.start()
         self.addCleanup(log.stop)
 
-    def test_stage_0_skip_follows_the_glossary_set(self) -> None:
-        (self.repo / "GLOSSARY.md").unlink()
-        code, payload = self.board()
-        self.assertTrue(self.skipped(payload, "stage-0"), payload)
-        for name in ("GLOSSARY.md", "GLOSSARY-MAP.md", "CONTEXT.md", "CONTEXT-MAP.md"):
-            with self.subTest(name=name):
-                put(self.repo / name, "# Map\n")
-                code, payload = self.board()
-                self.assertFalse(self.skipped(payload, "stage-0"), payload)
-                (self.repo / name).unlink()
-
     def test_malformed_board_files_are_left_alone(self) -> None:
         """Review Focus 1: a bad JSON line, no frontmatter, a sync conflict copy: unchanged, exit 0."""
         self.worktree("tiny", prefix="fix")

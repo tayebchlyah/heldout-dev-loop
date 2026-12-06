@@ -116,6 +116,17 @@ class BoardLayoutTests(Board):
                 features, _ = server.Index([root]).status()
             self.assertEqual([f["feature"] for f in features], ["a"])
 
+    def test_stage_0_skip_follows_the_glossary_set(self) -> None:
+        (self.repo / "GLOSSARY.md").unlink()
+        _, payload = self.board()
+        self.assertTrue(self.skipped(payload, "stage-0"), payload)
+        for name in ("GLOSSARY.md", "GLOSSARY-MAP.md", "CONTEXT.md", "CONTEXT-MAP.md"):
+            with self.subTest(name=name):
+                put(self.repo / name, "# Map\n")
+                _, payload = self.board()
+                self.assertFalse(self.skipped(payload, "stage-0"), payload)
+                (self.repo / name).unlink()
+
 
 class VaultCheckNamesTests(unittest.TestCase):
     def test_vault_check_new_names(self) -> None:
