@@ -107,7 +107,7 @@ def create(common: Path, run: str, data: dict) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     os.chmod(path, 0o700)
     (path / "tmp").mkdir(exist_ok=True)
-    write(path, {**data, "run": run, "created": now_iso()})
+    write(path, {**data, "run": run, "created": now_iso(), "seq": time.time_ns()})
     return path
 
 
@@ -117,7 +117,7 @@ def all_runs(common: Path) -> list[tuple[Path, dict]]:
         data = read(path) if path.is_dir() else None
         if data is not None:
             found.append((path, data))
-    return sorted(found, key=lambda item: item[1].get("created", ""))
+    return sorted(found, key=lambda item: (item[1].get("created", ""), item[1].get("seq", 0), item[0].name))
 
 
 def alive(pid: int | None) -> bool:

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest import mock
 
 import support  # noqa: F401
 from build_run import events, runs
@@ -56,6 +57,12 @@ class RunsTests(Sandbox):
         self.assertEqual([d["run"] for _, d in runs.all_runs(self.common)], ["b", "5-x"])
         self.assertEqual((self.main, self.common), (self.repo, self.repo / ".git"))
         self.assertIsNone(runs.repo_paths(self.root / "home"))
+
+    def test_all_runs_keep_creation_order_within_one_second(self) -> None:
+        with mock.patch.object(runs, "now_iso", return_value="2026-01-01T00:00:00Z"):
+            runs.create(self.common, "b", {})
+            runs.create(self.common, "a", {})
+        self.assertEqual([d["run"] for _, d in runs.all_runs(self.common)], ["b", "a"])
 
     def test_write_keeps_0600_and_replaces_atomically(self) -> None:
         folder = runs.create(self.common, "r1", {})
