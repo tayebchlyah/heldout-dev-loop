@@ -42,24 +42,26 @@ def cmd_nudge(args: argparse.Namespace) -> int:
     main, common, folder, data = _load(args)
     if main is None:
         return emit(data, 1)
-    refusal = None
-    if runs.effective(data).get("state") != "running":
-        refusal = "not-running"
-    elif not data.get("session"):
-        refusal = "no-session"
-    elif not runs.is_supervisor(data.get("supervisor_pid"), args.run_id):
-        refusal = "not-supervisor"
-    elif not runs.alive(data.get("child_pid")):
-        refusal = "not-running"
-    if refusal:
-        return emit({"error": refusal, "run": args.run_id}, 1)
-    fd = os.open(folder / "nudge.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(json.dumps({"message": args.message}))
-    try:
-        os.kill(data["child_pid"], signal.SIGINT)
-    except ProcessLookupError:
-        pass
+    with runs.locked(common):
+        data = runs.read(folder) or {}
+        refusal = None
+        if runs.effective(data).get("state") != "running":
+            refusal = "not-running"
+        elif not data.get("session"):
+            refusal = "no-session"
+        elif not runs.is_supervisor(data.get("supervisor_pid"), args.run_id):
+            refusal = "not-supervisor"
+        elif not runs.alive(data.get("child_pid")):
+            refusal = "not-running"
+        if refusal:
+            return emit({"error": refusal, "run": args.run_id}, 1)
+        fd = os.open(folder / "nudge.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(json.dumps({"message": args.message}))
+        try:
+            os.kill(data["child_pid"], signal.SIGINT)
+        except ProcessLookupError:
+            pass
     return emit({"run": args.run_id, "state": "running"}, 0)
 
 
@@ -74,7 +76,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     main, common, folder, data = _load(args)
     if main is None:
         return emit(data, 1)
-    if runs.effective(data).get("state") != "ended":
+    if runs.effective(data).get("state") != "ended" or runs.is_supervisor(data.get("supervisor_pid"), args.run_id):
         return emit({"error": "not-ended", "run": args.run_id}, 1)
     if not data.get("worktree") or not Path(data["worktree"]).is_dir():
         return emit({"error": "no-worktree", "run": args.run_id}, 1)
@@ -88,16 +90,17 @@ def cmd_resume(args: argparse.Namespace) -> int:
     session, _ = autonomy.session_id(os.environ)
     with runs.locked(common):
         current = runs.read(folder) or {}
-        if runs.effective(current).get("state") != "ended":
+        if runs.effective(current).get("state") != "ended" or runs.is_supervisor(current.get("supervisor_pid"), args.run_id):
             return emit({"error": "not-ended", "run": args.run_id}, 1)
+        (folder / "nudge.json").unlink(missing_ok=True)
         runs.update(folder, harness=harness, account=account, caller_session=session,
                     resume={"harness": harness, "mode": mode, "prompt": prompt}, state="running", supervisor_pid=None,
                     ended=None, exit=None, result=None, report=None, reasons=None, child_pid=None)
         try:
             pid = queue.spawn(main, folder, args.run_id, child.child_env(os.environ, folder, current["jobs"]))
-        except OSError as exc:
+        except Exception as exc:
             runs.write(folder, current)
-            return emit({"error": f"supervisor start failed: {exc}", "run": args.run_id}, 1)
+            return emit({"error": f"resume error: {exc}", "run": args.run_id}, 1)
         runs.update(folder, supervisor_pid=pid)
     return emit({"run": args.run_id, "state": "running"}, 0)
 
@@ -166,7 +169,12 @@ def cmd_stop(args: argparse.Namespace) -> int:
     pending = _wait(common, list(leaders), supervise.STOP_GRACE_SECONDS)
     for name in pending:
         _signal_group(leaders[name], signal.SIGTERM)
-    _wait(common, pending, TERM_WAIT_SECONDS)
+    pending = _wait(common, pending, TERM_WAIT_SECONDS)
+    with runs.locked(common):
+        for name, pid in leaders.items():
+            folder = runs.folder(common, name)
+            if not runs.alive(pid) and (runs.read(folder) or {}).get("state") != "ended":
+                _cancel(folder, "supervisor gone")
     rows = [{"run": name, "state": _state(common, name),
              **({"error": refused[name]} if name in refused else {})} for name in dict.fromkeys(touched)]
     if args.all:

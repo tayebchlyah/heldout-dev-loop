@@ -219,6 +219,8 @@ class _Supervisor:
         known: list[str | None] = [data.get("session")]
         while launch is not None:
             argv, harness = launch
+            if self.cancelled:
+                break
             try:
                 proc, reader, stop = self.start_child(argv, worktree, known)
             except OSError as exc:
