@@ -474,13 +474,26 @@ class TracksContractTests(unittest.TestCase):
         where = self.skill[self.skill.index("\n## Where each stage runs"):self.skill.index("\n## 0 ")]
         for text, value in [
             (where, "branch from `origin/main` with `--no-track`"),
-            (stage_text(7), "`git push -u origin HEAD`"),
+            (stage_text(7), "`scripts/devloop.py push`"),
             ((REPO_ROOT / "skills" / "garden" / "SKILL.md").read_text(), "`origin/main` with `--no-track`"),
             ((REFERENCES / "claude.md").read_text(), "`git worktree add --no-track -b <branch> .claude/worktrees/<slug> origin/main` when absent, run from the main checkout"),
         ]:
             with self.subTest(value=value):
                 self.assertIn(value, text)
         self.assertNotIn("`git -C <main worktree> worktree add", (REFERENCES / "claude.md").read_text())
+
+    def test_stage_7_pushes_through_devloop_push(self) -> None:
+        stage = stage_text(7)
+        for value in ["`scripts/devloop.py push`", "`scripts/devloop.py push --lease`", "--force-with-lease --force-if-includes"]:
+            with self.subTest(value=value):
+                self.assertIn(value, stage)
+        self.assertNotIn("git push -u origin HEAD", stage)
+        stop = next(line for line in self.skill.splitlines() if line.startswith("- Stop and report only for:"))
+        self.assertIn("`devloop push` refuses", stop)
+        self.assertIn("lease push", stop)
+        codex = (REFERENCES / "codex.md").read_text()
+        self.assertIn("Command rules allow `devloop.py push`", codex)
+        self.assertIn("prompt for direct pushes", codex)
 
     def test_claude_worktree_session_and_waits(self) -> None:
         claude = (REFERENCES / "claude.md").read_text()
