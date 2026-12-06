@@ -14,8 +14,8 @@ from pathlib import Path
 
 import support  # noqa: F401
 from build_fixtures import HANG_SECONDS, BuildSandbox
-from build_run import runs, view
-from test_devloop import DEVLOOP, git, put
+from build_run import events, runs, view
+from test_devloop import DEVLOOP, put
 
 
 def snapshot(**fields: object) -> dict:
@@ -36,6 +36,13 @@ class ViewTests(BuildSandbox):
         for entry in out["runs"]:
             self.wait_ended(entry["run"])
 
+    def fake_run(self, run: str, **fields: object) -> Path:
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL)
+        self.addCleanup(live.wait)
+        self.addCleanup(live.kill)
+        data = {"state": "running", "target": "G1", "harness": "claude", "stall": 20, "supervisor_pid": live.pid, **fields}
+        return runs.create(self.repo / ".git", run, data)
+
     def spawn_watch(self, *args: str) -> tuple[subprocess.Popen, "queue.Queue[str]"]:
         proc = subprocess.Popen([sys.executable, str(DEVLOOP), "build", "watch", *args, "--repo", str(self.repo)],
                                 cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
@@ -48,7 +55,7 @@ class ViewTests(BuildSandbox):
         self.addCleanup(proc.kill)
         return proc, lines
 
-    def test_status_shows_runs_with_stage_and_result(self) -> None:
+    def test_status_shows_runs_with_stage_and_result_slow(self) -> None:
         self.plan({})
         self.start_and_end("G1")
         run = self.status()["runs"][0]
@@ -57,27 +64,20 @@ class ViewTests(BuildSandbox):
         self.assertIsInstance(run["stage"], (int, str))
 
     def test_stalled_and_reset_by_logs(self) -> None:
-        self.plan({"tools": 0, "sleep": 30})
-        code, out = self.build("start", "G1", "--stall", "0.005")
-        self.assertEqual(code, 0, out)
-        run = out["runs"][0]
-        deadline = time.monotonic() + HANG_SECONDS
-        while not self.run_json(run["run"]).get("child_started") and time.monotonic() < deadline:
-            time.sleep(0.02)
-        _, lines = self.spawn_watch("--run", run["run"])
+        folder = self.fake_run("stall-run", stall=0.005, child_started=runs.now_iso(), worktree=str(self.repo))
+        _, lines = self.spawn_watch("--run", "stall-run")
         seen = [json.loads(lines.get(timeout=HANG_SECONDS))]
         self.assertEqual(seen[0]["event"], "started")
         past = time.strftime(runs.ISO, time.gmtime(time.time() - 600))
-        runs.update(self.run_folder(run["run"]), child_started=past)
+        runs.update(folder, child_started=past)
+        deadline = time.monotonic() + HANG_SECONDS
         while not any(item["event"] == "stalled" for item in seen) and time.monotonic() < deadline:
             try:
                 seen.append(json.loads(lines.get(timeout=0.1)))
             except queue.Empty:
                 pass
-        folder = self.run_folder(run["run"])
         self.assertEqual(view.row(self.repo, None, folder, runs.read(folder), time.time())["state"], "stalled")
-        git_dir = git(Path(run["worktree"]), "rev-parse", "--absolute-git-dir").strip()
-        fresh = Path(git_dir) / "dev-loop" / "logs" / "fresh.log"
+        fresh = self.repo / ".git" / "dev-loop" / "logs" / "fresh.log"
         put(fresh, "x")
         future = time.time() + 600
         os.utime(fresh, (future, future))
@@ -86,7 +86,7 @@ class ViewTests(BuildSandbox):
             seen.append(json.loads(lines.get()))
         self.assertEqual([item["event"] for item in seen].count("stalled"), 1, seen)
 
-    def test_watch_prints_started_and_ended_then_exits(self) -> None:
+    def test_watch_prints_started_and_ended_then_exits_slow(self) -> None:
         self.plan({"sleep": 0.3})
         code, out = self.build("start", "G1", "G2")
         self.assertEqual(code, 0, out)
@@ -99,14 +99,10 @@ class ViewTests(BuildSandbox):
             self.assertEqual((kinds.count("started"), kinds.count("ended")), (1, 1), events)
 
     def test_watch_exits_when_a_watched_run_vanishes(self) -> None:
-        self.plan({"tools": 0, "sleep": 30})
-        code, out = self.build("start", "G1")
-        self.assertEqual(code, 0, out)
-        run = out["runs"][0]["run"]
-        proc, lines = self.spawn_watch("--run", run)
+        folder = self.fake_run("vanish-run")
+        proc, lines = self.spawn_watch("--run", "vanish-run")
         self.assertEqual(json.loads(lines.get(timeout=HANG_SECONDS))["event"], "started")
-        self.kill_runs()
-        shutil.rmtree(self.run_folder(run))
+        shutil.rmtree(folder)
         self.assertEqual(proc.wait(timeout=HANG_SECONDS), 0)
 
     def test_changes_rules(self) -> None:
@@ -129,21 +125,22 @@ class ViewTests(BuildSandbox):
                 self.assertEqual([c["event"] for c in view.changes(prev, cur, first)], expected)
 
     def test_window_and_all(self) -> None:
-        self.plan({})
-        self.start_and_end("G1")
         old = time.strftime(runs.ISO, time.gmtime(time.time() - 25 * 3600))
-        runs.update(self.run_folder("101-first-slice"), ended=old)
+        self.fake_run("old-run", state="ended", ended=old, result="stopped")
         self.assertEqual(self.status()["runs"], [])
         self.assertEqual(len(self.status("--all")["runs"]), 1)
-        self.assertEqual(len(self.status("--run", "101-first-slice")["runs"]), 1)
+        self.assertEqual(len(self.status("--run", "old-run")["runs"]), 1)
 
     def test_log_lines(self) -> None:
-        self.plan({})
-        self.start_and_end("G1")
-        code, out = self.build("log", "101-first-slice", "--lines", "2")
+        folder = self.fake_run("log-run", state="ended", ended=runs.now_iso())
+        sent = [{"type": "system", "session_id": "s"},
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}},
+                {"type": "result", "result": "done"}]
+        put(folder / "events.jsonl", "".join(events.stamp(json.dumps(event), 1.0) for event in sent))
+        code, out = self.build("log", "log-run", "--lines", "2")
         self.assertEqual(code, 0, out)
         self.assertEqual(out["lines"], ['tool Bash: {"command": "ls"}', "result: done"])
-        self.assertEqual(out["run"], "101-first-slice")
+        self.assertEqual(out["run"], "log-run")
 
     def test_unknown_run_and_lost_supervisor(self) -> None:
         code, out = self.build("status", "--run", "nope")
