@@ -1,0 +1,225 @@
+"""Tests for build_run/control.py: `devloop build nudge`, `resume` and `stop`."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import os
+import signal
+import subprocess
+import time
+from pathlib import Path
+from unittest import mock
+
+import support  # noqa: F401
+from build_fixtures import HANG_SECONDS, BuildSandbox
+from build_run import control, runs, supervise
+from test_devloop import run_cli
+
+
+class ControlTests(BuildSandbox):
+    def setUp(self) -> None:
+        super().setUp()
+        paths = runs.repo_paths(self.repo)
+        assert paths is not None
+        self.main, self.common = paths
+
+    def start(self, *args: str, env: dict | None = None) -> list[str]:
+        code, out = self.build("start", *args, env=env)
+        self.assertEqual(code, 0, out)
+        return [r["run"] for r in out["runs"]]
+
+    def wait_for(self, run: str, key: str, timeout: float = HANG_SECONDS) -> dict:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            data = self.run_json(run)
+            if data.get(key):
+                return data
+            time.sleep(0.05)
+        self.fail(f"run {run} has no {key} within {timeout} s")
+
+    def wait_invocations(self, count: int) -> list[dict]:
+        deadline = time.monotonic() + HANG_SECONDS
+        while time.monotonic() < deadline:
+            found = self.invocations()
+            if len(found) >= count:
+                return found
+            time.sleep(0.05)
+        self.fail(f"fewer than {count} invocations within {HANG_SECONDS} s")
+
+    def pause_note(self, run: str) -> Path:
+        tree = Path(self.run_json(run)["worktree"])
+        done = subprocess.run(["git", "-C", str(tree), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
+        return Path(done.stdout.strip()) / "dev-loop" / "pause.json"
+
+    def ended_run(self, *args: str, env: dict | None = None) -> str:
+        run = self.start(*(args or ("G1",)), env=env)[0]
+        self.wait_ended(run)
+        deadline = time.monotonic() + HANG_SECONDS
+        while time.monotonic() < deadline and not self.pause_note(run).exists():
+            time.sleep(0.05)
+        return run
+
+    def synthetic(self, run: str, **fields: object) -> str:
+        data = {"state": "ended", "harness": "claude", "target": "G1", "jobs": 3, "effort": "medium", "model": None,
+                "account": "default", "worktree": None, "session": "s-0", **fields}
+        runs.create(self.common, run, data)
+        return run
+
+    def worktree_dir(self, name: str) -> str:
+        path = self.root / name
+        path.mkdir()
+        return str(path)
+
+    def test_nudge_resumes_the_same_session_slow(self) -> None:
+        self.plan({"session": "s1", "sleep": 30}, {"session": "s1", "sleep": 0.3})
+        run = self.start("G1")[0]
+        self.wait_for(run, "session")
+        code, out = self.build("nudge", run, "check the stack")
+        self.assertEqual((code, out["run"], out["state"]), (0, run, "running"))
+        found = self.wait_invocations(2)
+        self.assertIsNone(self.run_json(run).get("ended"))
+        argv = found[1]["argv"]
+        self.assertEqual(argv[argv.index("--resume") + 1], "s1")
+        self.assertEqual(argv[argv.index("-p") + 1], "check the stack")
+        self.assertTrue(self.wait_ended(run)["ended"])
+        self.assertEqual(len(self.invocations()), 2)
+
+    def test_resume_same_harness_slow(self) -> None:
+        run = self.ended_run()
+        code, out = self.build("resume", run)
+        self.assertEqual((code, out["run"], out["state"]), (0, run, "running"))
+        record = self.wait_invocations(2)[1]
+        argv = record["argv"]
+        self.assertEqual(record["name"], "claude")
+        self.assertIn("-p", argv)
+        self.assertEqual(argv[argv.index("-p") + 1], "continue")
+        self.assertEqual(argv[argv.index("--resume") + 1], "s-0")
+        self.assertEqual(record["cwd"], str(Path(self.run_json(run)["worktree"]).resolve()))
+        self.wait_ended(run)
+
+    def test_resume_other_harness(self) -> None:
+        run = self.ended_run()
+        tree = self.run_json(run)["worktree"]
+        code, out = self.build("resume", run, "--harness", "codex")
+        self.assertEqual((code, out["state"]), (0, "running"))
+        record = self.wait_invocations(2)[1]
+        argv = record["argv"]
+        self.assertEqual(record["name"], "codex")
+        self.assertEqual(argv[argv.index("-C") + 1], tree)
+        self.assertEqual(argv.count("--add-dir"), 5)
+        self.assertEqual(argv[-1], "$continue")
+        self.assertNotIn("resume", argv)
+        self.wait_ended(run)
+        self.assertTrue(self.pause_note(run).exists())
+
+    def test_resume_reads_the_environment_at_its_call(self) -> None:
+        run = self.ended_run(env={**self.env, "CLAUDE_CONFIG_DIR": "/acc/a"})
+        self.assertEqual(self.run_json(run)["account"], "/acc/a")
+        code, _ = self.build("resume", run, env={**self.env, "CLAUDE_CONFIG_DIR": "/acc/b"})
+        self.assertEqual(code, 0)
+        record = self.wait_invocations(2)[1]
+        self.assertEqual(record["env"]["CLAUDE_CONFIG_DIR"], "/acc/b")
+        self.assertEqual(self.run_json(run)["account"], "/acc/b")
+        self.wait_ended(run)
+
+    def test_resume_after_lost_supervisor(self) -> None:
+        self.plan({"sleep": 30}, {})
+        run = self.start("G1")[0]
+        data = self.wait_for(run, "child_pid")
+        self.wait_invocations(1)
+        os.killpg(data["supervisor_pid"], signal.SIGKILL)
+        deadline = time.monotonic() + HANG_SECONDS
+        while time.monotonic() < deadline and runs.alive(data["supervisor_pid"]):
+            time.sleep(0.02)
+        code, out = self.build("resume", run)
+        self.assertEqual((code, out["state"]), (0, "running"))
+        self.wait_invocations(2)
+        self.wait_ended(run)
+
+    def test_resume_refusals(self) -> None:
+        other = subprocess.Popen(["sleep", "30"], start_new_session=True, stdin=subprocess.DEVNULL)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.synthetic("r-running", state="running", supervisor_pid=other.pid)
+        self.synthetic("r-nowt", worktree=str(self.root / "gone"))
+        self.synthetic("r-setup", worktree=self.worktree_dir("wt"))
+        for run, args, env, error in (
+            ("r-running", [], self.env, "not-ended"),
+            ("r-nowt", [], self.env, "no-worktree"),
+            ("r-setup", ["--harness", "codex"], {**self.env, "FAKE_SETUP_FAIL": "codex"}, "check-setup-failed"),
+        ):
+            with self.subTest(error):
+                code, out = self.build("resume", run, *args, env=env)
+                self.assertEqual((code, out["error"]), (1, error))
+
+    def test_stop_cancels_and_checks_the_leader(self) -> None:
+        self.plan({"sleep": 30})
+        run = self.start("G1")[0]
+        data = self.wait_for(run, "child_pid")
+        code, out = self.build("stop", run)
+        self.assertEqual((code, out["run"], out["state"]), (0, run, "ended"))
+        after = self.run_json(run)
+        self.assertEqual((after["state"], after["result"]), ("ended", "cancelled"))
+        self.assertFalse(runs.alive(data["child_pid"]))
+        other = subprocess.Popen(["sleep", "30"], start_new_session=True, stdin=subprocess.DEVNULL)
+        try:
+            self.synthetic("s-foreign", state="running", supervisor_pid=other.pid)
+            code, out = self.build("stop", "s-foreign")
+            self.assertEqual((code, out["error"]), (1, "not-supervisor"))
+            self.assertIsNone(other.poll())
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_stop_queued_and_all(self) -> None:
+        self.plan({"sleep": 30})
+        first, second = self.start("--jobs", "1", "G1", "G2")
+        self.wait_for(first, "child_pid")
+        self.assertEqual(self.run_json(second)["state"], "queued")
+        code, out = self.build("stop", "--all")
+        self.assertEqual(code, 0)
+        self.assertEqual({r["run"]: r["state"] for r in out["runs"]}, {first: "ended", second: "ended"})
+        queued = self.run_json(second)
+        self.assertEqual((queued["result"], queued["report"]), ("cancelled", "stopped while queued"))
+        self.assertFalse(queued.get("worktree"))
+        self.assertEqual(self.run_json(first)["result"], "cancelled")
+
+    def test_stop_terms_a_child_that_ignores_sigint(self) -> None:
+        self.plan({"sleep": 30, "ignore_sigint": True})
+        run = self.start("G1")[0]
+        self.wait_for(run, "child_pid")
+        args = argparse.Namespace(repo=str(self.repo), run_id=run, all=False)
+        with mock.patch.dict("os.environ", self.env, clear=True), mock.patch.object(supervise, "STOP_GRACE_SECONDS", 0.3), \
+                contextlib.redirect_stdout(io.StringIO()):
+            begin = time.monotonic()
+            code = control.cmd_stop(args)
+            took = time.monotonic() - begin
+        self.assertEqual(code, 0)
+        self.assertLess(took, 1.5)
+        self.assertEqual(self.run_json(run)["result"], "cancelled")
+
+    def test_message_starting_with_dash_or_empty_exits_2_slow(self) -> None:
+        run = self.ended_run()
+        repo = ["--repo", str(self.repo)]
+        for args in (("nudge", run, "--", "-p"), ("nudge", run, ""), ("resume", run, "--", "--x")):
+            with self.subTest(args):
+                code, out = run_cli("build", args[0], *repo, *args[1:], cwd=self.repo, env=self.env)
+                self.assertEqual(code, 2, out)
+        self.assertEqual(len(self.invocations()), 1)
+        code, _ = run_cli("build", "resume", *repo, run, "$(touch x)", cwd=self.repo, env=self.env)
+        self.assertEqual(code, 0)
+        record = self.wait_invocations(2)[1]
+        self.assertEqual(record["argv"][record["argv"].index("-p") + 1], "$(touch x)")
+        self.wait_ended(run)
+        self.assertFalse((self.repo / "x").exists())
+        self.assertFalse((Path(self.run_json(run)["worktree"]) / "x").exists())
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()
