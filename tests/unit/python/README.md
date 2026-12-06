@@ -34,6 +34,7 @@ One file per subject. A new test file adds its line here.
 - `test_garden_sync.py`: `garden-plan sync` (stub `gh`): merged, closed and open PRs, `Garden-Item` lines, returned items, Deferred close rulings, old prefixes, `gh-failed`.
 - `test_garden_plan_cli.py`: `garden-plan items`, `write`, `slice` as a process: notes and log writes, errors, placeholders, the `run` row, parallel claims.
 - `test_cleanup.py`: `cleanup`: worktree removal, its safety skips, branch delete, main checkout rebase, fetch failure, usage errors, no push or force.
+- `test_push.py`: `push`: plain and lease argv, remote choice, no tag or wider push, refusals, push failure tail, linked worktree, usage errors.
 - `test_case_floor.py`: case floor.
 - `test_stale_check.py`: the `acceptance` stale check: the compose lookup of today, `commands.compose_project`, `project`.
 - `test_verify_playwright.py`: `verify.playwright`: validation, the `verify-init` lookup, the `drive` lookup and the `drive.mjs` input.

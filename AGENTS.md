@@ -19,6 +19,7 @@ Dogfood: repo runs dev-loop on itself, installed kit pinned to the latest tag, r
 - `skill/scripts/source_dirs.py`: `source_dirs` key: validator, matcher, main ref read, setup lines; `source_wall.py`: `source-wall`; `stacks.py`: `stack-detect`, the `stacks` lines; `skill/presets.json`: build tool presets.
 - `skill/scripts/autonomy.py`: `decide`, `pause`, pause note in `status`; `verify.py`, `drive.mjs`, `capture.py`: `verify-init`, `drive`, `capture`.
 - `skill/scripts/ci.py`: `ci wait`, the GitHub settings check; `ci_skip.py`: `ci-skip`.
+- `skill/scripts/push.py`: `push` (Stage 7 feature branch push, `--lease`).
 - `skill/scripts/metrics.py`: `metrics`; `retro.py`: `status` `review_due`, `sessions`.
 - `skill/scripts/garden_plan/`: `garden-plan`: `inbox` (items, ids, edits), `model` (judgment check), `layout` (waves, note), `store` (notes files, log), `cli`, `sync` (PR merge bookkeeping).
 - `skill/scripts/release.py`: `release-check`, `release-plan`, `release-record`, `release-notes`; `release_carry.py`: the `accept` carry; `release_rulings.py`: `## Deferred` parser; `sandbox-run.py`: audit sandbox (Docker).
@@ -81,6 +82,7 @@ Read `reference/cli/<command>.md` before you change, test or debug a command, or
 - `ci`: `reference/cli/ci.md`
 - `merge-check`: `reference/cli/merge-check.md`
 - `cleanup`: `reference/cli/cleanup.md`
+- `push`: `reference/cli/push.md`
 - `metrics`: `reference/cli/metrics.md`
 - `sessions`: `reference/cli/sessions.md`
 - `garden-plan`: `reference/cli/garden-plan.md`
