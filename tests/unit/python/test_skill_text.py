@@ -151,7 +151,7 @@ class InstructionContractTests(unittest.TestCase):
 
     def test_copied_text_names_its_source_and_license(self) -> None:
         building = (SKILL_ROOT / "references" / "building.md").read_text()
-        self.assertIn("Source: pstack 0.15.51 `pstack/skills/blast-radius/SKILL.md`", building)
+        self.assertIn("Source: pstack 0.15.36 `pstack/skills/blast-radius/SKILL.md`", building)
         self.assertIn("(#pstack-license)", building)
         self.assertIn("\n## pstack license\n", building)
         self.assertIn("License: MIT, [spec.md](spec.md#licenses)", (SKILL_ROOT / "references" / "tests.md").read_text())
