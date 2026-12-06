@@ -108,6 +108,10 @@ class ChildTests(unittest.TestCase):
         self.assertIsNone(child.setup_failures(main, "claude"))
         script.write_text("print('a bad')\nprint()\nprint('b bad')\nraise SystemExit(1)\n")
         self.assertEqual(child.setup_failures(main, "codex"), ["a bad", "b bad"])
+        script.write_text("import sys\nprint('\\nboom', file=sys.stderr)\nraise SystemExit(1)\n")
+        self.assertEqual(child.setup_failures(main, "claude"), ["boom"])
+        script.write_text("raise SystemExit(3)\n")
+        self.assertEqual(child.setup_failures(main, "claude"), ["exit 3"])
 
 
 if __name__ == "__main__":
