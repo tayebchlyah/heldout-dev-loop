@@ -42,18 +42,24 @@ def promote(main: Path, common: Path, env: Mapping[str, str]) -> list[str]:
             for folder, data in found:
                 if data.get("state") != "queued":
                     continue
-                deps = [shown.get(dep, {}) for dep in data.get("depends_on", [])]
+                deps = [shown.get(dep, {"run": dep, "state": "ended", "result": "missing"})
+                        for dep in data.get("depends_on", [])]
                 bad = next((d for d in deps if d.get("state") == "ended" and d.get("result") != "merged"), None)
                 if bad is not None:
+                    why = "missing" if bad["result"] == "missing" else f"ended {bad['result']}"
                     runs.update(folder, state="ended", ended=runs.now_iso(), result="cancelled",
-                                report=f"dependency {bad['run']} ended {bad['result']}")
+                                report=f"dependency {bad['run']} {why}")
                     changed = True
                     break
                 if all(d.get("state") == "ended" for d in deps) and live < data["jobs"]:
-                    runs.update(folder, state="running")
-                    pid = spawn(main, folder, data["run"], child.child_env(env, folder, data["jobs"]))
-                    runs.update(folder, supervisor_pid=pid)
-                    started.append(data["run"])
+                    try:
+                        pid = spawn(main, folder, data["run"], child.child_env(env, folder, data["jobs"]))
+                    except OSError as exc:
+                        runs.update(folder, state="ended", ended=runs.now_iso(), result="failed",
+                                    report=f"supervisor start failed: {exc}")
+                    else:
+                        runs.update(folder, state="running", supervisor_pid=pid)
+                        started.append(data["run"])
                     changed = True
                     break
     return started
