@@ -69,7 +69,7 @@ test('codex default.rules ships only dev-loop git/gh/rm safety rules', () => {
     .map((block) => block.trim())
     .filter((block) => block.length > 0)
 
-  assert.equal(blocks.length, 6, 'default.rules must contain exactly six rule blocks')
+  assert.equal(blocks.length, 7, 'default.rules must contain exactly seven rule blocks')
 
   // Extract the justification string from each block
   const justifications = blocks.map((block) => {
@@ -85,12 +85,26 @@ test('codex default.rules ships only dev-loop git/gh/rm safety rules', () => {
     'Recursive deletion of filesystem root is never allowed.',
     'Global rule: gh api can write refs, releases and branch protection, so it needs explicit permission each time.',
     'Global rule: gh release can create, edit or delete a release, so it needs explicit permission each time.',
+    'Stage 7 push: devloop.py push pushes only the checked-out feature branch, so it runs without a prompt.',
   ]
   assert.deepEqual(
     new Set(justifications),
     new Set(expectedJustifications),
-    'default.rules must contain exactly the six dev-loop git/gh/rm safety justifications',
+    'default.rules must contain exactly the seven dev-loop git/gh/rm safety justifications',
   )
+})
+
+test('the devloop push rule allows only the kit command', () => {
+  const blocks = readFileSync(join(packageRoot, 'codex/rules/default.rules'), 'utf8').split(/\n(?=prefix_rule\()/)
+  const block = blocks.find((b) => b.includes('devloop.py", "push"]'))
+  assert.ok(block, 'push block')
+  assert.ok(block.includes('decision="allow"'))
+  assert.ok(block.includes('pattern=["python3", ".agents/skills/dev-loop/scripts/devloop.py", "push"]'))
+  const match = block.match(/\n    match=\[[^\n]*/)[0]
+  assert.ok(match.includes('"python3 .agents/skills/dev-loop/scripts/devloop.py push"'))
+  assert.ok(match.includes('"python3 .agents/skills/dev-loop/scripts/devloop.py push --lease"'))
+  const git = blocks.find((b) => b.includes('pattern=[["git", "/usr/bin/git", "/opt/homebrew/bin/git"], "push"]'))
+  assert.ok(git.includes('decision="prompt"'))
 })
 
 test('the gh prompt rules name their pattern and examples', () => {
