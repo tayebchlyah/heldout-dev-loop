@@ -11,7 +11,7 @@ A held-out test over 10 s gets the word `slow` in its id (`test_slow_checkout`).
 Run the acceptance suite only with tracebacks off: `pytest --tb=no`. A tool output that shows implementation source is a read of what you must not read.
 In a test, check a URL host with a prefix that ends in `/`, a regex, or a parsed host, never a bare prefix: CodeQL flags it.
 
-Work only from the specification and the glossary (GLOSSARY.md, else CONTEXT.md). Do not read implementation. Call only declared interfaces. Stop and name any missing interface.
+Work only from the specification and the glossary set (GLOSSARY.md, else CONTEXT.md; a GLOSSARY-MAP.md, else CONTEXT-MAP.md, and the glossary text the dispatch prompt gives). Do not read implementation. Call only declared interfaces. Stop and name any missing interface.
 
 Outside fact exit: an outside fact that the brief and the repository do not give (no web tool is open to you). Stop. Report `NEEDS_FACT: <question>`, never guess it.
 
