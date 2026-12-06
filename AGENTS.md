@@ -110,8 +110,8 @@ Skill suite: ids in chunks of 5 per `test_dev_loop.py --chunk` process, `DEVLOOP
 
 ## Conventions
 
-- Data rule: no smaller wave, no removal of the Track L threat model and no second review pass until 5 features have a complete section in Review Yield.md (`$NOTES/Review Yield.md`).
-- Cost data rule: no process cut for cost (drop reviewer, no `tdd`, shorter spec stages) until 5 features have a row with no `?` stage cell in `$NOTES/Feature Metrics.md` (`metrics --write`, Stage 7).
+- Data rule: no smaller wave, no removal of the Track L threat model and no second review pass until 5 features have a complete section in Review Yield.md (`$NOTES/Review Yield.md`). Then drop a reviewer only with 0 unique defects (defect-a, b or c no other reviewer found) over those 5; 1 unique defect keeps it.
+- Cost data rule: no process cut for cost (drop reviewer, no `tdd`, shorter spec stages) until 5 features have a row with no `?` stage cell in `$NOTES/Feature Metrics.md` (`metrics --write`, Stage 7). Then cut only a stage with median cost share 25% or more over those 5 rows: keep test written first, 2 features with cut, 2 without; keep cut only when defects per feature and escaped bugs do not rise.
 - Commits: gitmoji, format `<emoji>(<scope>) #<issue>: <message>`, scope required.
 - Issues: feature or fix starts from a GitHub issue, opened before the branch; commit subjects name it (`#<issue>:`). PR body: `Closes #<issue>`.
 - Changelog: `release_notes` `written`: prose `CHANGELOG.md` by `/release-notes`. `cliff.toml`: kept for `repo_rules.py subjects`. Releases tag-driven (`vX.Y.Z`; `-rc.N`: pre-release) via `.github/workflows/release.yml`: version check (tag = `package.json`), `promoted`, `release-notes`, `ncipollo/release-action`.
