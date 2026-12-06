@@ -235,6 +235,26 @@ class PauseTests(PauseSandbox):
                 note = self.saved()
                 self.assertEqual((note["harness"], note["session"], note["transcript"]), expected)
 
+    def test_pause_takes_harness_session_and_transcript(self) -> None:
+        code, out = self.cli("pause", "--harness", "codex", "--session", "s1", "--transcript", "/x.jsonl")
+        self.assertEqual(code, 0, out)
+        note = self.saved()
+        self.assertEqual((note["harness"], note["session"], note["transcript"]), ("codex", "s1", "/x.jsonl"))
+
+    def test_pause_session_alone_keeps_env_harness(self) -> None:
+        code, out = self.cli("pause", "--session", "s2", CLAUDE_CODE_SESSION_ID="s-env")
+        self.assertEqual(code, 0, out)
+        note = self.saved()
+        self.assertEqual((note["harness"], note["session"], note["transcript"]), ("claude", "s2", None))
+
+    def test_event_refuses_session_options(self) -> None:
+        for option in (("--session", "s1"), ("--harness", "codex"), ("--transcript", "/x")):
+            with self.subTest(option=option):
+                code, out = self.cli("pause", "--event", *option)
+                self.assertEqual(code, 2, out)
+                self.assertIn("error", out)
+                self.assertFalse(self.note.exists())
+
     def test_last_decision(self) -> None:
         row = self.cli(*DECIDE)[1]["row"]
         self.cli("pause")
