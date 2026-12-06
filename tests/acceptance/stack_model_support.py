@@ -195,7 +195,7 @@ class SetupProject(ScratchCase):
     def setUp(self) -> None:
         super().setUp()
         bins = self.root / "fake-bin"
-        for name, version in (("claude", "2.1.310 (Claude Code)"), ("codex", "codex-cli 0.170.0"),
+        for name, version in (("claude", "2.1.310 (Claude Code)"), ("codex", "codex-cli 0.173.0"),
                               ("gh", "gh version 2.103.2 (2026-10-01)")):
             put(bins / name, f"#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho '{version}'\n")
             (bins / name).chmod(0o755)

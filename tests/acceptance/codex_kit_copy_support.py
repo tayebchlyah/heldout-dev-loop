@@ -156,7 +156,7 @@ class Scratch:
         self.kit_dir = self.codex_home / "dev-loop" / "kit"
         put(self.codex_home / "config.toml", f"[projects.{json.dumps(str(self.main))}]\ntrust_level = \"trusted\"\n")
         put(self.bin / "codex", "#!/bin/sh\n"
-            "if [ \"$1\" = --version ]; then echo 'codex-cli 0.166.0'; exit 0; fi\n"
+            "if [ \"$1\" = --version ]; then echo 'codex-cli 0.173.0'; exit 0; fi\n"
             "while [ \"$#\" -gt 0 ] && [ \"$1\" != -- ]; do shift; done\n"
             "[ \"$#\" -gt 0 ] || exit 93\nshift\nexec \"$@\"\n", True)
         self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env.get('PATH', '')}"

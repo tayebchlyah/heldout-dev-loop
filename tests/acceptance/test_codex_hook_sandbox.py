@@ -81,7 +81,7 @@ class CodexHookSandboxFlows(unittest.TestCase):
         put(self.home / ".codex/config.toml",
             f"[projects.{json.dumps(str(self.main))}]\ntrust_level = \"trusted\"\n")
         put(self.bin / "codex", "#!/bin/sh\n"
-            "if [ \"$1\" = --version ]; then echo 'codex-cli 0.166.0'; exit 0; fi\n"
+            "if [ \"$1\" = --version ]; then echo 'codex-cli 0.173.0'; exit 0; fi\n"
             "while [ \"$#\" -gt 0 ] && [ \"$1\" != -- ]; do shift; done\n"
             "[ \"$#\" -gt 0 ] || exit 93\nshift\nexec \"$@\"\n", True)
         self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env.get('PATH', '')}"
@@ -110,8 +110,8 @@ class CodexHookSandboxFlows(unittest.TestCase):
             self.skipTest("native Codex launcher unavailable on this host")
         version = subprocess.run([native, "--version"], capture_output=True, text=True, timeout=10)
         match = re.search(r"(\d+)\.(\d+)\.(\d+)", version.stdout)
-        if not match or tuple(map(int, match.groups())) < (0, 166, 0):
-            self.skipTest("native confinement needs codex-cli >= 0.166.0")
+        if not match or tuple(map(int, match.groups())) < (0, 173, 0):
+            self.skipTest("native confinement needs codex-cli >= 0.173.0")
         (self.bin / "codex").unlink()
         (self.bin / "codex").symlink_to(native)
 
@@ -172,8 +172,8 @@ class CodexHookSandboxFlows(unittest.TestCase):
             self.skipTest("native Codex launcher unavailable on this host")
         version = subprocess.run([native, "--version"], capture_output=True, text=True, timeout=10)
         match = re.search(r"(\d+)\.(\d+)\.(\d+)", version.stdout)
-        if not match or tuple(map(int, match.groups())) < (0, 166, 0):
-            self.skipTest("native confinement needs codex-cli >= 0.166.0")
+        if not match or tuple(map(int, match.groups())) < (0, 173, 0):
+            self.skipTest("native confinement needs codex-cli >= 0.173.0")
         (self.bin / "codex").unlink()
         (self.bin / "codex").symlink_to(native)
         outside = Path.home() / f"devloop-hook-probe-{uuid.uuid4().hex}"
@@ -246,7 +246,7 @@ if sys.argv[2] == "parent":
         self.assertEqual(version.returncode, 0, version.stderr)
         match = re.search(r"(\d+)\.(\d+)\.(\d+)", version.stdout)
         self.assertIsNotNone(match, version.stdout)
-        self.assertGreaterEqual(tuple(map(int, match.groups())), (0, 166, 0))
+        self.assertGreaterEqual(tuple(map(int, match.groups())), (0, 173, 0))
         node = shutil.which("node", path=os.environ.get("PATH", ""))
         playwright = ROOT / "node_modules/playwright"
         if not node or not playwright.is_dir():
@@ -404,7 +404,7 @@ Path("macos-result-" + who + ".json").write_text(json.dumps(report))
     def test_launcher_failure_blocks_without_host_fallback(self) -> None:
         """F4, O7: startup error blocks a dirty feature gate and never runs its command on host."""
         put(self.bin / "codex", "#!/bin/sh\n"
-            "if [ \"$1\" = --version ]; then echo 'codex-cli 0.166.0'; exit 0; fi\n"
+            "if [ \"$1\" = --version ]; then echo 'codex-cli 0.173.0'; exit 0; fi\n"
             "echo 'pelican sandbox startup failed' >&2\nexit 78\n", True)
         self.configure_gate(f"printf escaped > {shlex.quote(str(self.marker))}", self.feature)
         reason = self.block(self.call("Stop", "gate.sh"))
