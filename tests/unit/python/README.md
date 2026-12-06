@@ -7,6 +7,7 @@ One file per subject. A new test file adds its line here.
 - `test_check_setup.py`, `test_setup_checks.py`, `test_notes_path.py`, `test_mutation.py`: `check_setup.py`; `notes_path.py`; mutation kit text, `select_mutants.py` removal.
 - `test_codex_gate_launcher.py`, `test_codex_trusted_checks.py`, `test_macos_hook.py`: Codex gate policy, trusted main checkers, macOS confinement and nested broker.
 - `test_codex_fail_closed.py`: `check_setup.py` Codex fail-closed walls: the `onFailure` line, the trust hash with `onFailure` (#401).
+- `test_codex_legacy_key.py`: `check_setup.py --harness codex`: a root `sandbox_mode` key in the user Codex config, the "User actions required" line (#412).
 - `test_hooks.py`, `test_seal.py`: board hook launch, Claude gate hook; `seal`, `audit`.
 - `test_seal_check.py`, `test_search_wall.py`, `test_search_hooks.py`, `test_skill_wall.py`, `test_skill_hooks.py`: `seal-check`, `kit-changed`, `weakened`; `search-wall`: direct, via walls; `skill-wall`: direct, via the wall.
 - `test_seal_patch.py`: the seal patch value (`patch-id --verbatim`), a failed `patch-id` in `seal`, `seal --rebase-continue`, `seal-check`.
@@ -14,6 +15,7 @@ One file per subject. A new test file adds its line here.
 - `test_size.py`, `test_seal_hooks.py`: `size-check`, seams, `gate` and `seal` size; seal hooks, guard, spec-tester.
 - `test_codex_wall.py`: Codex `acceptance-wall.sh`: walls by agent type, tool walls, web tools, the role tool list, the matcher and its texts.
 - `test_kit_walls.py`, `test_walls.py`, `test_git_guard.py`, `test_push_spellings.py`, `test_gh_guard.py`: path, kit, `cd` walls, canary script, Codex trust warning; deny walls, Codex hooks, git and gh guard.
+- `test_push_hooks.py`: both `git-guard.sh` copies on `devloop.py push`: the subagent lease deny and its spellings, the plain and main-session pass (#412).
 - `test_frontmatter_walls.py`: the settings twin of each agent frontmatter wall.
 - `test_canary_nested.py`: `scripts/canary.sh` nested route verdict and run, the #273 upgrade note.
 - `test_canary_codex.py`: `scripts/canary.sh` Codex runs: the approval policy, the fail-closed check and its stub run, the verdict split (#401).
