@@ -95,7 +95,7 @@ Start a session in a project and say what you want. dev-loop runs the stage `sta
 
 - `/pause` and `/continue`: stop the work now, and take it over later, in this or another session or harness.
 - `/release-audit`, then `/release`: the security audit of a release, and the release itself.
-- `/garden`: the weekly review of the findings that were not fixed.
+- `/garden`: the weekly plan of the findings that were not fixed, ranked into slices; `/garden <id>` builds one slice.
 
 The `devloop` command does the deterministic work, as `python3 .agents/skills/dev-loop/scripts/devloop.py <command>`, with one JSON object on stdout. Some of its commands:
 

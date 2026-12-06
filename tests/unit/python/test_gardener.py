@@ -25,11 +25,15 @@ class GardenSkillTests(unittest.TestCase):
             "## Gardener", "Gardener Log.md", "`encode`", "`fix`", "`keep`", "`drop`", "`run`",
             "| Date | Item | Verdict | Check | Proof |",
             "structure or type", "lint rule", "guard test", "`CODING_STANDARDS.md` line",
-            "Proof: red at", "stacks:", "at most 3", "Track S",
-            "One commit holds the check", "Proof: seen at", "never builds an item that has an open PR",
+            "Proof: red at", "stacks:", "Track S",
+            "One commit holds the check", "Proof: seen at",
+            "garden-plan sync", "garden-plan items", "garden-plan write", "garden-plan slice",
+            "P0", "P1", "P2", "P3", "P4", "same-session", "new-sessions", "/garden <id>",
+            "Garden-Item:", "A plan run builds nothing", "A slice in progress never changes",
         ]:
             with self.subTest(value=value):
                 self.assertIn(value, text)
+        self.assertNotIn("at most 3", text)
 
 
 GUARD = "`codebase-design`: reference only. Never invoke it alone. Never run its design-it-twice step unless the user asks for it."
@@ -76,7 +80,10 @@ class KitTextTests(unittest.TestCase):
 
     def test_routes_name_garden(self) -> None:
         self.assertIn("/garden", self.read("skill/references/claude.md"))
+        self.assertIn("/garden <id>", self.read("skill/references/claude.md"))
         self.assertIn("$garden", self.read("skill/references/codex.md"))
+        self.assertIn("$garden <id>", self.read("skill/references/codex.md"))
+        self.assertIn("close fixed by", self.read("skill/references/deferred.md"))
 
     def test_codebase_design_guard(self) -> None:
         for rel in ["skill/references/claude.md", "skill/references/codex.md"]:
