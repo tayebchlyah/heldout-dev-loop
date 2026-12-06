@@ -4,6 +4,7 @@
   devloop.py status [--repo PATH] [--feature SLUG]   stage of the repo or of one feature
   devloop.py merge-check [--repo PATH] [--feature SLUG]   auto or human merge, with reasons
   devloop.py cleanup --branch BRANCH [--repo PATH]    after a merge: fetch, remove the merged worktree, delete the branch, rebase main
+  devloop.py push [--lease] [--repo PATH]             Stage 7: push the checked-out feature branch; --lease after a rebase
   devloop.py logged [--name NAME] -- CMD...          run CMD, full output to a log file
   devloop.py gate --summary [--changed]               run the gate through `logged`, summarize it
   devloop.py ci wait [--pr N] [--timeout MIN]         wait for the PR checks
@@ -329,6 +330,11 @@ def main() -> int:
     cleanup.add_argument("--branch", required=True)
     cleanup.add_argument("--repo", default=".")
     cleanup.set_defaults(run=("cleanup", "cmd_cleanup"))
+
+    push = commands.add_parser("push")
+    push.add_argument("--lease", action="store_true")
+    push.add_argument("--repo", default=".")
+    push.set_defaults(run=("push", "cmd_push"))
 
     logged = commands.add_parser("logged")
     logged.add_argument("--name")
