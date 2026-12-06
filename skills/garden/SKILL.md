@@ -68,10 +68,13 @@ One module or seam: a fresh agent finishes it from its brief alone. Items that t
 - `same-session`: build the one startable slice now, as a slice session.
 - `new-sessions`: one new session per startable slice. Print each start line `/garden <id>` (Codex `$garden <id>`) from `recommend.lines` in its own code block.
 - `none`: no startable slice.
+- `build` (not null): two or more startable Track S slices: also print `recommend.build` in its own code block (parallel build, `references/build.md` of dev-loop).
 
 Per slice: tier, items, track, why first.
 
 ## Slice session
+
+A prompt with a `Build run:` line: the issue, worktree and claim exist; skip the claim (step 2) and the issue of step 3 (dev-loop `references/build.md`, section Child).
 
 1. `garden-plan slice <id>`: the brief (items with full text, files, track).
 2. Claim: `garden-plan slice <id> --status "in progress"`.
