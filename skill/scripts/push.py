@@ -25,7 +25,8 @@ def cmd_push(args: argparse.Namespace) -> int:
     repo = args.repo
     if value(repo, "rev-parse", "--git-dir") is None:
         return refuse("not-a-repo", None)
-    branch = value(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+    ref = value(repo, "symbolic-ref", "--quiet", "HEAD") or ""
+    branch = ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else None
     if not branch or "/" not in branch:
         return refuse("not-a-feature-branch", branch)
     remote = value(repo, "config", f"branch.{branch}.remote") or "origin"
