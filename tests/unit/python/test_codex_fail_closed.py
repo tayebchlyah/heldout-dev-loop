@@ -130,22 +130,24 @@ class CodexFailClosedProjectTests(unittest.TestCase):
         self.init()
         self.assertNotIn("missing onFailure", self.run_checker().stdout)
 
-    def test_a_wall_without_on_failure_is_named(self) -> None:
-        for script, other in (("acceptance-wall.sh", "git-guard.sh"), ("git-guard.sh", "acceptance-wall.sh")):
-            with self.subTest(script=script):
-                self.tearDown()
-                self.setUp()
-                self.init()
-                data = self.hooks()
-                hook = next(h for g in data["hooks"]["PreToolUse"] for h in g["hooks"] if script in h["command"])
-                self.assertEqual(hook.pop("onFailure"), "block")
-                (self.repo / ".codex" / "hooks.json").write_text(json.dumps(data, indent=2))
-                result = self.run_checker()
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(f'- missing onFailure: "block" on {hook["command"]}\n', result.stdout)
-                named = [line for line in result.stdout.splitlines() if "missing onFailure" in line]
-                self.assertEqual(len(named), 1, result.stdout)
-                self.assertNotIn(other, named[0])
+    def assert_wall_named(self, script: str, other: str) -> None:
+        self.init()
+        data = self.hooks()
+        hook = next(h for g in data["hooks"]["PreToolUse"] for h in g["hooks"] if script in h["command"])
+        self.assertEqual(hook.pop("onFailure"), "block")
+        (self.repo / ".codex" / "hooks.json").write_text(json.dumps(data, indent=2))
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f'- missing onFailure: "block" on {hook["command"]}\n', result.stdout)
+        named = [line for line in result.stdout.splitlines() if "missing onFailure" in line]
+        self.assertEqual(len(named), 1, result.stdout)
+        self.assertNotIn(other, named[0])
+
+    def test_an_acceptance_wall_without_on_failure_is_named(self) -> None:
+        self.assert_wall_named("acceptance-wall.sh", "git-guard.sh")
+
+    def test_a_git_guard_without_on_failure_is_named(self) -> None:
+        self.assert_wall_named("git-guard.sh", "acceptance-wall.sh")
 
     def test_trust_hash_covers_on_failure(self) -> None:
         self.init()
