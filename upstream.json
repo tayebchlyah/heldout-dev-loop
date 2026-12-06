@@ -88,7 +88,8 @@
         "codex-rs/sandboxing/src/seatbelt_network_policy.sbpl",
         "codex-rs/sandboxing/src/seatbelt_read_only_platform_defaults.sbpl"
       ],
-      "local": ["codex/hooks/macos_policy.py", "skill/references/licenses/Codex Sandbox.txt"]
+      "local": ["codex/hooks/macos_policy.py", "skill/references/licenses/Codex Sandbox.txt"],
+      "keywords": ["hook", "sandbox", "approval", "permission", "exec", "seatbelt"]
     },
     {
       "name": "security-audit",

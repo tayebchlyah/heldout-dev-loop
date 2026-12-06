@@ -4,8 +4,8 @@
 Signal per source: `release` (the latest GitHub release tag), `plugin-version` (the `version` of a
 plugin.json at the last commit that changed it), `tree` (the tree id of a folder at the head of the
 default branch). Per new source: the diffs of watched files, the commits of the range that changed one,
-and for `release` the notes of each release after the pin; upstream text goes in code, so it pings and
-links nobody. One JSON object on stdout. Exit 1 with `error` when gh fails or a source fails.
+and for `release` the notes of each release after the pin, below its note lines that name a keyword; upstream
+text goes in code, so it pings and links nobody. One JSON object on stdout. Exit 1 with `error` when gh fails or a source fails.
 """
 
 from __future__ import annotations
@@ -24,7 +24,8 @@ LABEL = "upstream-watch"
 BODY_LIMIT = 65536  # GitHub refuses a longer issue body
 NOTES_LIMIT = 3000
 RELEASE_PAGE, RELEASE_PAGES = 20, 5  # allow-comment: dependency, GitHub answers HTTP 504 to 100 large release bodies.
-KEEP_LEVELS = [{"diffs", "notes", "commits"}, {"notes", "commits"}, {"commits"}, set()]
+KEEP_LEVELS = [{"diffs", "keywords", "notes", "commits"}, {"keywords", "notes", "commits"}, {"keywords", "commits"},
+               {"commits"}, set()]
 
 
 class GhError(Exception):
@@ -107,15 +108,27 @@ def span(text: str) -> str:
     return f"{ticks(text, 1)} {text} {ticks(text, 1)}"
 
 
-def notes_block(item: dict, keep: set[str]) -> list[str]:
+def keyword_lines(item: dict, keywords: list[str]) -> list[str]:
+    words = [word.lower() for word in keywords]
+    return [line for line in (item["body"] or "").replace("\r\n", "\n").splitlines()
+            if any(word in line.lower() for word in words)]
+
+
+def notes_block(item: dict, keep: set[str], keywords: list[str]) -> list[str]:
+    lines = []
+    hits = keyword_lines(item, keywords) if "keywords" in keep else []
+    if hits:
+        text = "\n".join(hits)
+        fence = ticks(text, 3)
+        lines += [f"Note lines of {span(item['tag_name'])} that name a keyword:", "", f"{fence}text", text, fence, ""]
     if "notes" not in keep:
-        return [f"- {span(item['tag_name'])}: {item['html_url']}"]
+        return lines + [f"- {span(item['tag_name'])}: {item['html_url']}"]
     text = (item["body"] or "").replace("\r\n", "\n")
     if len(text) > NOTES_LIMIT:
         text = text[:NOTES_LIMIT] + f"\n[cut at {NOTES_LIMIT} characters, full notes at the link]"
     fence = ticks(text, 3)
-    return [f"<details><summary><code>{html.escape(item['tag_name'])}</code></summary>", "", item["html_url"], "",
-            f"{fence}text", text, fence, "", "</details>"]
+    return lines + [f"<details><summary><code>{html.escape(item['tag_name'])}</code></summary>", "", item["html_url"], "",
+                    f"{fence}text", text, fence, "", "</details>"]
 
 
 def section(src: dict, old: str, new: str, cmp: dict, files: list[tuple[str, str]], log: list[tuple[str, str]],
@@ -124,8 +137,10 @@ def section(src: dict, old: str, new: str, cmp: dict, files: list[tuple[str, str
     patch_of = {f["filename"]: f.get("patch") for f in cmp["files"]}
     over = bool(files) and cmp["total_commits"] > len(cmp["commits"])
     had = {"diffs": any(patch_of.get(path) for path, _ in files), "notes": bool(notes and notes[0]),
-           "commits": bool(log) or over}
-    for part, text in (("diffs", "Diffs"), ("notes", "Release note bodies"), ("commits", "Commits")):
+           "commits": bool(log) or over,
+           "keywords": any(keyword_lines(item, src.get("keywords", [])) for item in (notes[0] if notes else []))}
+    for part, text in (("diffs", "Diffs"), ("notes", "Release note bodies"), ("keywords", "Keyword note lines"),
+                       ("commits", "Commits")):
         if part not in keep and had[part]:
             lines += [f"{text} left out: the issue body went over the GitHub limit, see the links.", ""]
     if not files:
@@ -155,7 +170,7 @@ def section(src: dict, old: str, new: str, cmp: dict, files: list[tuple[str, str
         elif state == "complete":
             lines += ["The pin has no release in the list: every release is shown.", ""]
         for item in after:
-            lines += notes_block(item, keep)
+            lines += notes_block(item, keep, src.get("keywords", []))
             if "notes" in keep:
                 lines.append("")
         lines.append("")
