@@ -1,0 +1,160 @@
+"""Tests for build_run/supervise.py: the supervisor of one build run, from preparation to its result."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+from unittest import mock
+
+import support  # noqa: F401
+from build_fixtures import BuildSandbox
+from build_run import child, prepare, runs, targets
+from test_devloop import git
+
+URL = "https://github.com/o/r/pull/5"
+
+
+class SuperviseTests(BuildSandbox):
+    def setUp(self) -> None:
+        super().setUp()
+        paths = runs.repo_paths(self.repo)
+        assert paths is not None
+        self.main, self.common = paths
+
+    def prepared(self, target: str, harness: str = "claude", ready: bool = True, **extra: object) -> str:
+        with mock.patch.dict("os.environ", self.env, clear=True):
+            unit = targets.resolve(self.main, self.notes, [(target, harness)], {}, False)[0]
+            if ready and unit["kind"] == "slice":
+                unit["issue"] = prepare.create_issue(self.main, prepare.slice_view(self.main, target))
+            run = runs.allocate(self.common, self.main, prepare.run_base(unit["kind"], unit["issue"], unit["slug"]))
+            data = {"state": "running", "jobs": 3, "stall": 20, "timeout": None, "model": None, "effort": "medium",
+                    "harness": harness, "account": "default", "depends_on": [], "no_issue": False, "worktree": None,
+                    **unit, **extra}
+            folder = runs.create(self.common, run, data)
+            if ready:
+                runs.update(folder, **prepare.prepare(self.main, {**data, "run": run}))
+        return run
+
+    def supervise(self, run: str, env: dict | None = None) -> int:
+        folder = runs.folder(self.common, run)
+        proc = subprocess.Popen(
+            [sys.executable, str(prepare.DEVLOOP), "build", "_supervise", run, "--repo", str(self.repo)],
+            cwd=self.repo, env=env or child.child_env(self.env, folder, 3), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            out, err = proc.communicate(timeout=1.5)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            self.fail(f"supervisor of {run} did not end within 1.5 s")
+        self.assertEqual(proc.returncode, 0, err)
+        return proc.returncode
+
+    def pause_note(self, run: str) -> Path:
+        tree = Path(self.run_json(run)["worktree"])
+        return Path(git(tree, "rev-parse", "--absolute-git-dir").strip()) / "dev-loop" / "pause.json"
+
+    def test_merged_pr_gives_merged_and_cleans_up(self) -> None:
+        self.plan({"pr": {"state": "MERGED", "url": URL}, "last": "all done"})
+        run = self.prepared("G1")
+        self.assertEqual(run, "101-first-slice")
+        tree = Path(self.run_json(run)["worktree"])
+        self.supervise(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["pr"], data["report"], data["session"]), ("merged", URL, "all done", "s-0"))
+        self.assertEqual(data["state"], "ended")
+        self.assertFalse(tree.exists())
+        refs = subprocess.run(["git", "-C", str(self.repo), "show-ref", "--verify", "refs/heads/fix/101-first-slice"],
+                              capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertNotEqual(refs.returncode, 0)
+        self.assertFalse(list((self.repo / ".git").glob("worktrees/*/dev-loop/pause.json")))
+
+    def test_open_pr_gives_pr_waiting_with_reasons(self) -> None:
+        self.plan({"pr": {"state": "OPEN", "url": URL}})
+        run = self.prepared("G1")
+        self.supervise(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["pr"]), ("pr-waiting", URL))
+        self.assertIsInstance(data["reasons"], list)
+        self.assertTrue(data["reasons"])
+        self.assertNotIn("merge-check-failed", [r.get("reason") for r in data["reasons"]])
+        self.assertFalse(self.pause_note(run).exists())
+
+    def check_pause(self, exit_code: int, result: str) -> None:
+        self.plan({"exit": exit_code})
+        run = self.prepared("G1")
+        self.supervise(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["exit"], data["report"], data["pr"]), (result, exit_code, "done", None))
+        note = json.loads(self.pause_note(run).read_text())
+        self.assertEqual((note["harness"], note["session"], note["feature"]), ("claude", "s-0", "101-first-slice"))
+        self.assertEqual(note["next"], f"devloop build resume {run}")
+        self.assertEqual(note["intent"], f"build run {run} ended: {result}")
+
+    def test_no_pr_and_exit_0_gives_stopped_and_a_pause_note(self) -> None:
+        self.check_pause(0, "stopped")
+
+    def test_no_pr_and_exit_3_gives_failed_and_a_pause_note(self) -> None:
+        self.check_pause(3, "failed")
+
+    def test_words_never_make_a_merge(self) -> None:
+        self.plan({"last": "PR merged"})
+        run = self.prepared("G1")
+        self.supervise(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["report"]), ("stopped", "PR merged"))
+
+    def test_gh_failure_is_reported_not_merged(self) -> None:
+        self.plan({"pr": {"state": "MERGED", "url": URL}})
+        run = self.prepared("G1")
+        self.fail_gh()
+        self.supervise(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["pr"]), ("stopped", None))
+        self.assertEqual(data["reasons"], [{"reason": "gh-failed", "line": "network down"}])
+
+    def test_events_are_stamped_and_files_are_0600(self) -> None:
+        self.plan({"tools": 2})
+        run = self.prepared("G1")
+        self.supervise(run)
+        folder = self.run_folder(run)
+        records = [json.loads(line) for line in (folder / "events.jsonl").read_text().splitlines()]
+        self.assertEqual([r["e"]["type"] for r in records], ["system", "assistant", "assistant", "result"])
+        self.assertTrue(all(isinstance(r["t"], float) for r in records))
+        for name in ("events.jsonl", "run.json", "stderr.log"):
+            self.assertEqual((folder / name).stat().st_mode & 0o777, 0o600, name)
+        data = self.run_json(run)
+        self.assertTrue(data["started"] and data["child_started"] and isinstance(data["child_pid"], int))
+
+    def test_timeout_ends_with_timeout(self) -> None:
+        self.plan({"sleep": 5})
+        run = self.prepared("G1", timeout=0.005)
+        self.supervise(run)
+        self.assertEqual(self.run_json(run)["result"], "timeout")
+
+    def test_codex_grant_uses_the_real_worktree_git_dir(self) -> None:
+        stale = self.common / "worktrees" / "101-first-slice"
+        stale.mkdir(parents=True)
+        run = self.prepared("G1", "codex")
+        self.supervise(run)
+        tree = Path(self.run_json(run)["worktree"])
+        real = git(tree, "rev-parse", "--absolute-git-dir").strip()
+        self.assertTrue(real.endswith("101-first-slice1"))
+        argv = [i for i in self.invocations() if i["name"] == "codex"][0]["argv"]
+        grants = [argv[n + 1] for n, a in enumerate(argv) if a == "--add-dir"]
+        self.assertIn(real, grants)
+        self.assertNotIn(str(stale), grants)
+        self.assertEqual(self.run_json(run)["report"], "done")
+
+    def test_queued_run_is_prepared_by_its_supervisor(self) -> None:
+        run = self.prepared("G1", ready=False)
+        self.supervise(run)
+        data = self.run_json(run)
+        self.assertEqual((data["issue"], data["branch"]), (101, "fix/101-first-slice"))
+        self.assertTrue(Path(data["worktree"]).is_dir())
+        self.assertEqual(self.invocations()[0]["cwd"], str(Path(data["worktree"]).resolve()))
+        self.assertEqual(data["result"], "stopped")
