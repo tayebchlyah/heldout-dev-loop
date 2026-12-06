@@ -1,0 +1,110 @@
+"""Child session of `devloop build`: environment, prompts and argv of a headless Claude Code or Codex run, kit setup check.
+
+Public API: `STRIP`, `STRIP_PREFIXES`, `caller_harness`, `child_env`, `account`, `prompt`, `continue_prompt`,
+`claude_argv`, `codex_grants`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Mapping
+
+STRIP = (
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CODEX_THREAD_ID",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SSE_PORT",
+    "CLAUDE_AGENT_SDK_VERSION",
+    "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
+)
+STRIP_PREFIXES = ("CLAUDE_CODE_MESSAGING_", "CODEX_COMPANION_")
+
+
+def caller_harness(env: Mapping[str, str]) -> str | None:
+    if env.get("CLAUDECODE") or env.get("CLAUDE_CODE_SESSION_ID"):
+        return "claude"
+    if env.get("CODEX_THREAD_ID"):
+        return "codex"
+    return None
+
+
+def child_env(env: Mapping[str, str], run_folder: Path, jobs: int, cpus: int | None = None) -> dict[str, str]:
+    out = {k: v for k, v in env.items() if k not in STRIP and not k.startswith(STRIP_PREFIXES)}
+    out["TMPDIR"] = str(run_folder / "tmp")
+    out["DEVLOOP_TEST_JOBS"] = str(max(2, (cpus or os.cpu_count() or 2) // jobs))
+    return out
+
+
+def account(harness: str, env: Mapping[str, str]) -> str:
+    return env.get("CLAUDE_CONFIG_DIR" if harness == "claude" else "CODEX_HOME") or "default"
+
+
+def _command(harness: str, name: str) -> str:
+    return ("/" if harness == "claude" else "$") + name
+
+
+def prompt(kind: str, target: str, harness: str, run: str, issue: int | None, worktree: Path) -> str:
+    first = f"{_command(harness, 'garden')} {target}" if kind == "slice" else f"Start Delivery of {target}"
+    lines = [first, f"Build run: {run}", f"Issue: #{issue}" if issue is not None else "Issue: none", f"Worktree: {worktree}"]
+    if kind == "slice":
+        lines.append("Track S accepted by the build caller.")
+    return "\n".join(lines)
+
+
+def continue_prompt(harness: str, message: str | None) -> str:
+    base = _command(harness, "continue")
+    return f"{base}\n\n{message}" if message else base
+
+
+def claude_argv(prompt: str, model: str | None, effort: str, session: str | None = None) -> list[str]:
+    argv = [
+        "claude", "-p", prompt, "--permission-mode", "auto", "--permission-prompts", "none",
+        "--output-format", "stream-json", "--verbose", "--model", model or "opus", "--effort", effort,
+    ]
+    return argv + ["--resume", session] if session else argv
+
+
+def codex_grants(common: Path, worktree_git_dir: Path) -> list[Path]:
+    return [common / "objects", common / "refs", common / "logs", common / "dev-loop", worktree_git_dir]
+
+
+def _codex_config(run_folder: Path, effort: str, model: str | None) -> list[str]:
+    argv = [
+        "-o", str(run_folder / "last.md"),
+        "-c", 'approval_policy="never"',
+        "-c", 'default_permissions="dev-workspace"',
+        "-c", f"model_reasoning_effort={effort}",
+    ]
+    return argv + ["--model", model] if model else argv
+
+
+def codex_argv(prompt: str, worktree: Path, run_folder: Path, effort: str, model: str | None, grants: list[Path]) -> list[str]:
+    argv = ["codex", "exec", "-C", str(worktree), "--json", *_codex_config(run_folder, effort, model)]
+    for grant in grants:
+        argv += ["--add-dir", str(grant)]
+    return argv + [prompt]
+
+
+def codex_resume_argv(session: str, prompt: str, run_folder: Path, effort: str, model: str | None, grants: list[Path]) -> list[str]:
+    argv = ["codex", "exec", "--json", *_codex_config(run_folder, effort, model)]
+    for grant in grants:
+        argv += ["-c", f'permissions.dev-workspace.filesystem."{grant}"="write"']
+    return argv + ["resume", session, prompt]
+
+
+def setup_failures(main: Path, harness: str) -> list[str] | None:
+    script = main / ".agents/skills/dev-loop/scripts/check_setup.py"
+    if not script.is_file():
+        return [f"no kit check_setup.py in {main}"]
+    done = subprocess.run(
+        [sys.executable, str(script), "--harness", harness, "--repo", str(main)],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL,
+    )
+    if done.returncode == 0:
+        return None
+    return [line for line in done.stdout.splitlines() if line.strip()]
