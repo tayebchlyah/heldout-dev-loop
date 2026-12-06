@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -81,26 +82,33 @@ class CodexOnFailureHashTests(unittest.TestCase):
 
 
 class CodexFailClosedProjectTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._template = tempfile.TemporaryDirectory()
+        base = Path(cls._template.name)
+        (base / "home").mkdir()
+        (base / "repo").mkdir()
+        (base / "notes").mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=base / "repo", check=True)
+        result = subprocess.run(
+            ["node", str(PACKAGE_ROOT / "bin" / "install.mjs"), "init", "--yes", "--harness=codex", f"--notes={base / 'notes'}"],
+            cwd=base / "repo", env={**os.environ, "HOME": str(base / "home")}, text=True, capture_output=True, check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        ready_config(base / "repo")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._template.cleanup()
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        shutil.copytree(self._template.name, self._tmp.name, symlinks=True, dirs_exist_ok=True)
         self.home = Path(self._tmp.name) / "home"
-        self.home.mkdir()
         self.repo = Path(self._tmp.name) / "repo"
-        self.repo.mkdir()
-        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
-
-    def init(self) -> None:
-        notes = Path(self._tmp.name) / "notes"
-        notes.mkdir(exist_ok=True)
-        result = subprocess.run(
-            ["node", str(PACKAGE_ROOT / "bin" / "install.mjs"), "init", "--yes", "--harness=codex", f"--notes={notes}"],
-            cwd=self.repo, env={**os.environ, "HOME": str(self.home)}, text=True, capture_output=True, check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        ready_config(self.repo)
 
     def run_checker(self, *extra: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -127,11 +135,9 @@ class CodexFailClosedProjectTests(unittest.TestCase):
         write(self.home / ".codex" / "config.toml", "\n".join(lines) + "\n")
 
     def test_init_output_has_no_on_failure_line(self) -> None:
-        self.init()
         self.assertNotIn("missing onFailure", self.run_checker().stdout)
 
     def assert_wall_named(self, script: str, other: str) -> None:
-        self.init()
         data = self.hooks()
         hook = next(h for g in data["hooks"]["PreToolUse"] for h in g["hooks"] if script in h["command"])
         self.assertEqual(hook.pop("onFailure"), "block")
@@ -150,7 +156,6 @@ class CodexFailClosedProjectTests(unittest.TestCase):
         self.assert_wall_named("git-guard.sh", "acceptance-wall.sh")
 
     def test_trust_hash_covers_on_failure(self) -> None:
-        self.init()
         self.trust(on_failure=True)
         self.assertEqual(self.run_checker("--hooks-trust").stdout, "\n")
         self.trust(on_failure=False)
