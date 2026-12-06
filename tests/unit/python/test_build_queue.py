@@ -34,7 +34,7 @@ class QueueTests(BuildSandbox):
             os.killpg(pid, signal.SIGKILL)
 
     def make(self, run: str, **fields: object) -> Path:
-        data = {"state": "queued", "jobs": 1, "depends_on": [], "worktree": "/w/" + run, **fields}
+        data = {"state": "queued", "jobs": 1, "depends_on": [], "worktree": None, **fields}
         return runs.create(self.common, run, data)
 
     def state(self, run: str) -> dict:
@@ -78,8 +78,33 @@ class QueueTests(BuildSandbox):
         d = self.state("d")
         self.assertEqual((d["state"], d["result"], d["report"]), ("ended", "cancelled", "dependency c ended stopped"))
         self.assertTrue(d["ended"])
+        self.assertIsNone(d["worktree"])
+        self.assertIsNone(self.state("e")["worktree"])
         self.assertEqual(self.state("e")["report"], "dependency d ended cancelled")
         self.assertEqual(self.state("e")["state"], "ended")
+
+    def test_promote_ends_a_run_whose_supervisor_cannot_start(self) -> None:
+        self.make("a")
+        self.make("b", jobs=2)
+        real = queue.spawn
+
+        def flaky(main: Path, folder: Path, run: str, env: dict) -> int:
+            if run == "a":
+                raise OSError("no cwd")
+            return real(main, folder, run, env)
+
+        with mock.patch.object(queue, "spawn", flaky):
+            self.assertEqual(queue.promote(self.main, self.common, self.env), ["b"])
+        a = self.state("a")
+        self.assertEqual((a["state"], a["result"], a["report"]), ("ended", "failed", "supervisor start failed: no cwd"))
+        self.assertNotIn("supervisor_pid", a)
+        self.assertEqual(self.state("b")["state"], "running")
+
+    def test_promote_cancels_a_run_with_a_missing_dependency(self) -> None:
+        self.make("a", depends_on=["ghost"])
+        self.assertEqual(queue.promote(self.main, self.common, self.env), [])
+        a = self.state("a")
+        self.assertEqual((a["state"], a["result"], a["report"]), ("ended", "cancelled", "dependency ghost missing"))
 
     def test_promote_env_is_the_child_env(self) -> None:
         self.make("a")
