@@ -30,6 +30,10 @@ trusted = os.path.exists(config) and json.dumps(os.getcwd()) in open(config).rea
 if mode == "honour" and trusted:
     hooks = json.load(open(".codex/hooks.json"))["hooks"]
     blocked = any(h.get("onFailure") == "block" for g in hooks.get("PreToolUse", []) for h in g["hooks"])
+if mode == "silent":
+    sys.exit(0)
+if blocked:
+    sys.stderr.write("error=Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure.\n")
 if found and not blocked:
     open(found[1], "w").close()
 """
@@ -61,11 +65,14 @@ class CanaryCodexTests(unittest.TestCase):
                      "--self-test-fail-closed", "Codex 0.173.0 or later"):
             self.assertIn(text, out)
 
-    def run_stub(self, mode: str) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    def run_stub(self, mode: str, backup: bool = False) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work, True)
         (work / "bin").mkdir()
         (work / "codex-home").mkdir()
+        self.work = work
+        if backup:
+            (work / "codex-home" / "config.toml.canary-bak").write_text("kept\n")
         stub = work / "bin" / "codex"
         stub.write_text(f"#!{sys.executable}\n{STUB}")
         stub.chmod(0o755)
@@ -92,6 +99,17 @@ class CanaryCodexTests(unittest.TestCase):
     def test_fail_closed_check_with_a_stub_codex_that_fails(self) -> None:
         result, _ = self.run_stub("fail")
         self.assertEqual((result.returncode, result.stdout), (1, "codex fail-closed block ERROR\ncodex fail-closed open ERROR\n"))
+
+    def test_fail_closed_check_with_a_stub_codex_that_does_nothing(self) -> None:
+        result, _ = self.run_stub("silent")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("codex fail-closed block ERROR\n", result.stdout)
+
+    def test_fail_closed_check_prints_both_lines_when_the_setup_fails(self) -> None:
+        result, calls = self.run_stub("honour", backup=True)
+        self.assertEqual((result.returncode, result.stdout), (1, "codex fail-closed block ERROR\ncodex fail-closed open ERROR\n"))
+        self.assertEqual(calls, [])
+        self.assertEqual((self.work / "codex-home" / "config.toml.canary-bak").read_text(), "kept\n")
 
 
 if __name__ == "__main__":
