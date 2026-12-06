@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401
-from build_fixtures import BuildSandbox
+from build_fixtures import HANG_SECONDS, BuildSandbox
 from build_run import child, prepare, queue, runs, supervise, targets
 from test_devloop import git
 
@@ -49,11 +49,11 @@ class SuperviseTests(BuildSandbox):
             cwd=self.repo, env=env or child.child_env(self.env, folder, 3), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
-            out, err = proc.communicate(timeout=1.5)
+            out, err = proc.communicate(timeout=HANG_SECONDS)
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.communicate()
-            self.fail(f"supervisor of {run} did not end within 1.5 s")
+            self.fail(f"supervisor of {run} did not end within {HANG_SECONDS} s")
         self.assertEqual(proc.returncode, 0, err)
         return proc.returncode
 
