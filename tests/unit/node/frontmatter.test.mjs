@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { parse } from 'yaml'
 import { packageRoot } from './helpers.mjs'
 
 const kitFiles = () => [
@@ -13,7 +12,8 @@ const kitFiles = () => [
 
 const frontmatter = (text) => text.match(/^---\n([\s\S]*?)\n---\n/)?.[1]
 
-test('every kit SKILL.md and Claude agent file has strict YAML frontmatter with a name and a description', () => {
+test('every kit SKILL.md and Claude agent file has strict YAML frontmatter with a name and a description', async () => {
+  const { parse } = await import('yaml').catch(() => assert.fail('yaml package missing: run npm ci && npx playwright install chromium'))
   const files = kitFiles()
   assert.ok(files.includes('skills/release/SKILL.md'))
   for (const file of files) {

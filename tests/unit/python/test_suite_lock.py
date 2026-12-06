@@ -117,7 +117,6 @@ class SuiteLockTests(unittest.TestCase):
         put(repo / "tests" / "unit" / "python" / "test_dev_loop.py", "print('SKILL-RAN')\n")
         put(repo / "tests" / "unit" / "node" / "a.test.mjs", "")
         (repo / "node_modules" / "playwright").mkdir(parents=True)
-        (repo / "node_modules" / "yaml").mkdir()
         run = subprocess.run(["bash", "scripts/gate.sh"], cwd=repo, capture_output=True, text=True, timeout=60,
                              env={k: v for k, v in env().items() if k not in ("DEVLOOP_REPORT_DIR", "GATE_SCOPE")})
         self.assertIn("SKILL-RAN", run.stdout, run.stdout + run.stderr)
