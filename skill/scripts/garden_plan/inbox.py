@@ -38,7 +38,11 @@ def item_key(first_line: str) -> str:
     if text.startswith("- "):
         text = text[2:]
     body = _split(text.strip())[1]
-    return "g-" + hashlib.sha1(" ".join(body.split()).encode()).hexdigest()[:12]
+    return "g-" + hashlib.sha256(" ".join(body.split()).encode()).hexdigest()[:12]
+
+
+def _closes(stripped: str, fence: str) -> bool:
+    return bool(stripped) and stripped[0] == fence[0] and len(stripped) >= len(fence) and not stripped.strip(fence[0])
 
 
 def _rulings(lines: list[str]) -> tuple[bool, int | None]:
@@ -50,7 +54,7 @@ def _rulings(lines: list[str]) -> tuple[bool, int | None]:
         content = _content(line)
         stripped = content.strip()
         if fence:
-            if stripped and stripped[0] == fence[0] and len(stripped) >= len(fence) and not stripped.strip(fence[0]):
+            if _closes(stripped, fence):
                 fence = ""
             continue
         opener = FENCE_RE.match(stripped)
@@ -75,9 +79,20 @@ def _rulings(lines: list[str]) -> tuple[bool, int | None]:
     return last[0] in CLOSING_WORDS and newest_closes, int(fix.group(1)) if fix else None
 
 
-def _span(lines: list[str], start: int) -> tuple[int, int]:
+def _span(lines: list[str], start: int, fenced: bool = False) -> tuple[int, int]:
     end = start + 1
-    while end < len(lines) and (_blank(lines[end]) or _content(lines[end])[0] in " \t"):
+    fence = ""
+    while end < len(lines):
+        content = _content(lines[end])
+        if fence:
+            if content.startswith(("- ", "## ")):
+                break
+            if _closes(content.strip(), fence):
+                fence = ""
+        elif fenced and (opener := FENCE_RE.match(content.strip())):
+            fence = opener.group(1)
+        elif not (_blank(lines[end]) or content[0] in " \t"):
+            break
         end += 1
     scan = end
     while scan > start + 1 and _blank(lines[scan - 1]):
@@ -122,7 +137,7 @@ def _scan(text: str) -> tuple[list[str], list[dict]]:
         if content.startswith("## "):
             source = SOURCES.get(content[3:].strip())
         elif source and content.startswith("- "):
-            end, after = _span(lines, index)
+            end, after = _span(lines, index, source == "deferred")
             first = content[2:].rstrip()
             kids = [k for k in range(index + 1, end) if not _blank(lines[k])][:1]
             child = _content(lines[kids[0]]) if kids else ""

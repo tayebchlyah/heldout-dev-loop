@@ -36,6 +36,21 @@ class GardenInboxTests(unittest.TestCase):
         self.assertEqual(items[2]["prefix"], {"verdict": "fix", "pr": "https://github.com/o/r/pull/7"})
         self.assertEqual(items[2]["date"], None)
 
+    def test_item_key_is_sha256(self) -> None:
+        self.assertEqual(inbox.item_key("- fix (2026-11-15): a  b"), "g-c8687a08aa5d")
+
+    def test_column_zero_fence_stays_in_deferred_item(self) -> None:
+        head = "- 2026-11-01 (security, confirmed, v3.1.0): item x\n```\nfenced\n```\n"
+        closed = note("", head + RULING + "\n")
+        self.assertEqual(inbox.parse(closed)["items"], [])
+        text = note("", head + "  - Ruling 2026-12-01: fix #9\n- 2026-11-02 (y): next\n")
+        item = inbox.parse(text)["items"][0]
+        self.assertEqual(item["text"], "2026-11-02 (y): next")
+        opened = note("", head + "- 2026-11-02 (y): next\n")
+        item = inbox.parse(opened)["items"][0]
+        out = inbox.add_ruling(opened, item["id"], RULING)
+        self.assertEqual(out, note("", head + RULING + "\n- 2026-11-02 (y): next\n"))
+
     def test_waive_any_format_and_fix_ruling(self) -> None:
         deferred = (
             "- 2026-11-01 (security, confirmed, a): one\n  - Ruling 2026-12-01: waive v3.2.0 x\n"
