@@ -1,4 +1,3 @@
-// tests/unit/node/frontmatter.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -8,7 +7,7 @@ import { packageRoot } from './helpers.mjs'
 
 const kitFiles = () => [
   'skill/SKILL.md',
-  ...readdirSync(join(packageRoot, 'skills')).map((name) => `skills/${name}/SKILL.md`),
+  ...readdirSync(join(packageRoot, 'skills'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => `skills/${entry.name}/SKILL.md`),
   ...readdirSync(join(packageRoot, 'claude/agents')).filter((name) => name.endsWith('.md')).map((name) => `claude/agents/${name}`),
 ]
 
