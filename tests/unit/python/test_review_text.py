@@ -40,6 +40,15 @@ class ReviewWaveContractTests(unittest.TestCase):
             with self.subTest(route="codex", value=value):
                 self.assertIn(value, self.codex)
 
+    def test_pocock_desks_review_the_pinned_diff_not_the_working_tree(self) -> None:
+        pinned = "`git diff origin/main...GATE_SHA` from the feature worktree, not the working tree"
+        desks = [("claude", line) for line in self.claude.splitlines() if line.startswith("   - Pocock ")]
+        desks += [("codex", line) for line in self.codex.splitlines() if "skill `code-review` with fixed point" in line]
+        self.assertEqual([route for route, _ in desks], ["claude", "claude", "codex"])
+        for route, line in desks:
+            with self.subTest(route=route, line=line[:40]):
+                self.assertIn(pinned, line)
+
     def test_reviewers_run_at_high_effort(self) -> None:
         for name in ["final-reviewer.toml", "security-reviewer.toml"]:
             with self.subTest(path=name):
