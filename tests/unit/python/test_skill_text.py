@@ -377,7 +377,7 @@ class SkillStackContractTests(unittest.TestCase):
     def test_codex_profile_names_the_managed_proxy_and_dev_docker(self) -> None:
         for value in ["network_proxy", "dev-docker", "codex -c default_permissions=dev-docker",
                       'Network access to "<host>" was blocked', "stop item", "[permissions.dev-workspace.network.domains]",
-                      "loopback TCP", "Minimum codex-cli 0.166.0"]:
+                      "loopback TCP", "Minimum codex-cli 0.173.0"]:
             with self.subTest(value=value):
                 self.assertIn(value, self.codex)
         self.assertNotIn("keeps both limits only when no container engine is reachable", self.codex)
@@ -392,6 +392,28 @@ class SkillStackContractTests(unittest.TestCase):
                       "Update Codex to 0.165.0 first"]:
             with self.subTest(note=value):
                 self.assertIn(value, note)
+
+    def test_codex_route_states_the_fail_closed_walls(self) -> None:
+        for value in ['`onFailure: "block"`', "fail-open by choice", "continuation prompt",
+                      "`codex --cloud` (no local hooks, not for Delivery)", "confirm the `dev-workspace` profile with `/status`",
+                      "`send_message` starts a new turn in an idle worker", "`stop_agent`, which replaces `interrupt_agent` in V3"]:
+            with self.subTest(value=value):
+                self.assertIn(value, self.codex)
+        self.assertEqual(self.codex.count("codex-cli 0.174.0 or later, V3"), 2)
+        self.assertNotIn("a hook timeout;", self.codex)
+        kit = (REPO_ROOT / "reference" / "kit.md").read_text()
+        trust = next(line for line in kit.splitlines() if line.startswith("Codex hook timeout and trust:"))
+        self.assertIn('`onFailure: "block"`', trust)
+        self.assertNotIn("no setting blocks instead", trust)
+        note = next(line for line in kit.splitlines() if line.startswith("Codex fail-closed upgrade (#401):"))
+        for value in ["Update Codex to 0.173.0 first", "/hooks", "pre_tool_use"]:
+            with self.subTest(note=value):
+                self.assertIn(value, note)
+        self.assertNotIn("2.0.0 upgrade (breaking)", kit)
+        upgrade = (REPO_ROOT / "docs" / "upgrade.md").read_text()
+        self.assertIn("`CONTEXT.md` to `GLOSSARY.md`", upgrade)
+        self.assertIn("(board, seal, 3.0.0)", upgrade)
+        self.assertLessEqual(len((REPO_ROOT / "reference" / "kit.md").read_bytes()), 40000)
 
 
 class TracksContractTests(unittest.TestCase):
