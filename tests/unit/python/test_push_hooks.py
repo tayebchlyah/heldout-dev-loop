@@ -23,14 +23,42 @@ class DevloopPushHookTests(GuardRepo, unittest.TestCase):
         self.assert_decision(f"{KIT} push --lease", "deny", agent_id="a1")
 
     def test_lease_spellings_are_denied_to_a_subagent(self) -> None:
-        for command in ("python3 skill/scripts/devloop.py push --lease", f"{KIT} push --repo . --lease",
-                        f"{KIT} push --le", "python3 -I .agents/skills/dev-loop/scripts/devloop.py push --lease"):
+        for command in ("python3 skill/scripts/devloop.py push --lease", f"{KIT} push --repo . --lease"):
             self.assert_decision(command, "deny", agent_id="a1")
 
+    def test_abbreviated_and_flagged_lease_spellings_are_denied_to_a_subagent(self) -> None:
+        self.assert_decision(f"{KIT} push --le", "deny", agent_id="a1")
+
+    def test_a_flagged_interpreter_lease_push_is_denied_to_a_subagent(self) -> None:
+        self.assert_decision("python3 -I .agents/skills/dev-loop/scripts/devloop.py push --lease", "deny", agent_id="a1")
+
     def test_wrapped_lease_pushes_are_denied_to_a_subagent(self) -> None:
-        for command in (f"cd /tmp && {KIT} push --lease", f"{KIT} push --lease 2>&1 | tail -5",
-                        f'sh -c "{KIT} push --lease"', f'{KIT} push --lease "'):
+        for command in (f"cd /tmp && {KIT} push --lease", f"{KIT} push --lease 2>&1 | tail -5"):
             self.assert_decision(command, "deny", agent_id="a1")
+
+    def test_a_shell_string_or_open_quote_lease_push_is_denied_to_a_subagent(self) -> None:
+        for command in (f'sh -c "{KIT} push --lease"', f'{KIT} push --lease "'):
+            self.assert_decision(command, "deny", agent_id="a1")
+
+    def test_a_disguised_devloop_name_is_denied_to_a_subagent(self) -> None:
+        script = ".agents/skills/dev-loop/scripts"
+        for command in (f"python3 {script}/devl''oop.py push --lease", f"python3 {script}/d*.py push --lease",
+                        f"p=push; python3 {script}/devloop.py $p --lease"):
+            self.assert_decision(command, "deny", agent_id="a1")
+
+    def test_a_lease_fed_by_a_wrapper_or_expansion_is_denied_to_a_subagent(self) -> None:
+        for command in (f"echo --lease | xargs {KIT} push",
+                        f"find . -maxdepth 0 -exec {KIT} push --lease \\;", f"{KIT} push ${{L:---lease}}"):
+            self.assert_decision(command, "deny", agent_id="a1")
+
+    def test_a_quoted_mention_of_the_command_passes_for_a_subagent(self) -> None:
+        self.assert_decision('git commit -m "🔒(guard) #412: Deny devloop push --lease to a subagent"', "allow", agent_id="a1")
+
+    def test_a_sed_print_of_the_command_passes_for_a_subagent(self) -> None:
+        self.assert_decision("sed -n '/push --lease/p' notes.md", "allow", agent_id="a1")
+
+    def test_a_git_log_grep_of_the_command_passes_for_a_subagent(self) -> None:
+        self.assert_decision('git log --oneline --grep "devloop.py push --lease"', "allow", agent_id="a1")
 
     def test_the_main_session_lease_push_passes(self) -> None:
         self.assert_decision(f"{KIT} push --lease", "allow")
