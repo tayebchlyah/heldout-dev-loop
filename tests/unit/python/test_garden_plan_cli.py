@@ -111,6 +111,16 @@ class GardenPlanCliTests(unittest.TestCase):
         self.assertEqual(self.log.read_text().splitlines()[-1], want)
         self.assertIsNone(retro.review_due(self.repo, self.notes, date.today()))
 
+    def test_write_recommends_build_for_two_startable_slices(self) -> None:
+        code, out = self.write(two=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(out["recommend"]["build"], "python3 .agents/skills/dev-loop/scripts/devloop.py build start G2 G1")
+        self.assertEqual((out["recommend"]["mode"], out["recommend"]["lines"]), ("new-sessions", ["/garden G2", "/garden G1"]))
+        self.assertEqual(self.cli("items")[1]["recommend"], out["recommend"])
+
+    def test_write_gives_no_build_for_one_startable_slice(self) -> None:
+        self.assertIsNone(self.write()[1]["recommend"]["build"])
+
     def test_drop_leaves_note(self) -> None:
         self.write()
         self.assertEqual(self.note.read_text(), NOTE.replace("- Drop me\n", ""))

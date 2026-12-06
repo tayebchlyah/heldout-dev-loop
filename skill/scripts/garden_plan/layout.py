@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from garden_plan.model import TIERS, frozen
 
+BUILD = "python3 .agents/skills/dev-loop/scripts/devloop.py build start "
 HEADER = "| Slice | Tier | Track | Items | Files | Wave | Depends on | Status |"
 
 
@@ -49,14 +50,16 @@ def plan(state: dict, items: dict[str, dict]) -> dict:
     }
 
 
-def recommend(startable: list[str], new: int) -> dict:
+def recommend(startable: list[str], new: int, tracks: dict[str, str]) -> dict:
     if not startable:
         mode = "none"
     elif len(startable) == 1 and new <= 20:
         mode = "same-session"
     else:
         mode = "new-sessions"
-    return {"mode": mode, "slices": list(startable), "lines": [f"/garden {s}" for s in startable]}
+    small = [s for s in startable if tracks.get(s) == "S"]
+    build = BUILD + " ".join(small) if len(small) >= 2 else None
+    return {"mode": mode, "slices": list(startable), "lines": [f"/garden {s}" for s in startable], "build": build}
 
 
 def view(state: dict, items: dict[str, dict], laid: dict, slice_id: str) -> dict:

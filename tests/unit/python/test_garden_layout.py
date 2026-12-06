@@ -64,11 +64,19 @@ class GardenLayoutTests(unittest.TestCase):
         self.assertEqual(layout.plan(*world([], {}))["count"], 0)
 
     def test_recommend(self) -> None:
-        self.assertEqual(layout.recommend(["G1"], 20), {"mode": "same-session", "slices": ["G1"], "lines": ["/garden G1"]})
-        self.assertEqual(layout.recommend(["G1"], 21)["mode"], "new-sessions")
-        two = layout.recommend(["G1", "G2"], 0)
+        tracks = {"G1": "S", "G2": "S"}
+        self.assertEqual(
+            layout.recommend(["G1"], 20, tracks), {"mode": "same-session", "slices": ["G1"], "lines": ["/garden G1"], "build": None}
+        )
+        self.assertEqual(layout.recommend(["G1"], 21, tracks)["mode"], "new-sessions")
+        two = layout.recommend(["G1", "G2"], 0, tracks)
         self.assertEqual((two["mode"], two["lines"]), ("new-sessions", ["/garden G1", "/garden G2"]))
-        self.assertEqual(layout.recommend([], 0), {"mode": "none", "slices": [], "lines": []})
+        self.assertEqual(layout.recommend([], 0, {}), {"mode": "none", "slices": [], "lines": [], "build": None})
+
+    def test_recommend_build_lists_startable_track_s_slices(self) -> None:
+        line = "python3 .agents/skills/dev-loop/scripts/devloop.py build start "
+        self.assertEqual(layout.recommend(["G1", "G2", "G3"], 0, {"G1": "S", "G2": "M", "G3": "S"})["build"], line + "G1 G3")
+        self.assertIsNone(layout.recommend(["G1", "G2"], 0, {"G1": "S", "G2": "M"})["build"])
 
     def test_render_table(self) -> None:
         state, items = world([sl("G1", ["a"], ["a.py"], title="first"), sl("G2", ["b"], ["a.py"], ["G1"], title="second")], {"a": "P2", "b": "P0"})
