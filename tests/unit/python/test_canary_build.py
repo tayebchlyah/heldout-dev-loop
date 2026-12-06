@@ -84,6 +84,26 @@ class CanaryBuildTests(unittest.TestCase):
         self.assertNotIn("hooks.state", left)
         self.assertIn("trust_level", left)
 
+    def test_hook_trust_add_and_drop_keep_config_mode_and_link(self):
+        main = self.tmp / "main"
+        (main / ".agents" / "skills" / "dev-loop").mkdir(parents=True)
+        (main / ".agents" / "skills" / "dev-loop" / "scripts").symlink_to(ROOT / "skill" / "scripts")
+        (main / ".codex").mkdir()
+        hooks = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}}
+        (main / ".codex" / "hooks.json").write_text(json.dumps(hooks))
+        target = self.tmp / "real.toml"
+        target.write_text('[projects."/x"]\ntrust_level = "trusted"\n')
+        target.chmod(0o600)
+        link = self.tmp / "config.toml"
+        link.symlink_to(target)
+        script = '. scripts/canary_build.sh; build_hooks add "$1" "$2"; build_hooks drop "$1" "$2"'
+        subprocess.run(["bash", "-c", script, "x", str(link), str(main)], cwd=ROOT, check=True,
+                       stdin=subprocess.DEVNULL)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("hooks.state", target.read_text())
+        self.assertFalse(list(self.tmp.glob("*.canary-tmp")))
+
     def test_canary_sources_the_build_file(self):
         text = (ROOT / "scripts" / "canary.sh").read_text()
         self.assertIn('. "$root/scripts/canary_build.sh"', text)
