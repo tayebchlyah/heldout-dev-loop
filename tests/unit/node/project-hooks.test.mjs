@@ -242,6 +242,40 @@ for (const old of ['Bash|apply_patch', 'Bash|apply_patch|view_image|mcp__.*|read
   assert.doesNotMatch(upgrade(repo, home, [], fakePackage('99.0.0')), /updated|\+ PreToolUse/)
 })
 
+test('upgrade of a 3.1.1 Codex project adds onFailure block to the two walls once (#401)', () => {
+  const { home, repo } = setup()
+  const strip = (root) => {
+    const path = join(root, 'codex/hooks.fragment.json')
+    const fragment = readJson(path)
+    for (const groups of Object.values(fragment.hooks)) for (const group of groups) for (const hook of group.hooks) delete hook.onFailure
+    writeFileSync(path, JSON.stringify(fragment, null, 2))
+  }
+  run(fakePackage('98.0.0', strip), 'init', repo, home, ['--yes', '--harness=codex'])
+  const hooks = join(repo, '.codex/hooks.json')
+  const all = (file) => Object.values(readJson(file).hooks).flatMap((groups) => groups.flatMap((entry) => entry.hooks.map((hook) => ({ matcher: entry.matcher, hook }))))
+  assert.ok(all(hooks).every(({ hook }) => !('onFailure' in hook)))
+  const custom = readJson(hooks)
+  custom.hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] })
+  writeFileSync(hooks, JSON.stringify(custom, null, 2))
+
+  const output = upgrade(repo, home, [], fakePackage('99.0.0'))
+  assert.match(output, /updated PreToolUse: .*git-guard\.sh/)
+  assert.match(output, /updated PreToolUse: .*acceptance-wall\.sh/)
+  assert.match(output, /run \/hooks in Codex/)
+  const after = all(hooks)
+  const walls = [['git-guard.sh', 'Bash'], ['acceptance-wall.sh', CODEX_WALL_MATCHER]]
+  for (const [script, matcher] of walls) {
+    const own = after.filter(({ hook }) => hook.command.includes(script))
+    assert.equal(own.length, 1, script)
+    assert.equal(own[0].matcher, matcher)
+    assert.equal(own[0].hook.onFailure, 'block')
+    assert.equal(own[0].hook.timeout, 30)
+  }
+  for (const { hook } of after.filter(({ hook }) => !walls.some(([script]) => hook.command.includes(script)))) assert.ok(!('onFailure' in hook), hook.command)
+  assert.deepEqual(after.find(({ hook }) => hook.command === 'echo mine').hook, { type: 'command', command: 'echo mine' })
+  assert.doesNotMatch(upgrade(repo, home, [], fakePackage('99.0.0')), /updated|\+ PreToolUse|run \/hooks/)
+})
+
 // Each earlier Codex command form (#158, #200, #212, #222), from the parts of a current command: the old
 // prefix with the old tail, the old prefix in front of the current tail, and the current tail behind an old prefix.
 const OLD_CODEX_FORMS = ['$(git rev-parse --show-toplevel)', "$(git worktree list --porcelain | sed -n '1s/^worktree //p')",
