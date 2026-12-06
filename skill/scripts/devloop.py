@@ -120,6 +120,10 @@ def codex_home(env: Mapping[str, str], home: Path) -> Path:
     return Path(env.get("CODEX_HOME") or home / ".codex")
 
 
+def config_root_env(harness: str, env: Mapping[str, str]) -> str | None:
+    return env.get("CLAUDE_CONFIG_DIR" if harness == "claude" else "CODEX_HOME") or None
+
+
 def slug_from_title(filename: str) -> str:
     stem = re.sub(r"^\d{8} ", "", re.sub(r"\.md$", "", filename))
     return re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")

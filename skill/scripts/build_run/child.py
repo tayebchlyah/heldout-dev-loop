@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Mapping
 
+import devloop
+
 STRIP = (
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_CHILD_SESSION",
@@ -41,7 +43,7 @@ def child_env(env: Mapping[str, str], run_folder: Path, jobs: int, cpus: int | N
 
 
 def account(harness: str, env: Mapping[str, str]) -> str:
-    return env.get("CLAUDE_CONFIG_DIR" if harness == "claude" else "CODEX_HOME") or "default"
+    return devloop.config_root_env(harness, env) or "default"
 
 
 def _command(harness: str, name: str) -> str:
