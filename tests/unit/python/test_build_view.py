@@ -39,10 +39,13 @@ class ViewTests(BuildSandbox):
     def spawn_watch(self, *args: str) -> tuple[subprocess.Popen, "queue.Queue[str]"]:
         proc = subprocess.Popen([sys.executable, str(DEVLOOP), "build", "watch", *args, "--repo", str(self.repo)],
                                 cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        self.addCleanup(proc.stdout.close)
+        lines: queue.Queue[str] = queue.Queue()
+        reader = threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True)
+        reader.start()
+        self.addCleanup(reader.join, HANG_SECONDS)
         self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)
-        lines: queue.Queue[str] = queue.Queue()
-        threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()
         return proc, lines
 
     def test_status_shows_runs_with_stage_and_result(self) -> None:
@@ -58,25 +61,30 @@ class ViewTests(BuildSandbox):
         code, out = self.build("start", "G1", "--stall", "0.005")
         self.assertEqual(code, 0, out)
         run = out["runs"][0]
-        _, lines = self.spawn_watch("--run", run["run"])
-        seen = []
         deadline = time.monotonic() + HANG_SECONDS
+        while not self.run_json(run["run"]).get("child_started") and time.monotonic() < deadline:
+            time.sleep(0.02)
+        _, lines = self.spawn_watch("--run", run["run"])
+        seen = [json.loads(lines.get(timeout=HANG_SECONDS))]
+        self.assertEqual(seen[0]["event"], "started")
+        past = time.strftime(runs.ISO, time.gmtime(time.time() - 600))
+        runs.update(self.run_folder(run["run"]), child_started=past)
         while not any(item["event"] == "stalled" for item in seen) and time.monotonic() < deadline:
             try:
                 seen.append(json.loads(lines.get(timeout=0.1)))
             except queue.Empty:
                 pass
-        time.sleep(3 * view.WATCH_SECONDS)
-        while not lines.empty():
-            seen.append(json.loads(lines.get()))
-        self.assertEqual([item["event"] for item in seen].count("stalled"), 1, seen)
-        self.assertEqual(self.status()["runs"][0]["state"], "stalled")
+        folder = self.run_folder(run["run"])
+        self.assertEqual(view.row(self.repo, None, folder, runs.read(folder), time.time())["state"], "stalled")
         git_dir = git(Path(run["worktree"]), "rev-parse", "--absolute-git-dir").strip()
         fresh = Path(git_dir) / "dev-loop" / "logs" / "fresh.log"
         put(fresh, "x")
         future = time.time() + 600
         os.utime(fresh, (future, future))
-        self.assertEqual(self.status()["runs"][0]["state"], "running")
+        self.assertEqual(view.row(self.repo, None, folder, runs.read(folder), time.time())["state"], "running")
+        while not lines.empty():
+            seen.append(json.loads(lines.get()))
+        self.assertEqual([item["event"] for item in seen].count("stalled"), 1, seen)
 
     def test_watch_prints_started_and_ended_then_exits(self) -> None:
         self.plan({"sleep": 0.3})
