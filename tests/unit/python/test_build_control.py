@@ -231,7 +231,9 @@ class ControlTests(BuildSandbox):
     def test_resume_removes_a_stale_nudge(self) -> None:
         self.synthetic("n-stale", worktree=self.worktree_dir("wt4"))
         (self.run_folder("n-stale") / "nudge.json").write_text('{"message": "old"}')
-        code, _ = self.resume_in_process("n-stale", mock.patch.object(control.queue, "spawn", return_value=999999))
+        done = subprocess.Popen(["true"], stdin=subprocess.DEVNULL)
+        done.wait()
+        code, _ = self.resume_in_process("n-stale", mock.patch.object(control.queue, "spawn", return_value=done.pid))
         self.assertEqual(code, 0)
         self.assertFalse((self.run_folder("n-stale") / "nudge.json").exists())
 
