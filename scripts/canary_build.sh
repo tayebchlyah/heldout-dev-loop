@@ -68,7 +68,7 @@ if op == "add":
                     key = "%s/.codex/hooks.json:%s:%d:%d" % (main, check_setup.snake_case(event), i, j)
                     f.write("\n[hooks.state.%s]\ntrusted_hash = %s\n" % (json.dumps(key), json.dumps(check_setup.codex_hook_hash(event, group, hook))))
 else:
-    import os, tomllib
+    import tomllib
     try:
         text = open(config).read()
     except OSError:
@@ -100,10 +100,8 @@ else:
         tomllib.loads(kept)
     except tomllib.TOMLDecodeError as e:
         sys.exit("canary: dropping the hook trust entries would break %s: %s" % (config, e))
-    temp = config + ".canary-tmp"
-    with open(temp, "w") as f:
+    with open(config, "w") as f:
         f.write(kept)
-    os.replace(temp, config)
 ' "$@"
 }
 
