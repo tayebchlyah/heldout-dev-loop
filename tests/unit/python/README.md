@@ -79,4 +79,5 @@ One file per subject. A new test file adds its line here.
 - `test_impact_trace.py`: `scripts/impact_map.py` `parse_trace` and `trace`: strace text to tracked reads, module runs, the map write.
 - `test_support.py`: `support.py` loads `check_setup` on first use (D11 of #327); the `Sandbox` repo template: build, per-process fallback, copy (#326).
 - `test_impact_gate.py`: `scripts/gate.sh` with `GATE_SCOPE=changed` and the impact map: which suites and modules start, fallbacks, renames.
+- `build_fixtures.py`, `test_build_fixtures.py`, `test_build_events.py`, `test_build_runs.py`, `test_build_child.py`, `test_build_targets.py`, `test_build_prepare.py`, `test_build_queue.py`, `test_build_cli.py`, `test_build_supervise.py`, `test_build_start.py`, `test_build_view.py`, `test_build_control.py`, `test_build_text.py`, `test_canary_build.py`: `build`: fake harness, stub `gh` and `check_setup.py` (`BuildSandbox`); events; run folder and state; child argv and environment; targets and busy; preparation; queue; parser; supervisor; `start`; `status`, `log`, `watch`; `nudge`, `resume`, `stop`; kit text; the build canary.
 - `fixtures/`: test data. No test file under `skill/`.
