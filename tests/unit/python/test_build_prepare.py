@@ -40,10 +40,9 @@ class PrepareTests(BuildSandbox):
         self.assertEqual(prepare.branch_name("slice", 101, "first-slice"), "fix/101-first-slice")
         self.assertEqual(prepare.branch_name("slice", None, "x"), "fix/x")
         self.assertEqual(prepare.branch_name("spec", 7, "widget"), "feat/7-widget")
-        self.assertEqual(prepare.run_base("slice", 101, "first-slice"), "101-first-slice")
-        self.assertEqual(prepare.run_base("slice", None, "x"), "x")
-        self.assertEqual(prepare.run_base("spec", 7, "widget"), "7-widget")
-        self.assertEqual(prepare.run_base("spec", None, "widget"), "widget")
+        self.assertEqual(prepare.run_base(101, "first-slice"), "101-first-slice")
+        self.assertEqual(prepare.run_base(None, "x"), "x")
+        self.assertEqual(prepare.run_base(7, "widget"), "7-widget")
 
     def test_prepare_slice(self) -> None:
         got = self.prepare()
@@ -84,3 +83,33 @@ class PrepareTests(BuildSandbox):
         with self.assertRaises(prepare.PrepError) as caught:
             self.prepare()
         self.assertIn("already exists", str(caught.exception))
+
+    def test_failed_prepare_undoes_what_it_made(self) -> None:
+        tree = self.main / ".claude" / "worktrees" / "first-slice"
+        tree.parent.mkdir(parents=True, exist_ok=True)
+        tree.write_text("in the way")
+        with self.assertRaises(prepare.PrepError):
+            self.prepare(no_issue=True, run="first-slice")
+        self.assertEqual(git(self.repo, "branch", "--list", "fix/first-slice").strip(), "")
+        tree.unlink()
+        self.assertEqual(self.prepare(no_issue=True, run="first-slice")["branch"], "fix/first-slice")
+        git(self.repo, "worktree", "remove", "--force", str(tree))
+        git(self.repo, "branch", "-D", "fix/first-slice")
+        with self.assertRaises(prepare.PrepError):
+            self.prepare(no_issue=True, run="first-slice", target="G9")
+        self.assertEqual(git(self.repo, "branch", "--list", "fix/first-slice").strip(), "")
+        self.assertFalse(tree.exists())
+        self.assertNotIn(str(tree), git(self.repo, "worktree", "list"))
+
+    def test_failed_prepare_keeps_what_existed_before(self) -> None:
+        git(self.repo, "branch", "fix/first-slice")
+        with self.assertRaises(prepare.PrepError):
+            self.prepare(no_issue=True, run="first-slice")
+        self.assertEqual(git(self.repo, "branch", "--list", "fix/first-slice").strip().lstrip("+ "), "fix/first-slice")
+
+    def test_failed_prepare_carries_the_issue_it_made(self) -> None:
+        git(self.repo, "branch", "fix/101-first-slice")
+        with self.assertRaises(prepare.PrepError) as caught:
+            self.prepare()
+        self.assertEqual(caught.exception.issue, 101)
+        self.assertIn("--issue G1=101", str(caught.exception))

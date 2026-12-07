@@ -63,6 +63,8 @@ def _ready(main: Path, folder: Path, data: dict, jobs: int) -> str | None:
     try:
         runs.update(folder, **prepare.prepare(main, data))
     except prepare.PrepError as exc:
+        if exc.issue is not None:
+            runs.update(folder, issue=exc.issue)
         return str(exc)
     try:
         pid = queue.spawn(main, folder, data["run"], child.child_env(os.environ, folder, jobs))
@@ -78,7 +80,7 @@ def _launch(main: Path, common: Path, args: argparse.Namespace, unit: dict, live
     if not queued and unit["kind"] == "slice" and issue is None and not args.no_issue:
         issue, error = _issue(main, unit["target"])
     data = _record(args, unit, issue)
-    run = runs.allocate(common, main, prepare.run_base(unit["kind"], issue, unit["slug"]))
+    run = runs.allocate(common, main, prepare.run_base(issue, unit["slug"]))
     folder = runs.create(common, run, data)
     ids[unit["target"]] = run
     if not queued and error is None:

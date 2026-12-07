@@ -281,8 +281,9 @@ class _Supervisor:
                 try:
                     data = runs.update(self.folder, **prepare.prepare(self.main, data))
                 except prepare.PrepError as exc:
+                    keep = {} if exc.issue is None else {"issue": exc.issue}
                     runs.update(self.folder, state="ended", ended=runs.now_iso(), exit=None, result="failed",
-                                report=str(exc), pr=None, reasons=[])
+                                report=str(exc), pr=None, reasons=[], **keep)
                     return "failed"
         worktree, branch = Path(data["worktree"]), data["branch"]
         exit_code, timed_out, harness = self.child_loop(data, worktree, branch)

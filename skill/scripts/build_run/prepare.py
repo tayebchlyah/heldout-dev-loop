@@ -14,15 +14,15 @@ DEVLOOP = Path(__file__).resolve().parent.parent / "devloop.py"
 
 
 class PrepError(Exception):
-    pass
+    issue: int | None = None
 
 
-def run_base(kind: str, issue: int | None, slug: str) -> str:
+def run_base(issue: int | None, slug: str) -> str:
     return f"{issue}-{slug}" if issue is not None else slug
 
 
 def branch_name(kind: str, issue: int | None, slug: str) -> str:
-    return ("feat/" if kind == "spec" else "fix/") + run_base(kind, issue, slug)
+    return ("feat/" if kind == "spec" else "fix/") + run_base(issue, slug)
 
 
 def _run(argv: list[str], cwd: Path) -> str:
@@ -58,17 +58,41 @@ def create_issue(main: Path, view: dict) -> int:
         raise PrepError(out.strip()) from None
 
 
+def _undo(main: Path, branch: str | None, tree: Path | None) -> list[str]:
+    steps = ([["git", "worktree", "remove", "--force", str(tree)]] if tree else [])
+    steps += [["git", "branch", "-D", branch]] if branch else []
+    failed = []
+    for argv in steps:
+        try:
+            _run(argv, main)
+        except PrepError as exc:
+            failed.append(f"rollback {' '.join(argv[:3])} failed: {exc}")
+    return failed
+
+
 def prepare(main: Path, data: dict) -> dict:
     kind, issue = data["kind"], data["issue"]
-    if kind == "slice" and issue is None and not data["no_issue"]:
-        issue = create_issue(main, slice_view(main, data["target"]))
-    branch = branch_name(kind, issue, data["slug"])
+    made_issue = None
+    made_branch = made_tree = None
     tree = main / ".claude" / "worktrees" / data["run"]
-    _run(["git", "fetch", "origin"], main)
-    _run(["git", "branch", "--no-track", branch, "origin/main"], main)
-    _run(["git", "config", f"branch.{branch}.remote", "origin"], main)
-    _run(["git", "config", f"branch.{branch}.merge", f"refs/heads/{branch}"], main)
-    _run(["git", "worktree", "add", str(tree), branch], main)
-    if kind == "slice":
-        _garden(main, data["target"], "--status", "in progress")
+    try:
+        if kind == "slice" and issue is None and not data["no_issue"]:
+            issue = made_issue = create_issue(main, slice_view(main, data["target"]))
+        branch = branch_name(kind, issue, data["slug"])
+        _run(["git", "fetch", "origin"], main)
+        _run(["git", "branch", "--no-track", branch, "origin/main"], main)
+        made_branch = branch
+        _run(["git", "config", f"branch.{branch}.remote", "origin"], main)
+        _run(["git", "config", f"branch.{branch}.merge", f"refs/heads/{branch}"], main)
+        _run(["git", "worktree", "add", str(tree), branch], main)
+        made_tree = tree
+        if kind == "slice":
+            _garden(main, data["target"], "--status", "in progress")
+    except PrepError as exc:
+        parts = [str(exc), *_undo(main, made_branch, made_tree)]
+        if made_issue is not None:
+            parts.append(f"issue #{made_issue} was created: retry with --issue {data['target']}={made_issue}")
+        error = PrepError("; ".join(parts))
+        error.issue = made_issue
+        raise error from exc
     return {"issue": issue, "branch": branch, "worktree": str(tree)}
