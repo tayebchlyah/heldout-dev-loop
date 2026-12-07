@@ -1,9 +1,11 @@
 # Build canary of scripts/canary.sh (#413), sourced. Uses emit, init_repo, trust_scratch and failed of canary.sh.
 # build_verdict <run folder>: launched when run.json has a session and events.jsonl a tool call (Claude tool_use, Codex
 # item.started of a tool item), else ERROR.
+# build_caller_verdict <run folder>: build_verdict, but refused when the child failed on nested Seatbelt (#416: a caller
+# that ran `build start` in its sandbox; skill/references/build.md "Codex caller").
 # build_canary <scratch>: two approved specs, `build start` from a Codex caller (escalated, approval_policy never), lines
-# `build codex-caller <child> launched|ERROR` per child after up to 300 s, or `build codex-caller - refused` (a warning)
-# when no run folder exists; then from the canary shell, in a second repo: `build shell <child> launched|ERROR`.
+# `build codex-caller <child> launched|refused|ERROR` per child after up to 300 s, or `build codex-caller - refused` (a
+# warning) when no run folder exists; then from the canary shell, in a second repo: `build shell <child> launched|ERROR`.
 build_verdict() {
   python3 -I -c '
 import json, sys
@@ -34,6 +36,13 @@ for line in lines:
         seen = True
 print("launched" if session and seen else "ERROR")
 ' "$1"
+}
+
+build_caller_verdict() {
+  local v
+  v=$(build_verdict "$1")
+  if [ "$v" = ERROR ] && grep -qsF 'failed to initialize in-process app-server client: Operation not permitted' "$1/stderr.log" "$1/events.jsonl"; then v=refused; fi
+  echo "$v"
 }
 
 build_child() {
@@ -142,7 +151,10 @@ build_report() {
     { [ "$all" = 1 ] || [ "$SECONDS" -ge "$end" ]; } && break
     sleep 5
   done
-  for r in "${runs[@]}"; do emit build "$label" "$(build_child "$r")" "$(build_verdict "$r")"; done
+  for r in "${runs[@]}"; do
+    if [ "$label" = shell ]; then v=$(build_verdict "$r"); else v=$(build_caller_verdict "$r"); fi
+    emit build "$label" "$(build_child "$r")" "$v"
+  done
 }
 
 build_stop() {

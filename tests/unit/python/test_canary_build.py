@@ -41,6 +41,21 @@ class CanaryBuildTests(unittest.TestCase):
         self.assertEqual(self.verdict("", [CLAUDE_TOOL]), "ERROR")
         self.assertEqual(self.verdict("s1", [CHATTER]), "ERROR")
 
+    def caller_verdict(self, session, events, stderr):
+        self.verdict(session, events)
+        (self.tmp / "run" / "stderr.log").write_text(stderr)
+        done = subprocess.run(["bash", "-c", '. scripts/canary_build.sh; build_caller_verdict "$1"', "x", str(self.tmp / "run")],
+                              cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        return done.stdout.strip()
+
+    def test_caller_verdict_refused_on_nested_seatbelt(self):
+        text = "Error: failed to initialize in-process app-server client: Operation not permitted (os error 1)\n"
+        self.assertEqual(self.caller_verdict("", [], text), "refused")
+
+    def test_caller_verdict_keeps_launched_and_other_errors(self):
+        self.assertEqual(self.caller_verdict("s1", [CODEX_TOOL], ""), "launched")
+        self.assertEqual(self.caller_verdict("", [], "Error: something else\n"), "ERROR")
+
     def test_slow_build_repo_passes_setup_check_of_both_harnesses(self):
         repo = self.tmp / "repo"
         script = (
