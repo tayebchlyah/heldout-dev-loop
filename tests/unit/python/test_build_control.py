@@ -115,7 +115,7 @@ class ControlTests(BuildSandbox):
         self.assertEqual(record["cwd"], str(Path(self.run_json(run)["worktree"]).resolve()))
         self.wait_ended(run)
 
-    def test_resume_other_harness(self) -> None:
+    def test_resume_other_harness_slow(self) -> None:
         run = self.ended_run()
         tree = self.run_json(run)["worktree"]
         note = self.pause_note(run)
@@ -143,7 +143,7 @@ class ControlTests(BuildSandbox):
         self.assertEqual(self.run_json(run)["account"], "/acc/b")
         self.wait_ended(run)
 
-    def test_resume_after_lost_supervisor(self) -> None:
+    def test_resume_after_lost_supervisor_slow(self) -> None:
         self.plan({"sleep": 30}, {})
         run = self.start("alpha")[0]
         data = self.wait_for(run, "child_pid")
