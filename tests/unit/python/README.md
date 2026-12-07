@@ -7,7 +7,7 @@ One file per subject. A new test file adds its line here.
 - `test_check_setup.py`, `test_setup_checks.py`, `test_notes_path.py`, `test_mutation.py`: `check_setup.py`; `notes_path.py`; mutation kit text, `select_mutants.py` removal.
 - `test_codex_gate_launcher.py`, `test_codex_trusted_checks.py`, `test_macos_hook.py`: Codex gate policy, trusted main checkers, macOS confinement and nested broker.
 - `test_codex_fail_closed.py`: `check_setup.py` Codex fail-closed walls: the `onFailure` line, the trust hash with `onFailure` (#401).
-- `test_codex_legacy_key.py`: `check_setup.py --harness codex`: a root `sandbox_mode` key in the user Codex config, the "User actions required" line (#412).
+- `test_codex_legacy_key.py`: `check_setup.py --harness codex`: a root `sandbox_mode` key (#412), `[permissions.*]` tables with no root `default_permissions` (#416) in the user Codex config, the "User actions required" line; `--user-config`.
 - `test_hooks.py`, `test_seal.py`: board hook launch, Claude gate hook; `seal`, `audit`.
 - `test_seal_check.py`, `test_search_wall.py`, `test_search_hooks.py`, `test_skill_wall.py`, `test_skill_hooks.py`: `seal-check`, `kit-changed`, `weakened`; `search-wall`: direct, via walls; `skill-wall`: direct, via the wall.
 - `test_seal_patch.py`: the seal patch value (`patch-id --verbatim`), a failed `patch-id` in `seal`, `seal --rebase-continue`, `seal-check`.

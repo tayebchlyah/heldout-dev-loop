@@ -670,13 +670,18 @@ def project_trust_groups(home: Path, repo: Path, env: Mapping[str, str]) -> list
     return [("Trust the project, then run /hooks in Codex.", trust_failures)] if trust_failures else []
 
 
-def user_sandbox_mode_lines(home: Path, env: Mapping[str, str]) -> list[str]:
-    """#412: a root sandbox_mode key in the user Codex config makes Codex ignore the kit permission profile."""
+def user_config_lines(home: Path, env: Mapping[str, str]) -> list[str]:
+    """#412, #416: the user Codex config lines: a root sandbox_mode key, profile tables with no root default_permissions."""
     path = codex_home(env, home) / "config.toml"
     config, _ = load_toml(path, [])
-    if "sandbox_mode" not in config:
-        return []
-    return [f"Remove the root sandbox_mode key from {path}: Codex ignores the kit permission profile while it is set."]
+    no_default = bool(config.get("permissions")) and "default_permissions" not in config
+    if "sandbox_mode" in config:
+        then = ", then set a root default_permissions key" if no_default else ""
+        return [f"Remove the root sandbox_mode key from {path}{then}: Codex ignores the kit permission profile while it is set."]
+    if no_default:
+        return [f'Set a root default_permissions key in {path} (for example "dev-workspace"), or remove its [permissions.*] tables: '
+                "Codex fails outside a kit project while profile tables have no default."]
+    return []
 
 
 def check_project(home: Path, repo: Path, harness: str, env: Mapping[str, str]) -> tuple[list[str], list[tuple[str, list[str]]]]:
@@ -687,7 +692,7 @@ def check_project(home: Path, repo: Path, harness: str, env: Mapping[str, str]) 
         return failures + check_on_failure(repo) + check_claude_repo(repo), security_audit_groups(home, harness, env)
     root = repo / ".codex"
     failures += check_codex_root(root, root / "rules" / "dev-loop.rules")
-    legacy = [(line, []) for line in user_sandbox_mode_lines(home, env)]
+    legacy = [(line, []) for line in user_config_lines(home, env)]
     return failures, project_trust_groups(home, repo, env) + legacy + codex_skill_groups(home) + security_audit_groups(home, harness, env)
 
 
@@ -698,7 +703,15 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     # Codex SessionStart: one line, the untrusted project hook events joined by ", " (empty when all are trusted).
     parser.add_argument("--hooks-trust", action="store_true")
+    # #416, the canary preflight: only the user Codex config lines, exit 1 when there is one.
+    parser.add_argument("--user-config", action="store_true")
     args = parser.parse_args()
+
+    if args.user_config:
+        lines = user_config_lines(args.home, os.environ)
+        for line in lines:
+            print(f"- {line}")
+        return 1 if lines else 0
 
     if args.hooks_trust:
         config, _ = load_toml(codex_home(os.environ, args.home) / "config.toml", [])

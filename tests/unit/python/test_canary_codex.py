@@ -1,4 +1,4 @@
-"""scripts/canary.sh Codex runs: the approval policy, the help text, the fail-closed check (#401)."""
+"""scripts/canary.sh Codex runs: the approval policy, the permission profile and the user config preflight (#416), the help text, the fail-closed check (#401)."""
 
 from __future__ import annotations
 
@@ -47,6 +47,29 @@ class CanaryCodexTests(unittest.TestCase):
             self.assertTrue(line.startswith(PIN), line)
         self.assertNotIn("codex exec", VERDICTS.read_text())
 
+    def test_codex_probes_use_the_permission_profile_not_the_sandbox_flag(self) -> None:
+        text = CANARY.read_text()
+        self.assertNotIn("--sandbox", "\n".join(line for line in text.splitlines() if "codex exec" in line))
+        self.assertEqual(text.count("--dangerously-bypass-hook-trust -c default_permissions='\"dev-workspace\"'"), 4)
+
+    def test_a_bad_user_config_stops_the_run_before_any_codex_call(self) -> None:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, True)
+        (work / "bin").mkdir()
+        (work / "codex-home").mkdir()
+        (work / "codex-home" / "config.toml").write_text('[permissions.dev-workspace]\nextends = ":workspace"\n')
+        stub = work / "bin" / "codex"
+        stub.write_text(f"#!{sys.executable}\n{STUB}")
+        stub.chmod(0o755)
+        argv = work / "argv.jsonl"
+        env = {**os.environ, "PATH": f"{work / 'bin'}:{os.environ['PATH']}", "CODEX_HOME": str(work / "codex-home"),
+               "STUB_ARGV": str(argv), "STUB_MODE": "fail"}
+        result = subprocess.run(["/bin/bash", str(CANARY), "--codex"], cwd=ROOT, capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("Set a root default_permissions key in", result.stderr)
+        self.assertIn("fix the user Codex config above", result.stderr)
+        self.assertFalse(argv.exists())
+
     def test_verdicts_are_sourced(self) -> None:
         text = CANARY.read_text()
         self.assertIn('. "$root/scripts/canary_verdicts.sh"', text)
@@ -62,7 +85,7 @@ class CanaryCodexTests(unittest.TestCase):
     def test_help_names_the_fail_closed_lines(self) -> None:
         out = subprocess.run(["/bin/bash", str(CANARY), "--help"], capture_output=True, text=True).stdout
         for text in ("codex fail-closed block refused|LEAK|ERROR", "codex fail-closed open ran|ERROR",
-                     "--self-test-fail-closed", "Codex 0.173.0 or later"):
+                     "--self-test-fail-closed", "Codex 0.173.0 or later", "check_setup.py --user-config"):
             self.assertIn(text, out)
 
     def run_stub(self, mode: str, backup: bool = False) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
