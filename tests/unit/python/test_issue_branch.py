@@ -9,6 +9,11 @@ from unittest import mock
 from test_devloop import Sandbox, frontmatter, git, load_script, put, run_cli
 
 
+def load_audit():
+    from seal import audit
+    return audit
+
+
 class IssueBranchTests(Sandbox):
     def spec(self, slug: str = "widget", issue: str | None = "7") -> None:
         fields = {"feature": slug, "track": "L", "review_status": "approved"}
@@ -47,6 +52,26 @@ class IssueBranchTests(Sandbox):
         self.spec(issue="8")
         out = self.status(cwd=self.worktree("feat/7-widget"))
         self.assertEqual((out["feature"], out["track"]), ("7-widget", "S"))
+
+    def test_feature_slug_maps_by_the_number_of_the_spec_issue(self) -> None:
+        status = load_script("status")
+        rows = [("", "7-widget", "widget"), (None, "7-widget", "widget"), ("012", "12-widget", "widget"),
+                ("#7", "7-widget", "widget"), ("8", "7-widget", "7-widget"), ("abc", "7-widget", "7-widget")]
+        for issue, segment, want in rows:
+            with self.subTest(issue=issue, segment=segment):
+                self.spec(issue=issue)
+                with mock.patch.dict(os.environ, self.env):
+                    self.assertEqual(status.feature_slug(self.repo, segment), want)
+
+    def test_feature_docs_resolves_the_slug_of_an_issue_branch(self) -> None:
+        audit = load_audit()
+        put(self.notes / "specs" / "20261001 widget.md", frontmatter(feature="widget", track="L", issue="") + "\nspec sentence\n")
+        for branch, want in (("feat/7-widget", 1), ("feat/widget", 1), ("feat/7-other", 0)):
+            with self.subTest(branch=branch):
+                wt = self.root / branch.replace("/", "-")
+                git(self.repo, "worktree", "add", "-q", "-b", branch, str(wt), "origin/main")
+                with mock.patch.dict(os.environ, self.env):
+                    self.assertEqual(len(audit.feature_docs(wt)), want)
 
     def test_no_spec_keeps_the_branch_unit(self) -> None:
         out = self.status(cwd=self.worktree("fix/12-typo"))

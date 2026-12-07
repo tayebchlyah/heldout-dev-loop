@@ -68,8 +68,8 @@ def names_branch(branch: str, names: tuple[str, ...]) -> bool:
 
 
 def feature_slug(repo: Path, segment: str) -> str:
-    """The feature of a branch's last segment: `<rest>` for `<n>-<rest>` when the spec of `<rest>` has issue `n` and
-    no spec has the slug `<segment>`, else the segment. Case is ignored."""
+    """The feature of a branch's last segment: `<rest>` for `<n>-<rest>` when a spec of `<rest>` has issue `n` (as a
+    number) or no issue, and no spec has the slug `<segment>`, else the segment. Case is ignored."""
     segment = segment.lower()
     match = re.match(r"(\d+)-(.+)$", segment)
     if match is None:
@@ -78,9 +78,14 @@ def feature_slug(repo: Path, segment: str) -> str:
         notes = resolve(repo, os.environ, Path.home())
     except NotesPathError:
         return segment
-    if any(name == segment for name, _ in specs(notes)):
+    found = specs(notes)
+    if any(name == segment for name, _ in found):
         return segment
-    return match[2] if spec_issue(repo, match[2]) == match[1] else segment
+    matches = [path for name, path in found if name == match[2]]
+    if not matches:
+        return segment
+    issue = frontmatter(matches[-1]).get("issue", "").lstrip("#")
+    return match[2] if not issue or (issue.isdigit() and int(issue) == int(match[1])) else segment
 
 
 def feature_checkout(repo: Path, slug: str) -> tuple[Path | None, str | None]:
