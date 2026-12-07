@@ -673,11 +673,16 @@ def project_trust_groups(home: Path, repo: Path, env: Mapping[str, str]) -> list
 def user_config_lines(home: Path, env: Mapping[str, str]) -> list[str]:
     """#412, #416: the user Codex config lines: a root sandbox_mode key, profile tables with no root default_permissions."""
     path = codex_home(env, home) / "config.toml"
-    config, _ = load_toml(path, [])
+    try:
+        config = tomllib.loads(path.read_text())
+    except FileNotFoundError:
+        return []
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return [f"Fix {path}: {exc}"]
     no_default = bool(config.get("permissions")) and "default_permissions" not in config
     if "sandbox_mode" in config:
-        then = ", then set a root default_permissions key" if no_default else ""
-        return [f"Remove the root sandbox_mode key from {path}{then}: Codex ignores the kit permission profile while it is set."]
+        hint = ", then set a root default_permissions key" if no_default else ""
+        return [f"Remove the root sandbox_mode key from {path}{hint}: Codex ignores the kit permission profile while it is set."]
     if no_default:
         return [f'Set a root default_permissions key in {path} (for example "dev-workspace"), or remove its [permissions.*] tables: '
                 "Codex fails outside a kit project while profile tables have no default."]

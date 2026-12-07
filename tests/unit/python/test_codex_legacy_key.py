@@ -40,10 +40,14 @@ class CodexLegacyKeyTests(unittest.TestCase):
         self.config.write_text('[profiles.x]\nsandbox_mode = "workspace-write"\n')
         self.assertEqual(self.lines(), [])
 
-    def test_no_file_or_bad_toml_gives_no_line(self) -> None:
+    def test_no_file_gives_no_line(self) -> None:
         self.assertEqual(self.lines(), [])
+
+    def test_bad_toml_gives_one_fix_line(self) -> None:
         self.config.write_text("sandbox_mode = \n")
-        self.assertEqual(self.lines(), [])
+        [line] = self.lines()
+        self.assertTrue(line.startswith(f"Fix {self.config}: "))
+        self.assertNotIn("\n", line)
 
     def test_the_default_home(self) -> None:
         config = self.home / ".codex" / "config.toml"
@@ -71,6 +75,12 @@ class CodexLegacyKeyTests(unittest.TestCase):
         self.config.write_text(TABLES)
         run = self.user_config_run()
         self.assertEqual((run.returncode, run.stdout), (1, f"- {NO_DEFAULT.format(self.config)}\n"))
+
+    def test_user_config_flag_exits_1_on_a_duplicate_table(self) -> None:
+        self.config.write_text("[a]\n[a]\n")
+        run = self.user_config_run()
+        self.assertEqual(run.returncode, 1)
+        self.assertTrue(run.stdout.startswith(f"- Fix {self.config}: "))
 
     def test_user_config_flag_exits_0_on_a_good_config(self) -> None:
         self.config.write_text('default_permissions = "dev-workspace"\n' + TABLES)
