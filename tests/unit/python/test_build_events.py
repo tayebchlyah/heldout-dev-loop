@@ -57,6 +57,8 @@ class EventsTests(unittest.TestCase):
         self.assertEqual(events.last_message(records[:1], md), "hello")
         self.assertEqual(events.last_message(records[2:], self.dir / "none.md"), "done here")
         self.assertIsNone(events.last_message([], md))
+        md.write_text("stale")
+        self.assertEqual(events.last_message(records, None), "final")
 
     def test_log_lines_text_only_one_line_each(self) -> None:
         long = {"type": "assistant", "message": {"content": [{"type": "text", "text": "a\n  b " * 200}]}}

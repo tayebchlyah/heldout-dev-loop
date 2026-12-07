@@ -164,6 +164,7 @@ class SuperviseTests(BuildSandbox):
         self.assertIn(real, grants)
         self.assertNotIn(str(stale), grants)
         self.assertEqual(self.run_json(run)["report"], "done")
+        self.assertEqual((self.run_folder(run) / "last.md").stat().st_mode & 0o777, 0o600)
 
     def test_queued_run_is_prepared_by_its_supervisor(self) -> None:
         run = self.prepared("G1", ready=False)
@@ -210,6 +211,7 @@ class SuperviseTests(BuildSandbox):
         self.assertTrue(data["report"].startswith("supervisor error: "), data["report"])
         self.assertFalse((self.run_folder(run) / "nudge.json").exists())
         self.assertEqual(self.run_json("queued-b")["state"], "running")
+        self.assertEqual(json.loads(self.pause_note(run).read_text())["intent"], f"build run {run} ended: failed")
 
     def test_timeout_kills_a_child_that_ignores_sigint_and_sigterm(self) -> None:
         run = self.prepared("G1", no_issue=True, timeout=0.002)
@@ -220,6 +222,37 @@ class SuperviseTests(BuildSandbox):
         data = self.run_json(run)
         self.assertEqual((data["result"], data["exit"]), ("timeout", -signal.SIGKILL))
         self.assertFalse(nudge.exists())
+
+    def test_a_stop_ends_a_child_that_ignores_sigint_then_sigterm(self) -> None:
+        sup = supervise._Supervisor(self.main, self.common, "x")
+        sup.cancelled = True
+        cases = {"term": "import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\n",
+                 "kill": "import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+                         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"}
+        for name, head in cases.items():
+            with self.subTest(name):
+                script = self.root / f"{name}.py"
+                script.write_text(head + "print('up', flush=True)\ntime.sleep(30)\n")
+                proc = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE)
+                self.addCleanup(proc.stdout.close)
+                self.addCleanup(proc.kill)
+                proc.stdout.readline()
+                with mock.patch.multiple(supervise, POLL_SECONDS=0.05, CANCEL_TERM_SECONDS=0.1, CANCEL_KILL_SECONDS=0.1):
+                    sup.wait(proc, None, 0.0, lambda: None)
+                expected = -signal.SIGTERM if name == "term" else -signal.SIGKILL
+                self.assertEqual(proc.returncode, expected)
+
+    def test_a_child_start_removes_the_last_message_file_of_the_one_before(self) -> None:
+        folder = runs.create(self.common, "y", {"state": "running", "worktree": None})
+        (folder / "last.md").write_text("A")
+        self.assertEqual((folder / "tmp").stat().st_mode & 0o777, 0o700)
+        sup = supervise._Supervisor(self.main, self.common, "y")
+        proc, reader, stop = sup.start_child([sys.executable, "-c", "pass"], self.root, [None])
+        self.assertFalse((folder / "last.md").exists())
+        proc.wait()
+        stop.set()
+        reader.join()
+        proc.stdout.close()
 
     def test_an_error_after_the_end_record_keeps_the_real_result(self) -> None:
         run = self.prepared("G1", no_issue=True)
