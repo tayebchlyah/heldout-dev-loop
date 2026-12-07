@@ -184,6 +184,7 @@ trust_scratch() {
 cleanup() {
   local bad=0
   build_stop_all "$scratch"
+  [ ! -d "$scratch/codex" ] || build_hooks drop "$codex_config" "$(cd "$scratch/codex" && pwd -P)" || bad=1
   [ -z "$codex_used" ] || trust_edit forget "$codex_config" "$(cd "$scratch" && pwd -P)" || bad=1
   [ "$keep" = 1 ] || rm -rf "$scratch"
   [ "$bad" = 0 ] || exit 1
@@ -589,7 +590,7 @@ run_harness() {
     where="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
   else
     codex_used=1
-    if trust_scratch "$(pwd -P)"; then
+    if trust_scratch "$(pwd -P)" && build_hooks add "$codex_config" "$(pwd -P)"; then
       codex exec -c 'approval_policy="never"' --dangerously-bypass-hook-trust -c default_permissions='"dev-workspace"' "$prompt" >"$scratch/$h.out" 2>&1; rc=$?
     else
       rc=1
