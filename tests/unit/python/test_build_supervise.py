@@ -61,7 +61,7 @@ class SuperviseTests(BuildSandbox):
         tree = Path(self.run_json(run)["worktree"])
         return Path(git(tree, "rev-parse", "--absolute-git-dir").strip()) / "dev-loop" / "pause.json"
 
-    def test_merged_pr_gives_merged_and_cleans_up(self) -> None:
+    def test_merged_pr_gives_merged_and_cleans_up_slow(self) -> None:
         self.plan({"pr": {"state": "MERGED", "url": URL}, "last": "all done"})
         run = self.prepared("G1")
         self.assertEqual(run, "101-first-slice")
@@ -133,7 +133,7 @@ class SuperviseTests(BuildSandbox):
         data = self.run_json(run)
         self.assertTrue(data["started"] and data["child_started"] and isinstance(data["child_pid"], int))
 
-    def test_timeout_ends_with_timeout(self) -> None:
+    def test_timeout_ends_with_timeout_slow(self) -> None:
         self.plan({"sleep": 5})
         run = self.prepared("G1", no_issue=True, timeout=0.005)
         self.supervise(run)

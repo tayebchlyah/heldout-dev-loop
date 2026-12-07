@@ -52,7 +52,7 @@ class StartTests(BuildSandbox):
     def after(argv: list[str], option: str) -> str:
         return argv[argv.index(option) + 1]
 
-    def test_two_slices_start_with_issues_branches_and_worktrees(self) -> None:
+    def test_two_slices_start_with_issues_branches_and_worktrees_slow(self) -> None:
         out = self.start("G1", "G2")
         got = [(r["run"], r["target"], r["state"], r["issue"], r["branch"], r["worktree"]) for r in out["runs"]]
         trees = self.repo / ".claude" / "worktrees"
@@ -122,7 +122,7 @@ class StartTests(BuildSandbox):
         self.assertEqual(leaked, [])
         self.assertEqual(self.run_json(run)["account"], "/acc/a")
 
-    def test_no_harness_exits_2(self) -> None:
+    def test_no_harness_exits_2_slow(self) -> None:
         env = {k: v for k, v in self.env.items() if k != "CLAUDE_CODE_SESSION_ID"}
         code, out = self.build("start", "G1", env=env)
         self.assertEqual(code, 2, out)
@@ -161,7 +161,7 @@ class StartTests(BuildSandbox):
         code, out = self.build("start", "G1")
         self.assertEqual((code, out), (1, {"error": "busy", "target": "G1", "run": run}))
 
-    def test_jobs_1_queues_the_second(self) -> None:
+    def test_jobs_1_queues_the_second_slow(self) -> None:
         self.plan({})
         self.spec("alpha")
         out = self.start_here("alpha", "G2", jobs=1)
@@ -171,7 +171,7 @@ class StartTests(BuildSandbox):
         self.assertEqual(out["runs"][0]["state"], "starting")
         self.assertTrue(Path(self.wait_for(second["run"], "worktree")["worktree"]).is_dir())
 
-    def test_dependency_that_stops_cancels_the_queued_slice(self) -> None:
+    def test_dependency_that_stops_cancels_the_queued_slice_slow(self) -> None:
         out = self.start_here("G1", "G5")
         first, fifth = out["runs"]
         self.assertEqual((first["state"], fifth["state"]), ("starting", "queued"))
@@ -189,7 +189,7 @@ class StartTests(BuildSandbox):
         self.assertEqual((data["state"], data["result"], data["report"]), ("ended", "failed", "issue create refused"))
         self.assertEqual((second["run"], second["state"], second["issue"]), ("101-second-slice", "starting", 101))
 
-    def test_failed_start_cancels_its_queued_dependent(self) -> None:
+    def test_failed_start_cancels_its_queued_dependent_slow(self) -> None:
         self.fail_issue_once()
         first, fifth = self.start("G1", "G5")["runs"]
         self.assertEqual((first["state"], fifth["state"]), ("failed", "queued"))
