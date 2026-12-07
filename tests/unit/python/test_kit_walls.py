@@ -173,7 +173,7 @@ class CanaryScriptTests(unittest.TestCase):
 
     def test_codex_runs_the_hooks_of_its_own_scratch_install(self):
         text = self.script.read_text()
-        runs = [line for line in text.splitlines() if line.strip().startswith("codex exec")]
+        runs = [line for line in (text + (self.script.parent / "canary_codex.sh").read_text()).splitlines() if line.strip().startswith("codex exec")]
         self.assertGreaterEqual(len(runs), 2)
         for line in runs:
             self.assertIn("--dangerously-bypass-hook-trust", line)
