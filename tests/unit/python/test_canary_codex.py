@@ -15,6 +15,7 @@ from support import ROOT
 
 CANARY = ROOT / "scripts" / "canary.sh"
 VERDICTS = ROOT / "scripts" / "canary_verdicts.sh"
+CODEX = ROOT / "scripts" / "canary_codex.sh"
 PIN = "codex exec -c 'approval_policy=\"never\"' "
 STUB = r"""
 import json, os, re, sys
@@ -41,14 +42,15 @@ if found and not blocked:
 
 class CanaryCodexTests(unittest.TestCase):
     def test_each_codex_exec_pins_the_approval_policy(self) -> None:
-        lines = [line.strip() for line in CANARY.read_text().splitlines() if line.strip().startswith("codex exec")]
+        text = CANARY.read_text() + CODEX.read_text()
+        lines = [line.strip() for line in text.splitlines() if line.strip().startswith("codex exec")]
         self.assertGreaterEqual(len(lines), 6)
         for line in lines:
             self.assertTrue(line.startswith(PIN), line)
         self.assertNotIn("codex exec", VERDICTS.read_text())
 
     def test_codex_probes_use_the_permission_profile_not_the_sandbox_flag(self) -> None:
-        text = CANARY.read_text()
+        text = CANARY.read_text() + CODEX.read_text()
         self.assertNotIn("--sandbox", "\n".join(line for line in text.splitlines() if "codex exec" in line))
         self.assertEqual(text.count("--dangerously-bypass-hook-trust -c default_permissions='\"dev-workspace\"'"), 4)
 
@@ -70,6 +72,28 @@ class CanaryCodexTests(unittest.TestCase):
         self.assertIn("fix the user Codex config above", result.stderr)
         self.assertFalse(argv.exists())
 
+    def test_a_bad_user_config_does_not_stop_a_run_without_codex(self) -> None:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, True)
+        (work / "bin").mkdir()
+        (work / "codex-home").mkdir()
+        (work / "codex-home" / "config.toml").write_text('[permissions.dev-workspace]\nextends = ":workspace"\n')
+        for tool in ("bash", "python3", "git", "node", "mktemp", "dirname", "rm", "sed", "cat", "head", "grep"):
+            found = shutil.which(tool)
+            if found:
+                (work / "bin" / tool).symlink_to(found)
+        env = {**os.environ, "PATH": str(work / "bin"), "CODEX_HOME": str(work / "codex-home")}
+        result = subprocess.run(["/bin/bash", str(CANARY), "--codex"], cwd=ROOT, capture_output=True, text=True, env=env, timeout=60)
+        self.assertNotIn("fix the user Codex config above", result.stderr)
+        self.assertIn("codex not found on PATH", result.stderr)
+
+    def test_codex_probes_trust_the_scratch_repo_before_codex_exec(self) -> None:
+        text = CANARY.read_text() + (ROOT / "scripts" / "canary_codex.sh").read_text()
+        for name in ("run_harness", "nested_canary", "web_canary"):
+            body = text.split(f"{name}() {{", 1)[1].split("\n}\n", 1)[0]
+            self.assertIn('trust_scratch "$(pwd -P)"', body, name)
+            self.assertLess(body.index('trust_scratch "$(pwd -P)"'), body.index("codex exec"), name)
+
     def test_verdicts_are_sourced(self) -> None:
         text = CANARY.read_text()
         self.assertIn('. "$root/scripts/canary_verdicts.sh"', text)
@@ -77,6 +101,13 @@ class CanaryCodexTests(unittest.TestCase):
         self.assertNotIn("nested_verdict() {", text)
         self.assertIn("web_verdict() {", VERDICTS.read_text())
         self.assertIn("nested_verdict() {", VERDICTS.read_text())
+
+    def test_web_and_fail_closed_probes_are_sourced(self) -> None:
+        text = CANARY.read_text()
+        self.assertIn('. "$root/scripts/canary_codex.sh"', text)
+        self.assertNotIn("web_canary() {", text)
+        self.assertNotIn("fail_closed_canary() {", text)
+        self.assertIn("fail_closed_canary() {", CODEX.read_text())
 
     def test_the_loop_runs_the_fail_closed_check_after_the_web_wall(self) -> None:
         loop = CANARY.read_text().split('for h in "${want[@]}"; do')[-1]
