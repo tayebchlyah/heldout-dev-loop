@@ -94,6 +94,16 @@ class CanaryCodexTests(unittest.TestCase):
             self.assertIn('trust_scratch "$(pwd -P)"', body, name)
             self.assertLess(body.index('trust_scratch "$(pwd -P)"'), body.index("codex exec"), name)
 
+    def test_the_main_codex_probe_registers_its_hook_hashes_and_cleanup_drops_them(self) -> None:
+        text = CANARY.read_text()
+        body = text.split("run_harness() {", 1)[1].split("\n}\n", 1)[0]
+        add = 'build_hooks add "$codex_config" "$(pwd -P)"'
+        self.assertIn(add, body)
+        self.assertLess(body.index('trust_scratch "$(pwd -P)"'), body.index(add))
+        self.assertLess(body.index(add), body.index("codex exec"))
+        cleanup = text.split("cleanup() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('build_hooks drop "$codex_config" "$(cd "$scratch/codex" && pwd -P)"', cleanup)
+
     def test_verdicts_are_sourced(self) -> None:
         text = CANARY.read_text()
         self.assertIn('. "$root/scripts/canary_verdicts.sh"', text)
