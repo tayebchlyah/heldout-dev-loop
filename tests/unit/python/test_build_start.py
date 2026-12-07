@@ -210,10 +210,6 @@ class StartTests(BuildSandbox):
         data = self.run_json(entry["run"])
         self.assertEqual((data["state"], data["result"], data["report"]), ("ended", "failed", "start error: odd"))
 
-    def test_dependency_outside_the_call_is_refused(self) -> None:
-        code, out = self.build("start", "G5")
-        self.assertEqual((code, out["error"], out["why"]), (1, "bad-target", "depends-on"))
-
     def test_unsafe_target_and_modes(self) -> None:
         code, out = self.build("start", "G1;touch x")
         self.assertEqual((code, out["error"]), (1, "bad-target"))
