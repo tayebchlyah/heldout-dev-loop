@@ -30,7 +30,6 @@ One file per subject. A new test file adds its line here.
 - `test_release_guard.py`, `test_sandbox_run.py`: release guards, setup, kit, text; `sandbox-run.py` (real Docker; none: skip, `DEVLOOP_REQUIRE_DOCKER=1` fails, set in CI).
 - `test_release_workflow.py`: the workflows as text: CI jobs, shards and their aggregate jobs, the release workflow, its config and scripts, the impact map refresh.
 - `test_metrics.py`, `test_metrics_cli.py`, `test_ci.py`, `test_ci_skip.py`, `test_kit_reference.py`: `metrics`; `ci wait` (stub `gh`), `ci-skip`; `kit_reference`, `kit_matches`, kit-source flows.
-- `test_build_text.py`: kit text of the parallel build procedure.
 - `test_gardener.py`, `test_retro.py`, `test_feature_gate.py`: `garden` skill, kit text, harness names; `review_due`, `sessions`; `review-merge`, `acceptance`.
 - `test_garden_inbox.py`: `garden_plan/inbox.py`: Gardener and Deferred items, ids, groups, open rule, removal, ruling insert.
 - `test_garden_model.py`: `garden_plan/model.py`: judgment check errors, kept and new slice ids, frozen slices, status changes.
@@ -71,7 +70,7 @@ One file per subject. A new test file adds its line here.
 - `test_mutation_mutago.py`, `fixtures/mutation/mutago/`: the mutago adapter `mutation/mutago.py`: Go units, recorded `report.json` statuses, pinned install, run command, git settings, `only`, report file cleanup, setup refusals.
 - `test_mutation_canary.py`: `scripts/mutation_canary.sh` (pass, fail, no temp folder left) and the shape of `mutation-canary.yml`.
 - `support.py`: shared constants, helpers.
-- `test_issue_branch.py`: a `<issue>-<slug>` branch found as its spec feature by `status`, `merge-check`, `branch_slug`.
+- `test_issue_branch.py`: a `<issue>-<slug>` branch found as its spec feature by `status`, `merge-check`, `branch_slug`, `audit` `feature_docs`.
 - `test_merge_test_time.py`: `merge-check` `test-time-waived`, `test_time` in `config-changed`.
 - `test_ratchet_acceptance.py`: `acceptance` `ratchet`: grown, waived, new slow flows, skipped runs.
 - `test_ratchet_record.py`: the time ratchet record a green full gate writes, its skipped ids, prune to 50.
