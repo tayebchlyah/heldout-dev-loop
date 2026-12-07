@@ -33,7 +33,7 @@ class SuperviseTests(BuildSandbox):
             unit = targets.resolve(self.main, self.notes, [(target, harness)], {}, False)[0]
             if ready and unit["kind"] == "slice" and not extra.get("no_issue"):
                 unit["issue"] = prepare.create_issue(self.main, prepare.slice_view(self.main, target))
-            run = runs.allocate(self.common, self.main, prepare.run_base(unit["kind"], unit["issue"], unit["slug"]))
+            run = runs.allocate(self.common, self.main, prepare.run_base(unit["issue"], unit["slug"]))
             data = {"state": "running", "jobs": 3, "stall": 20, "timeout": None, "model": None, "effort": "medium",
                     "harness": harness, "account": "default", "depends_on": [], "no_issue": False, "worktree": None,
                     **unit, **extra}

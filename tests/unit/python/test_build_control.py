@@ -62,7 +62,7 @@ class ControlTests(BuildSandbox):
     def ended_run(self, **extra: object) -> str:
         with mock.patch.dict("os.environ", self.env, clear=True):
             unit = targets.resolve(self.main, self.notes, [("alpha", "claude")], {}, False)[0]
-            run = runs.allocate(self.common, self.main, prepare.run_base(unit["kind"], unit["issue"], unit["slug"]))
+            run = runs.allocate(self.common, self.main, prepare.run_base(unit["issue"], unit["slug"]))
             data = {"state": "ended", "jobs": 3, "stall": 20, "timeout": None, "model": None, "effort": "medium",
                     "harness": "claude", "account": "default", "depends_on": [], "no_issue": False, "worktree": None,
                     "session": "s-0", "ended": runs.now_iso(), "result": "stopped", **unit, **extra}
