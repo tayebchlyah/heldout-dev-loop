@@ -8,6 +8,7 @@ Public API: `POLL_SECONDS`, `PR_POLL_SECONDS`, `STOP_GRACE_SECONDS`, `READER_GRA
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import select
@@ -27,6 +28,8 @@ from status import feature_slug
 POLL_SECONDS = 0.5
 PR_POLL_SECONDS = 60
 STOP_GRACE_SECONDS = 60
+CANCEL_TERM_SECONDS = 60
+CANCEL_KILL_SECONDS = 5
 READER_GRACE_SECONDS = 2
 READ_TICK_SECONDS = 0.1
 DEVLOOP = Path(__file__).resolve().parent.parent / "devloop.py"
@@ -171,6 +174,7 @@ class _Supervisor:
             self.record(out, rest, known)
 
     def start_child(self, argv: list[str], worktree: Path, known: list[str | None]) -> tuple[subprocess.Popen, threading.Thread, threading.Event]:
+        (self.folder / "last.md").unlink(missing_ok=True)
         err = os.open(self.folder / "stderr.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
             proc = subprocess.Popen(argv, cwd=worktree, env=dict(os.environ), stdin=subprocess.DEVNULL,
@@ -191,6 +195,7 @@ class _Supervisor:
     def wait(self, proc: subprocess.Popen, timeout: float | None, first_start: float, poll_pr: Callable[[], None]) -> bool:
         escalation = [signal.SIGINT, signal.SIGTERM, signal.SIGKILL]
         timed_out, signalled_at, last_pr = False, 0.0, time.monotonic()
+        cancel_at, cancel_steps = None, [(CANCEL_TERM_SECONDS, signal.SIGTERM), (CANCEL_KILL_SECONDS, signal.SIGKILL)]
         while True:
             try:
                 proc.wait(timeout=POLL_SECONDS)
@@ -198,9 +203,14 @@ class _Supervisor:
             except subprocess.TimeoutExpired:
                 pass
             now = time.monotonic()
+            if self.cancelled and cancel_at is None:
+                cancel_at = now
+            if cancel_at is not None and cancel_steps and now - cancel_at > cancel_steps[0][0]:
+                cancel_at = now
+                proc.send_signal(cancel_steps.pop(0)[1])
             due = (not timed_out and timeout is not None and now - first_start > timeout * 60) or (
                 timed_out and escalation and now - signalled_at > STOP_GRACE_SECONDS)
-            if due:
+            if due and not self.cancelled:
                 timed_out, signalled_at = True, now
                 proc.send_signal(escalation.pop(0))
             if now - last_pr >= PR_POLL_SECONDS:
@@ -232,6 +242,8 @@ class _Supervisor:
             stop.set()
             reader.join()
             proc.stdout.close()
+            with contextlib.suppress(FileNotFoundError):
+                os.chmod(self.folder / "last.md", 0o600)
             exit_code, launch = proc.returncode, None
             nudge = self.folder / "nudge.json"
             if nudge.exists():
@@ -245,17 +257,22 @@ class _Supervisor:
         outcome = result_of(self.main, worktree, branch, exit_code, self.cancelled, timed_out)
         session = (runs.read(self.folder) or {}).get("session")
         transcript = autonomy.find_transcript(session, harness, os.environ, Path.home()) if session else None
-        report = events.last_message(events.read(self.folder / "events.jsonl"), self.folder / "last.md")
+        report = events.last_message(events.read(self.folder / "events.jsonl"),
+                                     self.folder / "last.md" if harness == "codex" else None)
         self.save(ended=runs.now_iso(), exit=exit_code, report=report, transcript=transcript, state="ended", **outcome)
         result = self.result = outcome["result"]
         if result == "merged":
             _devloop("cleanup", "--branch", branch, "--repo", str(self.main), cwd=self.main)
         elif result != "pr-waiting" and worktree.is_dir():
-            extra = [*(["--session", session] if session else []), *(["--transcript", transcript] if transcript else [])]
-            _devloop("pause", "--repo", str(worktree), "--feature", feature_slug(self.main, branch.rsplit("/", 1)[-1]),
-                     "--harness", harness, *extra, "--intent", f"build run {self.run} ended: {result}",
-                     "--next", f"devloop build resume {self.run}", cwd=worktree)
+            self.pause_note(worktree, branch, harness, result, session, transcript)
         return result
+
+    def pause_note(self, worktree: Path, branch: str, harness: str, result: str, session: str | None,
+                   transcript: str | None) -> None:
+        extra = [*(["--session", session] if session else []), *(["--transcript", transcript] if transcript else [])]
+        _devloop("pause", "--repo", str(worktree), "--feature", feature_slug(self.main, branch.rsplit("/", 1)[-1]),
+                 "--harness", harness, *extra, "--intent", f"build run {self.run} ended: {result}",
+                 "--next", f"devloop build resume {self.run}", cwd=worktree)
 
     def life(self) -> str:
         with runs.locked(self.common):
@@ -278,7 +295,15 @@ class _Supervisor:
                 self.child.wait(timeout=5)
             if self.result is not None:
                 return self.result
-            self.save(state="ended", ended=runs.now_iso(), exit=None, result="failed", report=f"supervisor error: {exc}")
+            data = self.save(state="ended", ended=runs.now_iso(), exit=None, result="failed",
+                             report=f"supervisor error: {exc}")
+        except Exception:
+            traceback.print_exc()
+            return "failed"
+        try:
+            if data.get("worktree") and Path(data["worktree"]).is_dir():
+                self.pause_note(Path(data["worktree"]), data["branch"], data["harness"], "failed", data.get("session"),
+                                None)
         except Exception:
             traceback.print_exc()
         return "failed"

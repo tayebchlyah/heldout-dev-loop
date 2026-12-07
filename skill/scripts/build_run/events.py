@@ -84,9 +84,9 @@ def _texts(event: dict | str) -> list[str]:
     return texts
 
 
-def last_message(records: list[dict], last_md: Path) -> str | None:
+def last_message(records: list[dict], last_md: Path | None) -> str | None:
     try:
-        text = last_md.read_text().strip()
+        text = last_md.read_text().strip() if last_md else ""
     except FileNotFoundError:
         text = ""
     if text:

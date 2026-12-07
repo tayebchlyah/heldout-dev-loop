@@ -106,7 +106,7 @@ def create(common: Path, run: str, data: dict) -> Path:
     path = folder(common, run)
     path.mkdir(parents=True, exist_ok=True)
     os.chmod(path, 0o700)
-    (path / "tmp").mkdir(exist_ok=True)
+    (path / "tmp").mkdir(mode=0o700, exist_ok=True)
     write(path, {**data, "run": run, "created": now_iso(), "seq": time.time_ns()})
     return path
 
