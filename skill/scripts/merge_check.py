@@ -91,6 +91,14 @@ MERGE_VALUES = ("auto", "human")
 ABSENT = object()
 
 
+TRUSTED_DEFAULTS = {"merge": "auto", "merge_human_paths": [], "file_size_exempt": [], "commands": None,
+                    "walled_skills": [], "source_dirs": ABSENT, "test_time": ABSENT, "inert_paths": []}
+
+
+def trusted_values(config: dict) -> dict:
+    return {k: config.get(k, default) for k, default in TRUSTED_DEFAULTS.items()}
+
+
 def config_shape_ok(config: dict) -> bool:
     """A known `merge`, and `merge_human_paths` items non-empty after strip and not ending in `/` (a directory
     pattern never matches under fnmatchcase: write `src/auth/*`)."""
@@ -203,21 +211,10 @@ def merge_check(args: argparse.Namespace) -> int:
     if config is not None:
         patterns = config.get("merge_human_paths", [])
         for path in landing_paths:
-            pattern = next((p for p in patterns if fnmatch.fnmatchcase(path, p)), None)
+            pattern = next((p for p in patterns if fnmatch.fnmatchcase(apfs_fold(path), apfs_fold(p))), None)
             if pattern is not None:
                 reasons.append({"reason": "human-path", "path": path, "pattern": pattern})
-        trusted = (config.get("merge"), config.get("merge_human_paths"), config.get("file_size_exempt", []),
-                   config.get("commands"), config.get("walled_skills", []), config.get("source_dirs", ABSENT),
-                   config.get("test_time", ABSENT))
-        branch_config = read_config(repo, head)
-        if branch_config is None:
-            changed = trusted != (None, None, [], None, [], ABSENT, ABSENT)
-        else:
-            changed = (branch_config.get("merge"), branch_config.get("merge_human_paths"),
-                       branch_config.get("file_size_exempt", []), branch_config.get("commands"),
-                       branch_config.get("walled_skills", []), branch_config.get("source_dirs", ABSENT),
-                       branch_config.get("test_time", ABSENT)) != trusted
-        if changed:
+        if trusted_values(read_config(repo, head) or {}) != trusted_values(config):
             reasons.append({"reason": "config-changed"})
         roots = [apfs_fold(root) for name in listed_names(config) for root in skill_roots(repo, ref, name)]
         reasons.extend({"reason": "walled-skill", "path": p} for p in landing_paths
