@@ -211,10 +211,12 @@ def merge_check(args: argparse.Namespace) -> int:
     if config is not None:
         patterns = config.get("merge_human_paths", [])
         for path in landing_paths:
-            pattern = next((p for p in patterns if fnmatch.fnmatchcase(apfs_fold(path), apfs_fold(p))), None)
+            pattern = next((p for p in patterns if fnmatch.fnmatchcase(path, p)
+                            or fnmatch.fnmatchcase(apfs_fold(path), apfs_fold(p))), None)
             if pattern is not None:
                 reasons.append({"reason": "human-path", "path": path, "pattern": pattern})
-        if trusted_values(read_config(repo, head) or {}) != trusted_values(config):
+        head_config = read_config(repo, head)
+        if head_config is None or trusted_values(head_config) != trusted_values(config):
             reasons.append({"reason": "config-changed"})
         roots = [apfs_fold(root) for name in listed_names(config) for root in skill_roots(repo, ref, name)]
         reasons.extend({"reason": "walled-skill", "path": p} for p in landing_paths
