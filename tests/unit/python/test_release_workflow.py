@@ -58,7 +58,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         ci = self.workflow("ci.yml")
         changes = ci.split("  changes:\n", 1)[1].split("\n  test-shards:\n", 1)[0]
         for needle in ("fetch-depth: 0", "path: .devloop-base", "skip=false",
-                       ".devloop-base/.agents/skills/dev-loop/scripts/devloop.py ci-skip", "--github-output"):
+                       ".devloop-base/.agents/skills/dev-loop/scripts/devloop.py ci-skip", "--github-output",
+                       '--base "${{ github.event.pull_request.base.sha || github.event.before }}"',
+                       "ref: ${{ github.event.pull_request.base.sha || github.event.before }}\n          path: .devloop-base",
+                       "- uses: actions/setup-python@", 'python-version: "3.14"'):
             with self.subTest(needle=needle):
                 self.assertIn(needle, changes)
         jobs = self.jobs(ci)
@@ -244,7 +247,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             result = subprocess.run([str(script)], cwd=repo, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(seen.read_text().splitlines(), [
-                "prompt=0", "url=https://github.com/", "helper=", "fsmonitor=false"])
+                "prompt=0", "url=", "helper=", "fsmonitor=false"])
 
     def test_test_and_acceptance_jobs_install_git_cliff_before_the_suite(self) -> None:
         ci = self.workflow("ci.yml")
