@@ -532,7 +532,7 @@ class MergeCheckTests(MergeCheckCase):
                 self.assertFalse({"merge-human", "human-path", "config-changed"} & {r["reason"] for r in out["reasons"]})
 
     def test_head_config_unparsable_is_config_changed(self) -> None:
-        for main, changed in (({"merge_human_paths": ["x/*"]}, True), ({"version": "2.1.0"}, False)):
+        for main, changed in (({"merge_human_paths": ["x/*"]}, True), ({"version": "2.1.0"}, True)):
             with self.subTest(main=main):
                 self.tearDown()
                 self.setUp()
@@ -665,7 +665,7 @@ class MergeCheckTests(MergeCheckCase):
             ("branch writes the defaults", {"version": "2.1.0"},
              {"version": "2.1.0", "merge": "auto", "merge_human_paths": []}, False),
             ("branch drops merge auto", {"version": "2.1.0", "merge": "auto"}, {"version": "2.1.0"}, False),
-            ("branch deletes the file, main defaults only", {"merge": "auto", "merge_human_paths": []}, None, False),
+            ("branch deletes the file: waits even when main holds defaults only", {"merge": "auto", "merge_human_paths": []}, None, True),
         ]
         for name, main, branch, changed in rows:
             with self.subTest(name):
@@ -674,13 +674,16 @@ class MergeCheckTests(MergeCheckCase):
                                  out)
 
     def test_human_path_folds_case_slow(self) -> None:
-        for path in ("Scripts/acceptance.sh", "ſcripts/acceptance.sh", "scripts/acceptance.sh"):
+        rows = [("scripts/acceptance.sh", path)
+                for path in ("Scripts/acceptance.sh", "ſcripts/acceptance.sh", "scripts/acceptance.sh")]
+        rows += [("docs/r?sum?.md", "docs/résumé.md"), ("src/[!A]*", "src/a.py")]
+        for pattern, path in rows:
             with self.subTest(path):
                 self.tearDown()
                 self.setUp()
-                self.main_config({"merge_human_paths": ["scripts/acceptance.sh"]})
+                self.main_config({"merge_human_paths": [pattern]})
                 wt = self.feature()
                 self.commit(wt, path, "x\n")
                 self.gate_green(wt, self.head(wt))
                 self.assertEqual(self.reasons(self.ok(wt), "human-path"),
-                                 [{"reason": "human-path", "path": path, "pattern": "scripts/acceptance.sh"}])
+                                 [{"reason": "human-path", "path": path, "pattern": pattern}])
