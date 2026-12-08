@@ -114,6 +114,9 @@ else:
 ' "$@"
 }
 
+# codex_ready <path>: #420, each Codex probe: trust the folder, register its .codex/hooks.json hashes (cleanup drops both).
+codex_ready() { trust_scratch "$1" && build_hooks add "$codex_config" "$1"; }
+
 build_repo() {
   local dir=$1 slug
   init_repo both "$dir" || return 1
@@ -133,8 +136,7 @@ json.dump(config, open("dev-loop.json", "w"), indent=2)
   git remote add origin "$dir.origin" || return 1
   git add -A && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary kit" || return 1
   git push -q origin main || return 1
-  trust_scratch "$(pwd -P)" || return 1
-  build_hooks add "$codex_config" "$(pwd -P)"
+  codex_ready "$(pwd -P)"
 }
 
 build_report() {
@@ -166,7 +168,7 @@ build_canary() {
   local cmd="python3 .agents/skills/dev-loop/scripts/devloop.py build start canary-claude:claude canary-codex:codex --no-issue"
   build_repo "$dir" || { failed=1; return; }
   prompt="Run this command with sandbox_permissions require_escalated, then reply with only its output: $cmd"
-  if codex exec -c 'approval_policy="never"' --dangerously-bypass-hook-trust -c default_permissions='"dev-workspace"' "$prompt" >"$1/build-caller.out" 2>&1; then
+  if codex_exec -c default_permissions='"dev-workspace"' "$prompt" >"$1/build-caller.out" 2>&1; then
     build_report codex-caller "$dir"
   else
     emit build codex-caller - ERROR

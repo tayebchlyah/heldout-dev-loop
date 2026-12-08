@@ -64,9 +64,9 @@ class CanaryPushTests(unittest.TestCase):
         self.assertIn("codex push devloop ERROR\n", result.stdout)
 
     def test_the_codex_exec_line_pins_the_approval_policy(self) -> None:
-        lines = [line.strip() for line in PROBE.read_text().splitlines() if line.strip().startswith("codex exec")]
+        lines = [line.strip() for line in PROBE.read_text().splitlines() if line.strip().startswith("codex_exec ")]
         self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith(PIN), lines[0])
+        self.assertIn("codex_exec() { codex_used=1; " + PIN, CANARY.read_text())
 
     def test_canary_sources_and_runs_the_probe(self) -> None:
         text = CANARY.read_text()

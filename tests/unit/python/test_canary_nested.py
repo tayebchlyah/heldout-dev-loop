@@ -115,7 +115,7 @@ class CanaryNestedTest(unittest.TestCase):
         self.assertIn("make no other call", text)
         body = text.split("nested_canary() {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("--permission-mode bypassPermissions", body)
-        self.assertIn("--dangerously-bypass-hook-trust -c default_permissions='\"dev-workspace\"'", body)
+        self.assertIn("codex_exec -c default_permissions='\"dev-workspace\"'", body)
         self.assertEqual(text.count('"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/'), 2)
 
     def test_help_names_the_nested_line(self):

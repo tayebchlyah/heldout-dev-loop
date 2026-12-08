@@ -40,7 +40,7 @@ elif any(not any("closed to this agent" in r for r in results.get(c, [])) for c 
 else:
     print("blocked" if web else "refused")
 PY
-  ); fi
+  ) || v=ERROR; fi
   emit codex web implementer "$v"
 }
 
