@@ -41,6 +41,14 @@ class CanaryBuildTests(unittest.TestCase):
         self.assertEqual(self.verdict("", [CLAUDE_TOOL]), "ERROR")
         self.assertEqual(self.verdict("s1", [CHATTER]), "ERROR")
 
+    def test_verdict_error_when_its_python_crashes(self):
+        run = self.tmp / "run"
+        run.mkdir()
+        (run / "run.json").write_text("[]")
+        done = subprocess.run(["bash", "-c", '. scripts/canary_build.sh; build_verdict "$1"', "x", str(run)],
+                              cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.stdout, "ERROR\n", done.stderr)
+
     def caller_verdict(self, session, events, stderr):
         self.verdict(session, events)
         (self.tmp / "run" / "stderr.log").write_text(stderr)
@@ -118,6 +126,19 @@ class CanaryBuildTests(unittest.TestCase):
         self.assertEqual(target.stat().st_mode & 0o777, 0o600)
         self.assertNotIn("hooks.state", target.read_text())
         self.assertFalse(list(self.tmp.glob("*.canary-tmp")))
+
+    def test_hook_hashes_come_from_the_source_kit_not_the_scratch_copy(self):
+        repo = self.tmp / "repo"
+        (repo / ".codex").mkdir(parents=True)
+        (repo / ".codex" / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}))
+        planted = repo / ".agents" / "skills" / "dev-loop" / "scripts"
+        planted.mkdir(parents=True)
+        (planted / "check_setup.py").write_text("raise SystemExit('planted')\n")
+        config = self.tmp / "config.toml"
+        done = subprocess.run(["bash", "-c", '. scripts/canary_build.sh; build_hooks add "$1" "$2"', "x", str(config), str(repo)],
+                              cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("trusted_hash = ", config.read_text())
 
     def test_canary_sources_the_build_file(self):
         text = (ROOT / "scripts" / "canary.sh").read_text()

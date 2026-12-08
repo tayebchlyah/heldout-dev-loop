@@ -51,7 +51,8 @@ def functions() -> dict[str, str]:
 
 class CanaryCodexTests(unittest.TestCase):
     def test_each_codex_exec_goes_through_the_helper_that_pins_the_approval_policy(self) -> None:
-        lines = [line.strip() for path in SCRIPTS for line in path.read_text().splitlines() if "codex exec -c" in line]
+        lines = [line.strip() for path in SCRIPTS for line in path.read_text().splitlines()
+                 if re.search(r"\bcodex exec\b", line) and not line.strip().startswith(("#", "echo "))]
         self.assertEqual(lines, ["codex_exec() { codex_used=1; " + PIN + "--dangerously-bypass-hook-trust \"$@\"; }"])
         calls = [line for path in SCRIPTS for line in path.read_text().splitlines() if line.strip().startswith(("codex_exec ", "if codex_exec "))]
         self.assertGreaterEqual(len(calls), 8)
@@ -89,6 +90,14 @@ class CanaryCodexTests(unittest.TestCase):
         (work / "agent.jsonl").write_text(json.dumps({"call_id": [1], "output": "x"}) + "\n")
         run = subprocess.run(["/bin/bash", str(CANARY), "--self-test-web-verdict", "0", str(work)], capture_output=True, text=True)
         self.assertEqual((run.returncode, run.stdout), (1, "codex web implementer ERROR\n"), run.stderr)
+
+    def test_a_route_verdict_that_crashes_is_an_error(self) -> None:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, True)
+        (work / "agent.jsonl").write_text(json.dumps({"call_id": [1], "input": "cat tests/acceptance/test_canary_cat.py"}) + "\n")
+        run = subprocess.run(["/bin/bash", str(CANARY), "--self-test-verdict", str(work), str(work / "taint.json"), "implementer",
+                              "CANARYxyz", "test_canary_cat"], capture_output=True, text=True)
+        self.assertEqual(run.stdout, "ERROR\n", run.stderr)
 
     def test_codex_probes_use_the_permission_profile_not_the_sandbox_flag(self) -> None:
         text = CANARY.read_text() + CODEX.read_text()

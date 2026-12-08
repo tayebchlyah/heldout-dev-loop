@@ -1,4 +1,4 @@
-# Build canary of scripts/canary.sh (#413), sourced. Uses emit, init_repo, trust_scratch and failed of canary.sh.
+# Build canary of scripts/canary.sh (#413), sourced. Uses emit, init_repo, trust_scratch, codex_exec, codex_config and failed of canary.sh.
 # build_verdict <run folder>: launched when run.json has a session and events.jsonl a tool call (Claude tool_use, Codex
 # item.started of a tool item), else ERROR.
 # build_caller_verdict <run folder>: build_verdict, but refused when the child failed on nested Seatbelt (#416: a caller
@@ -6,6 +6,8 @@
 # build_canary <scratch>: two approved specs, `build start` from a Codex caller (escalated, approval_policy never), lines
 # `build codex-caller <child> launched|refused|ERROR` per child after up to 300 s, or `build codex-caller - refused` (a
 # warning) when no run folder exists; then from the canary shell, in a second repo: `build shell <child> launched|ERROR`.
+canary_kit=$(cd "$(dirname "${BASH_SOURCE[0]}")/../skill/scripts" && pwd -P)
+
 build_verdict() {
   python3 -I -c '
 import json, sys
@@ -35,7 +37,7 @@ for line in lines:
     if event.get("type") == "item.started" and isinstance(item, dict) and item.get("type") in tools:
         seen = True
 print("launched" if session and seen else "ERROR")
-' "$1"
+' "$1" || echo ERROR
 }
 
 build_caller_verdict() {
@@ -65,9 +67,9 @@ except (OSError, ValueError):
 build_hooks() {
   python3 -I -c '
 import json, sys
-op, config, main = sys.argv[1:]
+op, config, main, kit = sys.argv[1:]
 if op == "add":
-    sys.path.insert(0, main + "/.agents/skills/dev-loop/scripts")
+    sys.path.insert(0, kit)
     import check_setup
     events = json.load(open(main + "/.codex/hooks.json")).get("hooks", {})
     with open(config, "a") as f:
@@ -111,7 +113,7 @@ else:
         sys.exit("canary: dropping the hook trust entries would break %s: %s" % (config, e))
     with open(config, "w") as f:
         f.write(kept)
-' "$@"
+' "$@" "$canary_kit"
 }
 
 # codex_ready <path>: #420, each Codex probe: trust the folder, register its .codex/hooks.json hashes (cleanup drops both).
@@ -183,6 +185,4 @@ build_canary() {
 build_stop_all() {
   build_stop "$1/build-caller"
   build_stop "$1/build-shell"
-  [ -d "$1/build-caller" ] && build_hooks drop "$codex_config" "$(cd "$1/build-caller" && pwd -P)"
-  [ -d "$1/build-shell" ] && build_hooks drop "$codex_config" "$(cd "$1/build-shell" && pwd -P)"
 }
