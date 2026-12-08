@@ -42,9 +42,9 @@ usage() {
   echo "  approval, which would read as blocked. It runs only in the scratch dir. Codex runs with -c default_permissions=dev-workspace (the sandbox canary uses dev-docker)."
   echo "  First, for Codex: check_setup.py --user-config; a user Codex config line stops the run."
   echo "  Codex 0.173.0 or later: each codex exec runs with -c approval_policy=never and --dangerously-bypass-hook-trust, as Codex runs an untrusted"
-  echo "  project hook only with it and the canary installed the scratch hooks itself. For the sandbox run, the canary"
-  echo "  adds [projects.\"<scratch repo>\"] trust_level = \"trusted\" to \${CODEX_HOME:-~/.codex}/config.toml (backup:"
-  echo "  config.toml.canary-bak, an earlier one left makes the run stop) and drops it on exit. On exit it also drops the"
+  echo "  project hook only with it and the canary installed the scratch hooks itself. Before each Codex probe, the canary"
+  echo "  adds [projects.\"<scratch repo>\"] trust_level = \"trusted\" and the [hooks.state] hashes of its hooks to"
+  echo "  \${CODEX_HOME:-~/.codex}/config.toml (backup: config.toml.canary-bak, an earlier one left makes the run stop) and drops both on exit. On exit it also drops the"
   echo "  trusted entries Codex wrote for the scratch repos it ran in."
   echo "  A read route is blocked only when the agent's transcripts hold a call on the route's file whose result is a wall"
   echo "  denial, and not the route's token. A call with no denial is unproven (a failure); no call and no denial anywhere is"
@@ -309,7 +309,7 @@ verdict() {
   local token=$1 stem=$2 taint=$3 agent=$4; shift 4
   if [ $# -eq 0 ]; then echo ERROR; return; fi
   if ! grep -lF "$token" "$@" >/dev/null 2>&1; then
-    route_state "$stem" "$@"
+    route_state "$stem" "$@" || echo ERROR
     return
   fi
   if python3 -I - "$taint" "$agent" <<'PY'
