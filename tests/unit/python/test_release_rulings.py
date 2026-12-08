@@ -142,6 +142,31 @@ class RulingParseTests(unittest.TestCase):
                     "- 2026-11-02 (security, confirmed, Run 9): y. Fingerprint `f-b`.", "  - Ruling 2026-11-03: close fixed by #2")
         self.assertEqual(release.security_items(text, "v3.0.0"), ([], ["  ```"]))
 
+    def test_item_line_outside_the_section_is_unparsed(self) -> None:
+        other = "- 2026-11-02 (security, confirmed, Run 9): y. Fingerprint `f-b`."
+        head = ["## Deferred", "", ITEM]
+        rows = {
+            "fenced heading": (other, note(ITEM, ACCEPT, "  ```", "## Pasted heading", "  ```", other)),
+            "unclosed fenced heading": (other, note(ITEM, ACCEPT, "```", "## Pasted heading", other)),
+            "fenced Deferred example": (ITEM, "\n".join(["## Notes", "```", "## Deferred", "", "## Gardener", "```", "", *head, ""])),
+            "html comment": (other, "\n".join([*head[:2], "<!--", "## x", "-->", other, "", "## Gardener", ""])),
+            "indented closer": (other, "\n".join([*head, "  ```", "    ```", "## y", other, ""])),
+            "info string with a backtick": (other, "\n".join([*head, "  ```a`b", "## y", other, ""])),
+            "checkbox bullet": ("  * [x] " + other[2:], "\n".join([*head, "## y", "  * [x] " + other[2:], ""])),
+        }
+        for name, (hidden, text) in rows.items():
+            with self.subTest(shape=name):
+                self.assertIn(hidden, release.security_items(text, "v3.0.0")[1])
+
+    def test_item_line_outside_counts_by_occurrence(self) -> None:
+        text = note(ITEM, ACCEPT) + "- 2026-11-02 (security, confirmed, Run 9): y.\n" + ITEM + "\n"
+        self.assertEqual(release.security_items(text, "v3.0.0")[1], ["- 2026-11-02 (security, confirmed, Run 9): y.", ITEM])
+        self.assertEqual(release.security_items(note(ITEM, ACCEPT), "v3.0.0")[1], [])
+
+    def test_other_dated_lines_outside_the_section_stay_quiet(self) -> None:
+        text = note(ITEM, ACCEPT) + "\n".join(["- 2026-11-18 (security, low, Run 9): z", "- 2026-11-19 Run 20 at abc1234: audit done", ""])
+        self.assertEqual(release.security_items(text, "v3.0.0"), ([], []))
+
     def test_reasonless_accept(self) -> None:
         self.assertEqual(scan(["  - Ruling 2026-10-26: accept"]), (True, ["  - Ruling 2026-10-26: accept"]))
         self.assertEqual(scan([]), (True, []))
