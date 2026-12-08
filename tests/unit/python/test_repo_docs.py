@@ -210,11 +210,11 @@ class RepoDocsTests(unittest.TestCase):
             (release, "`promoted --sha`"),
             (release, "`scripts/canary.sh`"),
             (release, "`rc: now|later: <reason>`"),
-            (release, "`3.0.0`"),
         ):
             with self.subTest(value=value):
                 self.assertIn(value, text)
-        self.assertLess(release.index("release-check"), release.index("git tag"))
+        steps = release.split("## Release candidate", 1)[1]
+        self.assertLess(steps.index("release-check"), steps.index("git tag"))
         self.assertNotIn("git cliff", release)
         self.assertNotIn("npx github:tayebchlyah/heldout-dev-loop#vX.Y.Z-rc.N upgrade", release)
 

@@ -473,7 +473,8 @@ class ReleaseTextTests(unittest.TestCase):
         self.assertIn("`reference/release.md`", self.read("AGENTS.md"))
         steps = self.read("reference/release.md")
         self.assertIn("/release-audit", steps)
-        self.assertLess(steps.index("release-check"), steps.index("git tag"))
+        candidate = steps.split("## Release candidate", 1)[1]
+        self.assertLess(candidate.index("release-check"), candidate.index("git tag"))
 
     def test_kit_text_has_no_em_dash(self) -> None:
         for rel in ["skill/SKILL.md", "skill/references/claude.md", "skill/references/codex.md", "AGENTS.md",

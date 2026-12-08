@@ -4,7 +4,7 @@ A cycle: release candidates `vX.Y.Z-rc.N` (N from 1), then the final `vX.Y.Z`. A
 
 ## Version choice
 
-At rc.1 of a cycle, the agent proposes major, minor or patch from the changes after the last final release: a change that makes an existing install fail without a user step is major. The user approves it in the rc PR. A later breaking feature can raise it in the cycle (`2.2.0-rc.3` to `3.0.0-rc.1`). This cycle: `3.0.0`.
+At rc.1 of a cycle, the agent proposes major, minor or patch from the changes after the last final release: a change that makes an existing install fail without a user step is major. The user approves it in the rc PR. A later breaking feature can raise it in the cycle (`2.2.0-rc.3` to `3.0.0-rc.1`).
 
 ## When to cut a release candidate
 
@@ -32,7 +32,7 @@ First written release: in its release PR, run `/release-notes --all` by hand fro
 
 1. `commands.release_prepare` (`node bin/install.mjs upgrade`): in the release branch, before the release commit. The dogfood upgrade goes into the release PR, so the tagged commit holds its own installed kit. No upgrade PR.
 2. `commands.release_check` (`scripts/release-check.sh`): after the release commit. Runs `scripts/canary.sh`; for a final version also `scripts/repo_rules.py promoted --tag "$RELEASE_TAG" --sha HEAD` (`promoted --sha`): the commit ships the kit source of its last rc (`package.json` counts beyond its `version` key). With no `vX.Y.Z-rc.N` tag of the version, `promoted` skips: exit 0, `skipped` `no-release-candidate`. Its lines go into the release PR body.
-3. `commands.release_verify` (`scripts/release-verify.sh`): after the GitHub Release. A temporary clone of `main` runs `npx github:tayebchlyah/heldout-dev-loop#$RELEASE_TAG upgrade` and must show no diff. The upgrade fetches the tag over SSH (`git@github.com:`), so the releaser needs a GitHub SSH key.
+3. `commands.release_verify` (`scripts/release-verify.sh`): after the GitHub Release. A temporary clone of `main` runs `npx github:tayebchlyah/heldout-dev-loop#$RELEASE_TAG upgrade` and must show no diff. The repository is public: the upgrade needs no SSH key.
 
 ## Audit sandbox
 
