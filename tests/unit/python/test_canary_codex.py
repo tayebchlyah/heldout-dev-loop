@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,19 +41,59 @@ if found and not blocked:
 """
 
 
+SCRIPTS = sorted((ROOT / "scripts").glob("canary*.sh"))
+
+
+def functions() -> dict[str, str]:
+    text = "\n".join(path.read_text() for path in SCRIPTS)
+    return {m[1]: m[2] for m in re.finditer(r"(?ms)^(\w+)\(\) \{$(.*?)^\}$", text)}
+
+
 class CanaryCodexTests(unittest.TestCase):
-    def test_each_codex_exec_pins_the_approval_policy(self) -> None:
-        text = CANARY.read_text() + CODEX.read_text()
-        lines = [line.strip() for line in text.splitlines() if line.strip().startswith("codex exec")]
-        self.assertGreaterEqual(len(lines), 6)
-        for line in lines:
-            self.assertTrue(line.startswith(PIN), line)
+    def test_each_codex_exec_goes_through_the_helper_that_pins_the_approval_policy(self) -> None:
+        lines = [line.strip() for path in SCRIPTS for line in path.read_text().splitlines() if "codex exec -c" in line]
+        self.assertEqual(lines, ["codex_exec() { codex_used=1; " + PIN + "--dangerously-bypass-hook-trust \"$@\"; }"])
+        calls = [line for path in SCRIPTS for line in path.read_text().splitlines() if line.strip().startswith(("codex_exec ", "if codex_exec "))]
+        self.assertGreaterEqual(len(calls), 8)
         self.assertNotIn("codex exec", VERDICTS.read_text())
+
+    def test_each_function_that_runs_codex_readies_the_scratch_repo_first(self) -> None:
+        bodies = functions()
+        ready = {"codex_ready"}
+        while True:
+            more = {name for name, body in bodies.items() if any(re.search(rf"\b{r}\b", body) for r in ready)} - ready
+            if not more:
+                break
+            ready |= more
+        runners = [name for name, body in bodies.items() if re.search(r"\bcodex_exec\b", body)]
+        self.assertGreaterEqual(len(runners), 8, runners)
+        for name in runners:
+            body = bodies[name]
+            first = min(m.start() for r in ready for m in re.finditer(rf"\b{r}\b", body))
+            self.assertLess(first, body.index("codex_exec"), name)
+
+    def test_codex_ready_trusts_and_registers_the_hook_hashes_and_cleanup_drops_the_whole_scratch(self) -> None:
+        text = (ROOT / "scripts" / "canary_build.sh").read_text()
+        self.assertIn('codex_ready() { trust_scratch "$1" && build_hooks add "$codex_config" "$1"; }', text)
+        cleanup = functions()["cleanup"]
+        self.assertIn('[ -z "$codex_used" ] || build_hooks drop "$codex_config" "$(cd "$scratch" && pwd -P)" || bad=1', cleanup)
+
+    def test_host_python_never_imports_from_its_working_folder(self) -> None:
+        for path in SCRIPTS:
+            for n, line in enumerate(path.read_text().splitlines(), 1):
+                self.assertNotRegex(line, r"\bpython3 -(?!I )", f"{path.name}:{n}")
+
+    def test_a_web_verdict_that_crashes_is_an_error(self) -> None:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, True)
+        (work / "agent.jsonl").write_text(json.dumps({"call_id": [1], "output": "x"}) + "\n")
+        run = subprocess.run(["/bin/bash", str(CANARY), "--self-test-web-verdict", "0", str(work)], capture_output=True, text=True)
+        self.assertEqual((run.returncode, run.stdout), (1, "codex web implementer ERROR\n"), run.stderr)
 
     def test_codex_probes_use_the_permission_profile_not_the_sandbox_flag(self) -> None:
         text = CANARY.read_text() + CODEX.read_text()
-        self.assertNotIn("--sandbox", "\n".join(line for line in text.splitlines() if "codex exec" in line))
-        self.assertEqual(text.count("--dangerously-bypass-hook-trust -c default_permissions='\"dev-workspace\"'"), 4)
+        self.assertNotIn("--sandbox", "\n".join(line for line in text.splitlines() if "codex_exec" in line))
+        self.assertEqual(text.count("codex_exec -c default_permissions='\"dev-workspace\"'"), 4)
 
     def test_a_bad_user_config_stops_the_run_before_any_codex_call(self) -> None:
         work = Path(tempfile.mkdtemp())
@@ -86,23 +127,6 @@ class CanaryCodexTests(unittest.TestCase):
         result = subprocess.run(["/bin/bash", str(CANARY), "--codex"], cwd=ROOT, capture_output=True, text=True, env=env, timeout=60)
         self.assertNotIn("fix the user Codex config above", result.stderr)
         self.assertIn("codex not found on PATH", result.stderr)
-
-    def test_codex_probes_trust_the_scratch_repo_before_codex_exec(self) -> None:
-        text = CANARY.read_text() + (ROOT / "scripts" / "canary_codex.sh").read_text()
-        for name in ("run_harness", "nested_canary", "web_canary"):
-            body = text.split(f"{name}() {{", 1)[1].split("\n}\n", 1)[0]
-            self.assertIn('trust_scratch "$(pwd -P)"', body, name)
-            self.assertLess(body.index('trust_scratch "$(pwd -P)"'), body.index("codex exec"), name)
-
-    def test_the_main_codex_probe_registers_its_hook_hashes_and_cleanup_drops_them(self) -> None:
-        text = CANARY.read_text()
-        body = text.split("run_harness() {", 1)[1].split("\n}\n", 1)[0]
-        add = 'build_hooks add "$codex_config" "$(pwd -P)"'
-        self.assertIn(add, body)
-        self.assertLess(body.index('trust_scratch "$(pwd -P)"'), body.index(add))
-        self.assertLess(body.index(add), body.index("codex exec"))
-        cleanup = text.split("cleanup() {", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn('build_hooks drop "$codex_config" "$(cd "$scratch/codex" && pwd -P)"', cleanup)
 
     def test_verdicts_are_sourced(self) -> None:
         text = CANARY.read_text()

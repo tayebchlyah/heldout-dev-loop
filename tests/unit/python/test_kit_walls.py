@@ -173,10 +173,9 @@ class CanaryScriptTests(unittest.TestCase):
 
     def test_codex_runs_the_hooks_of_its_own_scratch_install(self):
         text = self.script.read_text()
-        runs = [line for line in (text + (self.script.parent / "canary_codex.sh").read_text()).splitlines() if line.strip().startswith("codex exec")]
+        runs = [line for line in (text + (self.script.parent / "canary_codex.sh").read_text()).splitlines() if "codex_exec " in line]
         self.assertGreaterEqual(len(runs), 2)
-        for line in runs:
-            self.assertIn("--dangerously-bypass-hook-trust", line)
+        self.assertIn("codex_exec() { codex_used=1; codex exec -c 'approval_policy=\"never\"' --dangerously-bypass-hook-trust \"$@\"; }", text)
         self.assertNotIn('-c "projects.', text)
         self.assertEqual(len([line for line in runs if "-c features.standalone_web_search=true" in line]), 1)
         self.assertIn('[ "$h" = codex ] && web_canary', text)
