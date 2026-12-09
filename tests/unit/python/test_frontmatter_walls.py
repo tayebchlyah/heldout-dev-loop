@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from support import CLAUDE_HOOKS, ROOT
+from test_search_wall import search_repo
 
 TWIN = "deny-acceptance-to-subagents.sh"
 MCP_NAME = "mcp__probe__read"
@@ -275,10 +276,14 @@ class NestedRouteWallTests(unittest.TestCase):
 
     def test_every_listed_tool_passes_the_hook(self) -> None:
         self.assertEqual(sorted(agent_tools()), ["implementer", "spec-tester"])
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        top = search_repo(Path(tmp.name) / "repo")
         for agent, tools in agent_tools().items():
             for tool in (*tools, "SubagentHandback"):
                 with self.subTest(agent=agent, tool=tool):
-                    done = call(agent, tool, LISTED_INPUT[tool])
+                    done = twin({"agent_id": "sub-1", "agent_type": agent, "tool_name": tool, "tool_input": LISTED_INPUT[tool],
+                                 "cwd": str(top)})
                     self.assertEqual((done.returncode, done.stderr), (0, ""))
 
     def test_other_callers_keep_the_nested_tools(self) -> None:
