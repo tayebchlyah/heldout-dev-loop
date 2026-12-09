@@ -72,7 +72,7 @@ A Track M or L feature runs in one session by default, in two parts. **Shaping**
 
 ### The walls
 
-Hooks deny, per agent role: a read, an edit or a search of the held-out suite by an implementer; a write in `tests/acceptance/` by the main session; an edit of an installed kit file; and a risky git or gh command (a push to `main`, a force push, a tag push, a `gh api` write) unless you allow it. The Claude Code and Codex walls differ; each harness reference lists its own gaps.
+Hooks deny, per agent role: a read, an edit or a search of the held-out suite by an implementer; a write in `tests/acceptance/` by the main session; a read, a search or a run of the suite by the main session in a feature worktree before the first review table; a suite run by any subagent but `spec-tester`; an edit of an installed kit file; and a risky git or gh command (a push to `main`, a force push, a tag push, a `gh api` write) unless you allow it. The Claude Code and Codex walls differ; each harness reference lists its own gaps.
 
 ### The feature gate
 

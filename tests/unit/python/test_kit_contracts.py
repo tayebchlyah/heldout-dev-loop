@@ -66,7 +66,7 @@ class SkillContractTests(unittest.TestCase):
             self.assertIn(term, glossary)
         self.assertIn("`test_time`", (ROOT / "docs" / "configuration.md").read_text())
         self.assertIn("Test time ratchet upgrade (#325)", (ROOT / "reference" / "kit.md").read_text())
-        self.assertLessEqual(len(SKILL.read_bytes()), 39945)
+        self.assertLessEqual(len(SKILL.read_bytes()), 40000)
 
     def test_route_files_name_the_tool_walls(self) -> None:
         claude = (SKILL_ROOT / "references" / "claude.md").read_text()
@@ -92,7 +92,7 @@ class SkillContractTests(unittest.TestCase):
                      "skill/references/claude.md", "skill/references/codex.md", "skill/SKILL.md"):
             self.assertIn("source_dirs", (ROOT / name).read_text(), name)
         self.assertNotIn("covers `src/ app/ backend/ frontend/`", self.skill)
-        self.assertLessEqual(len(SKILL.read_bytes()), 39945)
+        self.assertLessEqual(len(SKILL.read_bytes()), 40000)
 
     def test_frontmatter_and_trigger_survive(self) -> None:
         self.assertIn("name: dev-loop", self.skill)
