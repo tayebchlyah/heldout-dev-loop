@@ -10,6 +10,7 @@ One file per subject. A new test file adds its line here.
 - `test_codex_legacy_key.py`: `check_setup.py --harness codex`: a root `sandbox_mode` key (#412), `[permissions.*]` tables with no root `default_permissions` (#416) in the user Codex config, the "User actions required" line; `--user-config`.
 - `test_hooks.py`, `test_seal.py`: board hook launch, Claude gate hook; `seal`, `audit`.
 - `test_seal_check.py`, `test_search_wall.py`, `test_search_hooks.py`, `test_skill_wall.py`, `test_skill_hooks.py`: `seal-check`, `kit-changed`, `weakened`; `search-wall`: direct, via walls; `skill-wall`: direct, via the wall.
+- `test_suite_run.py`: `search-wall` held-out suite run match (D6): `seal.suite_run`, the shared command `walk`.
 - `test_seal_patch.py`: the seal patch value (`patch-id --verbatim`), a failed `patch-id` in `seal`, `seal --rebase-continue`, `seal-check`.
 - `test_seal_record.py`: the seal record `seals.json`: write, update, `seal-dropped`, `seal-record-unreadable`.
 - `test_size.py`, `test_seal_hooks.py`: `size-check`, seams, `gate` and `seal` size; seal hooks, guard, spec-tester.
