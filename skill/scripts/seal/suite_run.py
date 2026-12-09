@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import posixpath
 import re
+import shlex
 from pathlib import Path
 
 from notes_path import main_ref
@@ -14,6 +15,8 @@ from seal.search import ASSIGNMENT, absolute, norm, shell_tokens, simple_command
 MAPPED_KEYS = ("acceptance", "acceptance_failed")
 ENV_FLAGS = ("-i", "-0", "--ignore-environment", "--null")
 ENV_VALUED = ("-u", "--unset", "-C", "--chdir")
+ENV_SPLIT = ("-S", "--split-string")
+SHELL_VALUED = ("-o", "-O", "+o", "+O", "--rcfile", "--init-file")
 PYTHONS = ("python", "python3")
 
 
@@ -48,6 +51,13 @@ def mapped_argvs(top: Path) -> list[list[str]]:
     return argvs
 
 
+def split_value(value: str) -> list[str]:
+    try:
+        return shlex.split(value)
+    except ValueError:
+        return value.split()
+
+
 def drop_env(words: list[str]) -> list[str]:
     rest = words[1:]
     while rest:
@@ -58,6 +68,10 @@ def drop_env(words: list[str]) -> list[str]:
             rest = rest[2:]
         elif word.startswith(("--unset=", "--chdir=")) or (re.match(r"-[uC].", word)):
             rest = rest[1:]
+        elif word in ENV_SPLIT:
+            rest = split_value(rest[1] if len(rest) > 1 else "") + rest[2:]
+        elif word.startswith("--split-string=") or re.match(r"-S.", word):
+            rest = split_value(word.split("=", 1)[1] if word.startswith("--") else word[2:]) + rest[1:]
         elif ASSIGNMENT.match(word):
             rest = rest[1:]
         else:
@@ -67,10 +81,13 @@ def drop_env(words: list[str]) -> list[str]:
 
 def shell_operand(words: list[str]) -> tuple[str | None, list[str]]:
     rest = words[1:]
-    while rest and rest[0].startswith("-") and rest[0] != "--":
-        if re.match(r"-[A-Za-z]*c", rest[0]):
+    while rest and rest[0].startswith(("-", "+")) and rest[0] != "--":
+        if rest[0] in SHELL_VALUED:
+            rest = rest[2:]
+        elif re.match(r"-[A-Za-z]*c", rest[0]):
             return (rest[1] if len(rest) > 1 else ""), []
-        rest = rest[1:]
+        else:
+            rest = rest[1:]
     if rest and rest[0] == "--":
         rest = rest[1:]
     return None, rest
@@ -96,7 +113,7 @@ def logged_argv(words: list[str]) -> list[str] | None:
     return None
 
 
-def is_run(words: list[str], folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
+def peel(words: list[str]) -> tuple[list[str], str | None]:
     while words:
         inner = logged_argv(words)
         name = posixpath.basename(words[0])
@@ -107,16 +124,22 @@ def is_run(words: list[str], folder: str, home: str, top: str | None, argvs: lis
         elif name in ("bash", "sh"):
             script, rest = shell_operand(words)
             if script is not None:
-                return suite_run(script, folder, home, top, argvs)
+                return words, script
             words = rest
         elif name == "make":
-            words = drop_make_dirs(words)
-            break
+            return drop_make_dirs(words), None
         else:
             break
+    return words, None
+
+
+def is_run(words: list[str], folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
+    words, script = peel(words)
+    if script is not None:
+        return suite_run(script, folder, home, top, argvs)
     if not words:
         return False
-    if any(argv and words[:len(argv)] == argv for argv in argvs):
+    if any(argv and words[:len(argv)] == argv for argv in (peel(mapped)[0] for mapped in argvs)):
         return True
     if (len(words) > 2 and posixpath.basename(words[0]) in PYTHONS and posixpath.basename(words[1]) == "devloop.py"
             and words[2] == "acceptance"):
