@@ -7,24 +7,38 @@ import os
 import posixpath
 import re
 
-from seal.search import (GREP_FLAGS, GREP_LONG, PATTERN_GIVEN, RG_FLAGS, RG_LONG, WILD, absolute, braces, inside, norm,
-                         parse_options, walk)
+from seal.search import (GREP_FLAGS, GREP_LONG, PATTERN_GIVEN, RG_FLAGS, RG_LONG, UNKNOWN_DIR, WILD, absolute, braces,
+                         inside, norm, parse_options, walk)
 
 READ_COMMANDS = ("cat", "head", "tail", "less", "more", "sed", "awk", "grep", "rg", "find", "bat", "cp", "python", "python3")
 NO_OPTIONS = frozenset()
 
 
+def real_case(path: str) -> str:
+    real = ""
+    for part in path.split("/")[1:]:
+        names = os.listdir(real or "/") if os.path.isdir(real or "/") else []
+        real += "/" + next((name for name in names if name.lower() == part.lower()), part)
+    return real
+
+
 def hit(word: str, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+    word = re.sub(r"\$PWD(?![A-Za-z0-9_])|\$\{PWD\}", lambda _: folder, word)
+    word = re.sub(r"\$HOME(?![A-Za-z0-9_])|\$\{HOME\}", lambda _: home, word)
     if re.search(r"[$`]", word):
         return False
-    alts = braces(absolute(word, folder, home))
-    for alt in alts or []:
-        if WILD.search(alt):
-            found = glob.glob(alt)
-        else:
-            found = [alt] if os.path.lexists(alt) else []
-        if any(inside(norm(path), suite) for path in found for _, suite in tops):
+    folders = [real_case(top) for top, _ in tops] if folder == UNKNOWN_DIR else [folder]
+    for where in folders:
+        alts = braces(absolute(word, where, home))
+        if alts is None:
             return True
+        for alt in alts:
+            if WILD.search(alt):
+                found = glob.glob(alt)
+            else:
+                found = [alt] if os.path.lexists(alt) else []
+            if any(inside(norm(path), suite) for path in found for _, suite in tops):
+                return True
     return False
 
 
@@ -56,8 +70,8 @@ def operands(name: str, args: list[str]) -> list[str]:
         options, found, _ = parse_options(args, "fvF", (), NO_OPTIONS)
         return found if any(option == "-f" for option, _ in options) else found[1:]
     if name in ("python", "python3"):
-        options, found, _ = parse_options(args, "cmWX", (), NO_OPTIONS)
-        return [] if {option for option, _ in options} & {"-c", "-m"} else found[:1]
+        _, found, _ = parse_options(args, "cmWX", (), NO_OPTIONS)
+        return found
     if name == "find":
         roots = []
         for arg in args:

@@ -36,7 +36,7 @@ OPEN_CALLS = [("Read", {"file_path": "src/app.py"}), ("Bash", {"command": "cat s
               ("Bash", {"command": "make acceptance-report"}), ("Bash", {"command": f"{D} gate --summary"}),
               ("Grep", {"pattern": f"{HELD}/", "path": "docs/plan.md"}),
               ("Bash", {"command": f'git commit -m "fix {HELD}/test_x.py name"'}),
-              ("Bash", {"command": f"{D} decide --kind discovery --what {HELD}/test_x.py --why x --evidence y"}),
+              ("Bash", {"command": f'{D} decide --kind discovery --what "{HELD}/test_x.py is slow" --why x --evidence y'}),
               ("Bash", {"command": f"echo {HELD}"}), ("Bash", {"command": f"grep -n {HELD}/ docs/plan.md"})]
 SEARCH_CALLS = [("Bash", {"command": "grep -rn make ."}), ("Grep", {"pattern": "make"}), ("Glob", {"pattern": "**/*.py"})]
 EXCLUDED = [("Bash", {"command": "grep -rn --exclude-dir=acceptance make ."}),
