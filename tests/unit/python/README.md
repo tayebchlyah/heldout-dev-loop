@@ -12,6 +12,7 @@ One file per subject. A new test file adds its line here.
 - `test_seal_check.py`, `test_search_wall.py`, `test_search_hooks.py`, `test_skill_wall.py`, `test_skill_hooks.py`: `seal-check`, `kit-changed`, `weakened`; `search-wall`: direct, via walls; `skill-wall`: direct, via the wall.
 - `test_suite_run.py`: `search-wall` held-out suite run match (D6): `seal.suite_run`, the shared command `walk`.
 - `test_suite_read.py`: `search-wall` main-session read rule (D3): `seal.suite_read`, path fields and read command operands.
+- `test_suite_wall.py`: `search-wall` decider (D1, D2, D7 to D9): `seal.suite_wall`, walled worktree, review table marker, main session and subagent rules; fixture `worktree_repo` for the hook tests.
 - `test_seal_patch.py`: the seal patch value (`patch-id --verbatim`), a failed `patch-id` in `seal`, `seal --rebase-continue`, `seal-check`.
 - `test_seal_record.py`: the seal record `seals.json`: write, update, `seal-dropped`, `seal-record-unreadable`.
 - `test_size.py`, `test_seal_hooks.py`: `size-check`, seams, `gate` and `seal` size; seal hooks, guard, spec-tester.

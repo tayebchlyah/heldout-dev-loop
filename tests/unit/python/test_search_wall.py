@@ -14,7 +14,7 @@ from pathlib import Path
 from test_devloop import DEVLOOP, git, put
 from test_seal_hooks import ROOT
 
-from seal.search import decide  # noqa: E402
+from seal.suite_wall import decide  # noqa: E402
 
 HELD = "tests/" + "acceptance"
 D8 = ("Blocked: this search reaches the held-out suite " + HELD + ". Search the source folders by name "

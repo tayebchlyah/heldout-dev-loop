@@ -15,7 +15,7 @@
   devloop.py seal --rebase-continue                   write the new seal into the rebase commit, continue it
   devloop.py audit                                    SubagentStop hook JSON on stdin: record a read of a protected file
   devloop.py seal-check [--uncommitted]               the acceptance tests on the branch against the seal commits
-  devloop.py search-wall                              PreToolUse hook JSON on stdin: deny a subagent search that reaches the held-out suite
+  devloop.py search-wall                              PreToolUse hook JSON on stdin: the held-out suite read, run and search walls
   devloop.py skill-wall                               PreToolUse hook JSON on stdin: may implementer load this project skill
   devloop.py source-wall [--repo PATH]                PreToolUse hook JSON on stdin: decide a spec-tester call against source_dirs
   devloop.py stack-detect [--repo PATH]               propose the stacks, capabilities and source_dirs of a repo from presets.json
@@ -382,7 +382,7 @@ def main() -> int:
     seal_check.set_defaults(run=("seal.check", "cmd_seal_check"))
 
     search_wall = commands.add_parser("search-wall")
-    search_wall.set_defaults(run=("seal.search", "cmd_search_wall"))
+    search_wall.set_defaults(run=("seal.suite_wall", "cmd_search_wall"))
 
     skill_wall = commands.add_parser("skill-wall")
     skill_wall.set_defaults(run=("seal.skills", "cmd_skill_wall"))
