@@ -1,8 +1,17 @@
 #!/bin/bash
 # Wall around tests/acceptance for every caller but spec-tester (D2).
 # agent_id is present only inside a subagent call.
-# Main session: no Edit, Write or NotebookEdit under tests/acceptance/. Its reads stay
-# open: Stage 6 reads a failing test to classify it. A Bash write is left to seal-check.
+# Main session: no Edit, Write or NotebookEdit under tests/acceptance/. A Bash write is left to seal-check.
+# Main session read, search and run rule (#421): in a walled worktree (a linked worktree on a branch with a /
+# whose first segment is not release, dev-loop.json at its top) Read, Grep, Glob, Bash and Monitor go to
+# devloop.py search-wall: no read, search or run of the suite until the first Stage 6 review table of
+# review-save. A release/ branch and the main checkout stay open.
+# Subagent run rule: every subagent but spec-tester, in every checkout, cannot run the suite.
+# The CLI is the main checkout copy (first entry of git worktree list of cwd, else of $CLAUDE_PROJECT_DIR),
+# never the branch copy. Fail closed: no CLI, a CLI error or a bad answer blocks the call.
+# Written gaps: read commands search-wall does not list, input redirection, wrappers for reads, an early
+# review-save, a path into a walled worktree from a cwd outside it, a branch edit of this script in a
+# session started in the worktree (seal-check reports kit-changed).
 # Subagents: the net below, for those that do not use the implementer definition.
 # spec-tester is exempt: it authors tests/acceptance. It gets the source wall instead: no path
 # names src/, app/, backend/ or frontend/ (the segment match of deny-path.sh, in this folder).
@@ -37,8 +46,7 @@
 # slash, a dot segment or a capital letter does not walk past the wall.
 # Search rule (#91): a subagent but spec-tester cannot run a recursive search (Grep, Glob, grep -r,
 # rg, git grep, find) whose root is tests/acceptance or a folder above it, unless it excludes the
-# suite; the engine is devloop.py search-wall of the kit, skipped when no kit CLI is found, and a
-# CLI error blocks. Not walled: wrappers (xargs, env, command, sh -c, bash -c, eval), and ls -R, tree,
+# suite; the engine is devloop.py search-wall of the main checkout, and no CLI or a CLI error blocks. Not walled: wrappers (xargs, env, command, sh -c, bash -c, eval), and ls -R, tree,
 # fd, ag, ack, git ls-files. The audit path rule backs up the search tools.
 # Tool walls (#97): LSP is denied to every subagent, spec-tester included: its results name files the
 # call does not. MCP tools (mcp__*, ListMcpResourcesTool, ReadMcpResourceTool, ReadMcpResourceDirTool)
@@ -83,7 +91,6 @@ command -v jq >/dev/null 2>&1 || fail "jq is missing"
 [ -n "$IN" ] || fail "empty hook input"
 printf '%s' "$IN" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "hook input is not a JSON object"
 normalize() { tr 'A-Z' 'a-z' | sed -e 's|//*|/|g' -e 's|/\./|/|g' -e ':a' -e 's|[^/][^/]*/\.\./||g' -e 'ta'; }
-WORD='(^|[^[:alnum:]_.-])([efr]?grep|rg|find)([^[:alnum:]_.-]|$)'
 kit_cli() {
   local dir top
   for dir in "$(printf '%s' "$1" | jq -r '.cwd // empty')" "$CLAUDE_PROJECT_DIR"; do
@@ -92,10 +99,37 @@ kit_cli() {
     [ -f "$top/.agents/skills/dev-loop/scripts/devloop.py" ] && { printf '%s' "$top/.agents/skills/dev-loop/scripts/devloop.py"; return; }
   done
 }
+main_cli() {
+  local dir main
+  for dir in "$(printf '%s' "$1" | jq -r '.cwd // empty')" "$CLAUDE_PROJECT_DIR"; do
+    [ -n "$dir" ] || continue
+    main=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk 'NR == 1 { p = substr($0, 10) } /^bare$/ { p = "" } /^$/ { exit } END { print p }')
+    [ -n "$main" ] && [ -f "$main/.agents/skills/dev-loop/scripts/devloop.py" ] && { printf '%s' "$main/.agents/skills/dev-loop/scripts/devloop.py"; return; }
+  done
+}
+walled() {
+  local git_dir common branch state name top
+  [ -n "$1" ] || return 1
+  git_dir=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+  common=$(cd "$1" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || return 1
+  [ "$(cd "$git_dir" && pwd -P)" != "$common" ] || return 1
+  branch=$(git -C "$1" symbolic-ref --short -q HEAD 2>/dev/null)
+  if [ -z "$branch" ]; then
+    for state in rebase-merge rebase-apply; do
+      [ -d "$git_dir/$state" ] || continue
+      [ -f "$git_dir/$state/head-name" ] && name=$(cat "$git_dir/$state/head-name") && branch=${name#refs/heads/}
+      break
+    done
+  fi
+  case "$branch" in */*) ;; *) return 1 ;; esac
+  [ "$(printf '%s' "${branch%%/*}" | tr 'A-Z' 'a-z')" != release ] || return 1
+  top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 1
+  [ -f "$top/dev-loop.json" ]
+}
 search_wall() {
   local cli out
-  cli=$(kit_cli "$1")
-  [ -n "$cli" ] || return 0
+  cli=$(main_cli "$1")
+  [ -n "$cli" ] || fail "search check failed"
   out=$(printf '%s' "$1" | python3 "$cli" search-wall 2>/dev/null) || fail "search check failed"
   printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "search check failed"
   [ "$(printf '%s' "$out" | jq -r '.deny')" = true ] || return 0
@@ -190,11 +224,14 @@ case "$TOOL" in
 esac
 
 if [ -z "$(echo "$IN" | jq -r '.agent_id // empty')" ]; then
-  case "$TOOL" in Edit|Write|NotebookEdit) ;; *) exit 0 ;; esac
-  if printf '%s\n' "$TARGETS" | normalize | grep -Eq '(^|/)tests/acceptance(/|$)'; then
-    echo "Blocked: held-out suite. Only spec-tester writes tests/acceptance. The main session may read it." >&2
-    exit 2
-  fi
+  case "$TOOL" in
+    Edit|Write|NotebookEdit)
+      if printf '%s\n' "$TARGETS" | normalize | grep -Eq '(^|/)tests/acceptance(/|$)'; then
+        echo "Blocked: held-out suite. Only spec-tester writes tests/acceptance." >&2
+        exit 2
+      fi ;;
+    Read|Grep|Glob|Bash|Monitor) walled "$(echo "$IN" | jq -r '.cwd // empty')" && search_wall "$IN" ;;
+  esac
   exit 0
 fi
 case "$TOOL" in
@@ -303,6 +340,6 @@ if echo "$CANDIDATES" | grep -q 'tests/acceptance'; then
 fi
 case "$(printf '%s' "$IN" | jq -r '.tool_name // empty')" in
   Grep|Glob) search_wall "$IN" ;;
-  Bash|Monitor) printf '%s' "$IN" | jq -r '.tool_input.command // empty' | grep -Eq "$WORD" && search_wall "$IN" ;;
+  Bash|Monitor) search_wall "$IN" ;;
 esac
 exit 0

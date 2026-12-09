@@ -14,6 +14,7 @@ from pathlib import Path
 
 from support import check_setup
 from test_devloop import git, put
+from test_search_wall import search_repo
 from test_seal_hooks import ROOT, SHELL, patch
 
 
@@ -513,9 +514,13 @@ class CdWallTests(unittest.TestCase):
                 ("cd tests && cat acceptance/x.py", False),
             ]]
         rows.append(("sh", codex[1], {}, "cd tests && cat acceptance/x.py", False))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        top = search_repo(Path(tmp.name) / "repo")
         for shell, script, caller, command, deny in rows:
             with self.subTest(script=script.name, caller=caller.get("agent_type", "main"), command=command):
-                payload = {**caller, "cwd": "/repo", "tool_name": "Bash", "tool_input": {"command": command}}
+                payload = {**caller, "cwd": str(top), "tool_name": "Bash",
+                           "tool_input": {"command": command.replace("/repo/", f"{top}/")}}
                 result = subprocess.run([shell, str(script)], input=json.dumps(payload), capture_output=True,
                                         text=True, timeout=60)
                 self.assertEqual(result.returncode, 2 if deny else 0, result.stderr)

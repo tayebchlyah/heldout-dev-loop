@@ -92,14 +92,16 @@ class SearchHookTests(unittest.TestCase):
             walls, IMPLEMENTER, "Bash", {"command": command}, cwd, env or {}, outcome)
         rows = [bash(CLAUDE, f"grep -rn make {top}", other, "d8", project),
                 bash(CLAUDE, "grep -rn make .", other, "ok", project),
-                bash(CLAUDE, "grep -rn make .", no_cli, "ok"), bash(CLAUDE, f"cat {HELD}/test_x.py", no_cli, "name"),
+                bash(CLAUDE[:1], "grep -rn make .", no_cli, "guard"), bash(CLAUDE[1:], "grep -rn make .", no_cli, "ok"),
+                bash(CLAUDE, f"cat {HELD}/test_x.py", no_cli, "name"),
                 bash(CLAUDE + CODEX, "grep -rn make .", stub_exit, "guard"),
                 bash(CLAUDE + CODEX, "grep -rn make .", stub_text, "guard"),
-                bash(CLAUDE + CODEX, "cat src/app.py", stub_exit, "ok"),
+                bash(CLAUDE[:1], "cat src/app.py", stub_exit, "guard"),
+                bash(CLAUDE[1:] + CODEX, "cat src/app.py", stub_exit, "ok"),
                 bash(CLAUDE + CODEX, "grep -rn make .", no_marker, "ok"),
                 bash(CLAUDE + CODEX, f"cat {HELD}/test_x.py", no_marker, "name"),
                 bash(CLAUDE + CODEX, "grep -rn make .", no_suite, "ok"),
-                bash(CLAUDE, "grep -rn make .", None, "ok")]
+                bash(CLAUDE[:1], "grep -rn make .", None, "guard"), bash(CLAUDE[1:], "grep -rn make .", None, "ok")]
         self.check(rows)
 
 
