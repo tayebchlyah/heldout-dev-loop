@@ -136,7 +136,7 @@ class SuiteWallTests(unittest.TestCase):
         save_review(self.wt)
         self.check_open(self.wt)
 
-    def test_marker_and_release_edges(self) -> None:
+    def test_slow_marker_and_release_edges(self) -> None:
         git_dir = Path(git(self.wt, "rev-parse", "--absolute-git-dir").strip()) / "dev-loop"
         outside = self.wt.parent / "outside.md"
         put(outside, "x\n")
