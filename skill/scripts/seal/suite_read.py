@@ -74,6 +74,7 @@ def operands(name: str, args: list[str]) -> list[str]:
 
 
 def read_denied(tool: str, tool_input: dict, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+    """True when the call reads a file or folder of a held-out suite: a path field or a read command operand."""
     if tool in ("Bash", "Monitor"):
         command = tool_input.get("command")
         if not isinstance(command, str):

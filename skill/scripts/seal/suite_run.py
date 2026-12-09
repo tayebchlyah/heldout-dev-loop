@@ -18,6 +18,7 @@ PYTHONS = ("python", "python3")
 
 
 def mapped_argvs(top: Path) -> list[list[str]]:
+    """The last simple command of `commands.acceptance` and `commands.acceptance_failed` of `dev-loop.json` at the main ref."""
     ref = main_ref(top)
     if ref is None:
         return []
@@ -126,6 +127,7 @@ def is_run(words: list[str], folder: str, home: str, top: str | None, argvs: lis
 
 
 def suite_run(command: str, folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
+    """True when a simple command of `command` runs the held-out suite; an unparseable command is no run."""
     try:
         commands = walk(command, folder, home)
     except ValueError:

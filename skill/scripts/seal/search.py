@@ -1,27 +1,20 @@
-"""`devloop.py search-wall`: deny a subagent search whose root reaches the held-out suite without excluding it (#91)."""
+"""The search rule of `devloop.py search-wall`: deny a search whose root reaches the held-out suite without excluding it (#91)."""
 
 from __future__ import annotations
 
-import argparse
-import json
 import os
 import posixpath
 import re
 import subprocess
-import sys
-from collections.abc import Mapping
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from devloop import emit
 from seal import ACCEPTANCE_DIR, SEARCH_WORD
 
 SEARCH_BLOCK_MESSAGE = (f"Blocked: this search reaches the held-out suite {ACCEPTANCE_DIR}. Search the source folders by name "
              f"(grep -rn <name> src lib, Grep path src), or exclude the suite (grep --exclude-dir=acceptance, "
              f"rg -g '!{ACCEPTANCE_DIR}/**', git grep <name> -- . ':!{ACCEPTANCE_DIR}', "
              f"find . -path ./{ACCEPTANCE_DIR} -prune -o ..., Grep glob !{ACCEPTANCE_DIR}/**).")
-NOT_OBJECT = "Blocked: guard error: hook input is not a JSON object"
-TESTERS = ("spec-tester", "spec_tester")
 WILD = re.compile(r"[*?\[{]")
 SUITE_NAMES = ("acceptance", "tests", ACCEPTANCE_DIR)
 OPS = ";&|()<>"
@@ -572,31 +565,9 @@ def bash_denied(command: str, folder: str, tops: list[tuple[str, str]], home: st
     return False
 
 
-def decide(hook: object, env: Mapping[str, str]) -> dict:
-    """The search rule on one PreToolUse hook call of either harness: `{"deny": bool, "reason": str | None}`."""
-    if not isinstance(hook, dict):
-        return {"deny": True, "reason": NOT_OBJECT}
-    tool, tool_input = hook.get("tool_name"), hook.get("tool_input")
-    if (not hook.get("agent_id") or hook.get("agent_type") in TESTERS or tool not in ("Grep", "Glob", "Bash", "Monitor")
-            or not isinstance(tool_input, dict)):
-        return {"deny": False, "reason": None}
-    dirs = [folder for folder in (hook.get("cwd"), env.get("CLAUDE_PROJECT_DIR")) if isinstance(folder, str) and folder]
-    tops = suites(dirs)
-    if not tops:
-        return {"deny": False, "reason": None}
-    home, folder = env.get("HOME", "/"), dirs[0]
+def search_denied(tool: str, tool_input: dict, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
     if tool in ("Bash", "Monitor"):
         command = tool_input.get("command")
-        denied = isinstance(command, str) and bash_denied(command, folder, tops, home)
-    else:
-        check = grep_tool if tool == "Grep" else glob_tool
-        denied = any(check(tool_input, folder, home, suite) for _, suite in tops)
-    return {"deny": True, "reason": SEARCH_BLOCK_MESSAGE} if denied else {"deny": False, "reason": None}
-
-
-def cmd_search_wall(args: argparse.Namespace) -> int:
-    try:
-        hook = json.loads(sys.stdin.read())
-    except ValueError:
-        hook = None
-    return emit(decide(hook, os.environ), 0)
+        return isinstance(command, str) and bash_denied(command, folder, tops, home)
+    check = grep_tool if tool == "Grep" else glob_tool
+    return any(check(tool_input, folder, home, suite) for _, suite in tops)

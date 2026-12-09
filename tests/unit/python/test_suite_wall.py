@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Tests for `search-wall` as the decider of the four held-out suite rules (`seal.suite_wall`, D1, D2, D7 to D9)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_devloop import DEVLOOP, git, put
+from test_search_wall import D8, HELD
+from test_seal_hooks import ROOT
+
+from seal.suite_wall import MAIN_RUN_BLOCK, NOT_OBJECT, READ_BLOCK, SUBAGENT_RUN_BLOCK, decide  # noqa: E402
+
+READ = READ_BLOCK
+MAIN_RUN = MAIN_RUN_BLOCK
+SUBAGENT_RUN = SUBAGENT_RUN_BLOCK
+D = "python3 .agents/skills/dev-loop/scripts/devloop.py"
+CONFIG = {"version": "3.0.0", "commands": {"acceptance": "make acceptance", "acceptance_failed": "make acceptance-failed"}}
+READ_COMMANDS = (f"cat {HELD}/test_x.py", f"head -5 {HELD}/test_x.py", f"cd tests && cat acceptance/test_x.py",
+                 "cat tests/*/test_x.py", f"grep -n make {HELD}/test_x.py", f"python3 {HELD}/test_x.py",
+                 f"cp {HELD}/test_x.py /tmp/x")
+READ_SET = [("Read", {"file_path": f"{HELD}/test_x.py"}), ("Grep", {"pattern": "make", "path": HELD}),
+            ("Glob", {"pattern": f"{HELD}/*.py"})] + [(tool, {"command": c}) for c in READ_COMMANDS for tool in ("Bash", "Monitor")]
+RUN_COMMANDS = ("make acceptance", "make acceptance-failed", "make -C . acceptance", "env CI=1 make acceptance",
+                'bash -c "make acceptance"', f"{D} acceptance", f"{D} logged --name acceptance-run -- {D} acceptance --failed",
+                "scripts/acceptance.sh", "bash scripts/acceptance.sh")
+RUN_SET = [(tool, {"command": c}) for c in RUN_COMMANDS for tool in ("Bash", "Monitor")]
+OPEN_CALLS = [("Read", {"file_path": "src/app.py"}), ("Bash", {"command": "cat src/app.py"}),
+              ("Bash", {"command": "cat scripts/acceptance.sh"}), ("Bash", {"command": "make test"}),
+              ("Bash", {"command": "make acceptance-report"}), ("Bash", {"command": f"{D} gate --summary"}),
+              ("Grep", {"pattern": f"{HELD}/", "path": "docs/plan.md"}),
+              ("Bash", {"command": f'git commit -m "fix {HELD}/test_x.py name"'}),
+              ("Bash", {"command": f"{D} decide --kind discovery --what {HELD}/test_x.py --why x --evidence y"}),
+              ("Bash", {"command": f"echo {HELD}"}), ("Bash", {"command": f"grep -n {HELD}/ docs/plan.md"})]
+SEARCH_CALLS = [("Bash", {"command": "grep -rn make ."}), ("Grep", {"pattern": "make"}), ("Glob", {"pattern": "**/*.py"})]
+EXCLUDED = [("Bash", {"command": "grep -rn --exclude-dir=acceptance make ."}),
+            ("Bash", {"command": f"find . -path ./{HELD} -prune -o -name '*.py' -print"}),
+            ("Bash", {"command": f"rg -g '!{HELD}/**' make"}),
+            ("Bash", {"command": f"git grep make -- . ':!{HELD}'"})]
+ALLOWED = {"deny": False, "reason": None}
+
+
+def worktree_repo(root: Path, config: dict | None = None) -> dict[str, Path]:
+    main = root / "main"
+    main.mkdir(parents=True)
+    git(main, "init", "-q", "-b", "main")
+    put(main / "dev-loop.json", json.dumps(config or CONFIG))
+    put(main / "src/app.py", "x = 1\n")
+    put(main / "docs/plan.md", "# plan\n")
+    put(main / "scripts/acceptance.sh", "#!/bin/sh\n")
+    put(main / HELD / "test_x.py", "x = 1\n")
+    scripts = main / ".agents" / "skills" / "dev-loop" / "scripts"
+    scripts.parent.mkdir(parents=True)
+    scripts.symlink_to(ROOT / "skill" / "scripts")
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "init")
+    git(main, "update-ref", "refs/remotes/origin/main", "main")
+    made = {"main": main.resolve()}
+    for key, name, branch in (("wt", "wt", "feat/x"), ("rel", "rel", "release/v1.2.3"), ("scratch", "scratch", "scratch"),
+                              ("plain", "plain", "feat/plain")):
+        git(main, "worktree", "add", "-q", "-b", branch, f"../{name}")
+        made[key] = (root / name).resolve()
+    git(made["plain"], "rm", "-q", "dev-loop.json")
+    git(made["plain"], "commit", "-q", "-m", "drop marker")
+    return made
+
+
+def save_review(wt: Path) -> None:
+    table = "| file | line | finding | class | verdict |\n| --- | --- | --- | --- | --- |\n"
+    subprocess.run([sys.executable, str(DEVLOOP), "review-save", "--reviewer", "code-review"], cwd=wt, input=table,
+                   text=True, check=True, capture_output=True)
+
+
+def rebasing(wt: Path) -> None:
+    git(wt, "checkout", "-q", "--detach")
+    state = Path(git(wt, "rev-parse", "--absolute-git-dir").strip()) / "rebase-merge"
+    put(state / "head-name", "refs/heads/feat/x\n")
+
+
+def call(cwd: Path | str, tool: str, tool_input: object, **caller: str) -> dict:
+    return decide({**caller, "cwd": str(cwd), "tool_name": tool, "tool_input": tool_input}, {"HOME": "/nonexistent"})
+
+
+def deny(reason: str) -> dict:
+    return {"deny": True, "reason": reason}
+
+
+class SuiteWallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.repos = worktree_repo(Path(tmp.name).resolve())
+        cls.wt = cls.repos["wt"]
+
+    def setUp(self) -> None:
+        self.addCleanup(self.restore)
+
+    def restore(self) -> None:
+        git_dir = Path(git(self.wt, "rev-parse", "--absolute-git-dir").strip())
+        shutil.rmtree(git_dir / "dev-loop", ignore_errors=True)
+        shutil.rmtree(git_dir / "rebase-merge", ignore_errors=True)
+        (self.wt.parent / "outside.md").unlink(missing_ok=True)
+        git(self.wt, "checkout", "-q", "-B", "feat/x")
+        subprocess.run(["git", "-C", str(self.wt), "branch", "-D", "Release/v2"], capture_output=True)
+
+    def check_walled(self, cwd: Path, step: int = 1) -> None:
+        for tool, tool_input in READ_SET[::step]:
+            with self.subTest(read=(tool, tool_input)):
+                self.assertEqual(call(cwd, tool, tool_input), deny(READ))
+        for tool, tool_input in SEARCH_CALLS:
+            with self.subTest(search=(tool, tool_input)):
+                self.assertEqual(call(cwd, tool, tool_input), deny(D8))
+        for tool, tool_input in RUN_SET[::step]:
+            with self.subTest(run=(tool, tool_input)):
+                self.assertEqual(call(cwd, tool, tool_input), deny(MAIN_RUN))
+
+    def check_open(self, cwd: Path, step: int = 1) -> None:
+        for tool, tool_input in (READ_SET + SEARCH_CALLS + RUN_SET + OPEN_CALLS + EXCLUDED)[::step]:
+            with self.subTest(open=(tool, tool_input)):
+                self.assertEqual(call(cwd, tool, tool_input), ALLOWED)
+
+    def test_slow_main_session_before_the_marker(self) -> None:
+        self.check_walled(self.wt)
+        for tool, tool_input in OPEN_CALLS + EXCLUDED:
+            with self.subTest(allowed=(tool, tool_input)):
+                self.assertEqual(call(self.wt, tool, tool_input), ALLOWED)
+
+    def test_slow_main_session_after_the_marker(self) -> None:
+        save_review(self.wt)
+        self.check_open(self.wt)
+
+    def test_marker_and_release_edges(self) -> None:
+        git_dir = Path(git(self.wt, "rev-parse", "--absolute-git-dir").strip()) / "dev-loop"
+        outside = self.wt.parent / "outside.md"
+        put(outside, "x\n")
+        put(git_dir / "review-done")
+        put(git_dir / "review" / "notes.txt")
+        (git_dir / "review" / "x.md").mkdir()
+        (git_dir / "review" / "y.md").symlink_to(outside)
+        self.check_walled(self.wt, 4)
+        git(self.wt, "branch", "-m", "Release/v2")
+        self.check_open(self.wt, 4)
+
+    def test_open_checkouts(self) -> None:
+        for name in ("main", "scratch", "plain", "rel"):
+            with self.subTest(checkout=name):
+                self.check_open(self.repos[name], 5)
+
+    def test_rebase_keeps_the_wall(self) -> None:
+        rebasing(self.wt)
+        self.check_walled(self.wt, 4)
+
+    def test_slow_subagent_runs(self) -> None:
+        for name in ("wt", "main"):
+            for agent in ("implementer", "general-purpose"):
+                caller = {"agent_id": "a", "agent_type": agent}
+                for tool, tool_input in RUN_SET:
+                    with self.subTest(cwd=name, agent=agent, run=(tool, tool_input)):
+                        self.assertEqual(call(self.repos[name], tool, tool_input, **caller), deny(SUBAGENT_RUN))
+                for tool, tool_input in OPEN_CALLS[2:6]:
+                    with self.subTest(cwd=name, agent=agent, open=(tool, tool_input)):
+                        self.assertEqual(call(self.repos[name], tool, tool_input, **caller), ALLOWED)
+            for agent in ("spec-tester", "spec_tester"):
+                for tool, tool_input in RUN_SET:
+                    with self.subTest(cwd=name, agent=agent, run=(tool, tool_input)):
+                        self.assertEqual(call(self.repos[name], tool, tool_input, agent_id="a", agent_type=agent), ALLOWED)
+
+    def test_main_session_exclusions_stay_open(self) -> None:
+        for tool, tool_input in EXCLUDED:
+            with self.subTest(command=tool_input):
+                self.assertEqual(call(self.wt, tool, tool_input), ALLOWED)
+
+    def test_odd_inputs_never_raise(self) -> None:
+        gone = self.repos["scratch"].parent / "gone"
+        calls = [call(self.wt, "Read", {"file_path": 5}), call(self.wt, "Grep", {"path": "src", "glob": ["x"]}),
+                 call(self.wt, "Bash", {"command": 7}), call(self.wt, "Bash", ["x"]),
+                 decide({"tool_name": "Bash", "tool_input": {"command": "cat x"}}, {}),
+                 call(gone, "Bash", {"command": f"cat {HELD}/test_x.py"})]
+        for result in calls:
+            self.assertEqual(result, ALLOWED)
+        self.assertEqual(decide("x", {}), deny(NOT_OBJECT))
+
+    def test_cli_round_trip(self) -> None:
+        for cwd, tool, tool_input, expected in ((self.wt, "Bash", {"command": "grep -rn make ."}, deny(D8)),
+                                                 (self.wt, "Bash", {"command": f"cat {HELD}/test_x.py"}, deny(READ)),
+                                                 (self.wt, "Bash", {"command": "make acceptance"}, deny(MAIN_RUN)),
+                                                 (self.repos["main"], "Bash", {"command": "make acceptance"}, ALLOWED)):
+            with self.subTest(cwd=cwd.name, tool_input=tool_input):
+                hook = json.dumps({"cwd": str(cwd), "tool_name": tool, "tool_input": tool_input})
+                result = subprocess.run([sys.executable, str(DEVLOOP), "search-wall"], input=hook, capture_output=True,
+                                        text=True, cwd=cwd)
+                self.assertEqual((result.returncode, json.loads(result.stdout)), (0, expected))
+        hook = json.dumps({"cwd": str(self.repos["main"]), "agent_id": "a", "agent_type": "implementer", "tool_name": "Bash",
+                           "tool_input": {"command": "make acceptance"}})
+        result = subprocess.run([sys.executable, str(DEVLOOP), "search-wall"], input=hook, capture_output=True, text=True)
+        self.assertEqual(json.loads(result.stdout), deny(SUBAGENT_RUN))
+
+
+if __name__ == "__main__":
+    unittest.main()
