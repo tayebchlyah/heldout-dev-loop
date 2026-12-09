@@ -14,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from test_devloop import git, put  # noqa: E402  (also sets the core.fsmonitor override)
+from test_search_wall import search_repo  # noqa: E402
 from test_seal import SUITE  # noqa: E402
 from test_seal_hooks import patch  # noqa: E402
 
@@ -55,6 +56,8 @@ class CodexWallTests(unittest.TestCase):
             (tester, "/repo", "apply_patch", {"command": patch("*** Update File: app/main.py")}, True),
         ]:
             with self.subTest(caller=caller.get("agent_type", "main"), cwd=cwd, tool=tool, tool_input=tool_input):
+                if caller is implementer and tool == "Bash":
+                    cwd = cwd.replace("/repo", str(self.repo()), 1)
                 result = self.wall({**caller, "cwd": cwd, "tool_name": tool, "tool_input": tool_input})
                 self.assertEqual(result.returncode, 2 if deny else 0, result.stderr)
                 self.assertEqual(result.stderr.count("\n"), 1 if deny else 0, result.stderr)
@@ -189,10 +192,8 @@ class CodexWallTests(unittest.TestCase):
     def repo(self) -> Path:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        top = Path(tmp.name).resolve() / "repo"
-        put(top / "README.md")
+        top = search_repo(Path(tmp.name).resolve() / "repo")
         put(top / "tests" / "README.md")
-        git(top, "init", "-q")
         return top
 
     def check(self, payload: dict, deny: bool) -> subprocess.CompletedProcess[str]:

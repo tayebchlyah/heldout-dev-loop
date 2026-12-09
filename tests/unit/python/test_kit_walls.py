@@ -24,9 +24,7 @@ class AbsolutePathWallTests(unittest.TestCase):
     def test_absolute_paths_in_a_repo_under_a_source_folder_name(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        repo = Path(tmp.name) / "src" / "repo"
-        put(repo / "README.md")
-        git(repo, "init", "-q")
+        repo = search_repo(Path(tmp.name) / "src" / "repo")
         tops = {str(repo), str(repo.resolve())}  # /var/... and /private/var/... on macOS
         claude = ROOT / "claude/hooks/deny-acceptance-to-subagents.sh"
         codex = ROOT / "codex/hooks/acceptance-wall.sh"

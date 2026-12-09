@@ -1,4 +1,4 @@
-"""The suite walls through the hooks: Claude `deny-acceptance-to-subagents.sh` (main session read, run and search walls, subagent run wall)."""
+"""The suite walls through the hooks: Claude `deny-acceptance-to-subagents.sh` and Codex `acceptance-wall.sh` (main session read, run and search walls, subagent run wall)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from test_suite_wall import (D, MAIN_RUN, READ, READ_SET, RUN_SET, SUBAGENT_RUN,
                              worktree_repo)
 
 CLAUDE_WALL = ("bash", "claude/hooks/deny-acceptance-to-subagents.sh")
+CODEX_WALL = ("sh", "codex/hooks/acceptance-wall.sh")
 OK = (0, "")
 SEARCH_CALLS = [("Grep", {"pattern": "make"}), ("Glob", {"pattern": "**/*.py"}), ("Bash", {"command": "grep -rn make ."})]
 OPEN_CALLS = [("Bash", {"command": c}) for c in ("make test", "make acceptance-report", "cat scripts/acceptance.sh",
@@ -114,6 +115,54 @@ class ClaudeSuiteWallTests(unittest.TestCase):
                                         "tool_input": {"command": f"cat {HELD}/test_x.py"}}, env)
         self.assertEqual(result.returncode, 2)
         self.assertNotIn("search check failed", result.stderr)
+        check(self, rows)
+
+
+class CodexSuiteWallTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.repos = worktree_repo(self.tmp / "repos")
+        self.wt, self.main = self.repos["wt"], self.repos["main"]
+        self.env = {"HOME": str(self.tmp)}
+
+    def rows(self, commands: list[str], cwd: Path, expected: tuple[int, str], caller: dict | None = None,
+             env: dict | None = None) -> list[tuple]:
+        return [(CODEX_WALL, caller or {}, "Bash", {"command": c}, cwd, env or self.env, expected) for c in commands]
+
+    def test_slow_main_session(self) -> None:
+        reads = [f"cat {HELD}/test_x.py", "rg make", "make acceptance", f'git commit -m "fix {HELD}/test_x.py name"']
+        expected = [refusal(READ), refusal(D8), refusal(MAIN_RUN), OK]
+        rows = [row for command, outcome in zip(reads, expected) for row in self.rows([command], self.wt, outcome)]
+        for name in ("main", "rel"):
+            rows += self.rows(reads, self.repos[name], OK)
+        check(self, rows)
+        save_review(self.wt)
+        check(self, self.rows(reads, self.wt, OK))
+
+    def test_slow_codex_subagent_run_wall(self) -> None:
+        run =[tool_input["command"] for tool, tool_input in RUN_SET if tool == "Bash"]
+        rows = []
+        for agent in ("implementer", "task_reviewer"):
+            for name in ("wt", "main"):
+                caller = {"agent_id": "a", "agent_type": agent}
+                rows += self.rows(run, self.repos[name], refusal(SUBAGENT_RUN), caller)
+                rows += self.rows(["make test"], self.repos[name], OK, caller)
+        check(self, rows)
+        tester = {"agent_id": "a", "agent_type": "spec_tester"}
+        for command in run[:2]:
+            result = run_wall(CODEX_WALL, {**tester, "cwd": str(self.wt), "tool_name": "Bash",
+                                           "tool_input": {"command": command}}, self.env)
+            self.assertNotIn(SUBAGENT_RUN, result.stderr)
+
+    def test_fail_closed(self) -> None:
+        implementer = {"agent_id": "a", "agent_type": "implementer"}
+        rows = []
+        for name, cli in {"no-cli": None, "stub-exit": "stub-exit", "stub-text": "stub-text"}.items():
+            repo = search_repo(self.tmp / name, cli=cli)
+            commands = ["cat src/app.py"] + ([] if cli is None else ["grep -rn make ."])
+            rows += self.rows(commands, repo, (2, GUARD), implementer)
         check(self, rows)
 
 

@@ -162,6 +162,9 @@ class CodexSourceHookTests(unittest.TestCase):
         self.check([(bash("cat docs/guide.md"), 2, "source_dirs"),
                     (("apply_patch", add_patch(f"*** Add File: {SUITE}/test_x.py")), 2, "source_dirs"),
                     (("update_plan", {"plan": []}), 0)])
+        scripts = self.top / ".agents" / "skills" / "dev-loop" / "scripts"
+        scripts.parent.mkdir(parents=True)
+        scripts.symlink_to(ROOT / "skill" / "scripts")
         self.check([(bash("cat docs/guide.md"), 0)], caller={"agent_id": "a", "agent_type": "implementer"})
         self.check([(bash("cat docs/guide.md"), 0)], caller={})
 
