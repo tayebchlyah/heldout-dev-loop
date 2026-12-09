@@ -16,8 +16,8 @@ from pathlib import Path
 from merge_check_binding_support import APP_FEATURE, Project
 from merge_check_binding_support import config_text as merge_config
 from merge_check_binding_support import reasons
-from source_dirs_wall_support import (CLAUDE_HOOKS, CODEX_HOOKS, DEFAULT_DIRS, DENY_PATH, REPO_NAME, SEAL,
-                                      SourceWallRepo, bash, claude_only, codex_only, read, write)
+from source_dirs_wall_support import (CLAUDE_HOOKS, CODEX_HOOKS, CODEX_WALL, DEFAULT_DIRS, DENY_PATH, REPO_NAME,
+                                      SEAL, SourceWallRepo, bash, claude_only, codex_only, denies, read, write)
 
 
 class GoRepoTests(SourceWallRepo):
@@ -159,8 +159,16 @@ class BrokenConfigTests(SourceWallRepo):
                            codex_only("update_plan", {"plan": [{"step": "Write tests", "status": "completed"}]})),
                     walled=False)
         for agent in ("implementer", None):
-            self.expect("O7", (read("docs/guide.md"),), walled=False, claude_agent=agent, codex_agent=agent,
-                        deny_path=False)
+            for hook, result in self.hooks(read("docs/guide.md"), claude_agent=agent, codex_agent=agent,
+                                           deny_path=False):
+                with self.subTest(oracle="O7", hook=hook, agent=agent):
+                    detail = f"exit {result.returncode}: {result.stdout[-400:]} {result.stderr[-400:]}"
+                    self.assertNotIn("source_dirs", result.stderr, detail)
+                    if hook == CODEX_WALL and agent is not None and result.returncode == 2:
+                        self.assertIn("Blocked: guard error: search check failed", result.stderr, detail)
+                    else:
+                        self.assertEqual(result.returncode, 0, detail)
+                        self.assertFalse(denies(result), detail)
         self.main_key(raw="[]\n")
         self.expect("O7", (read("docs/guide.md"),), walled=True)
 
