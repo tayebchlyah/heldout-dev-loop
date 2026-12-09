@@ -45,9 +45,24 @@ class SuiteRunTests(unittest.TestCase):
                         f"{D} acceptance", f"{D} acceptance --failed",
                         f"{D} logged --name acceptance-run -- {D} acceptance --failed", "scripts/acceptance.sh",
                         "./scripts/acceptance.sh", "bash scripts/acceptance.sh", "cd scripts && ./acceptance.sh",
-                        "echo x; make acceptance", "CI=1 make acceptance"):
+                        "echo x; make acceptance", "CI=1 make acceptance",
+                        "bash -o pipefail scripts/acceptance.sh", "bash -o pipefail -c scripts/acceptance.sh",
+                        "bash -O extglob scripts/acceptance.sh", "bash --rcfile f scripts/acceptance.sh",
+                        "sh +o noglob scripts/acceptance.sh", "bash --init-file f -c 'make acceptance'",
+                        "env -S scripts/acceptance.sh", "env -S 'scripts/acceptance.sh'",
+                        "env --split-string='CI=1 make acceptance'", "env -u NAME scripts/acceptance.sh",
+                        "env -C dir scripts/acceptance.sh", "env --unset=X --chdir=d scripts/acceptance.sh"):
             with self.subTest(command=command):
                 self.assertTrue(run(self.top, command))
+
+    def test_mapped_argv_wrappers_are_peeled(self) -> None:
+        for name, value, typed in (("make", "make -C e2e test", "make -C e2e test"),
+                                   ("env", "env CI=1 npx playwright test --last-failed", "env CI=1 npx playwright test --last-failed"),
+                                   ("env-bare", "env CI=1 npx playwright test --last-failed", "npx playwright test --last-failed"),
+                                   ("bash", "bash scripts/e2e.sh", "bash scripts/e2e.sh")):
+            with self.subTest(name=name):
+                top = scratch_repo(Path(self.tmp.name).resolve() / name, {"commands": {"acceptance": value}})
+                self.assertTrue(run(top, typed))
 
     def test_other_commands_are_no_run(self) -> None:
         for command in ("make test", "make acceptance-report", f"{D} gate --summary", "cat scripts/acceptance.sh",
