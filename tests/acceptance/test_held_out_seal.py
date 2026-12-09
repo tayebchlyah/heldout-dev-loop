@@ -282,9 +282,9 @@ class SealRepo(unittest.TestCase):
 
 class ControllerWallTests(SealRepo):
     def test_f1_controller_wall_both_harnesses(self) -> None:
-        """O1, O3, O6."""
+        """O1 (as replaced by Held-out Wall Main Session), O3, O6."""
         target = str(self.repo / HELD_OUT / "test_x.py")
-        # O1: Claude main session (no agent_id, no agent_type).
+        # O1: Claude main session (no agent_id, no agent_type), in the main checkout.
         for tool, tool_input in (("Edit", {"file_path": target, "old_string": "a", "new_string": "b"}),
                                  ("Write", {"file_path": target, "content": "x = 1\n"}),
                                  ("NotebookEdit", {"notebook_path": str(self.repo / HELD_OUT / "x.ipynb"),
@@ -294,6 +294,15 @@ class ControllerWallTests(SealRepo):
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         read = self.hook("claude", "deny-acceptance-to-subagents.sh", self.pre_tool("Read", {"file_path": target}))
         self.assertTrue(allowed(read), read.stdout + read.stderr)
+        # O1 as replaced: exit 2 in a walled worktree with no review table.
+        self.install_kit()
+        wt = self.root / "wt"
+        git(self.repo, "worktree", "add", "-q", "-b", "feat/gadget", str(wt))
+        put(wt / HELD_OUT / "test_x.py", "x = 1\n")
+        call = {**self.pre_tool("Read", {"file_path": str(wt / HELD_OUT / "test_x.py")}), "cwd": str(wt)}
+        walled = subprocess.run(["bash", str(CLAUDE_HOOKS / "deny-acceptance-to-subagents.sh")], cwd=wt,
+                                input=json.dumps(call), env=self.env, capture_output=True, text=True)
+        self.assertEqual(walled.returncode, 2, walled.stdout + walled.stderr)
 
         # O3: Codex main session, apply_patch file headers only.
         update = self.hook("codex", "acceptance-wall.sh",
