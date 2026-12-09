@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Tests for the main-session read rule of `search-wall` (`seal.suite_read`, D3)."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_devloop import put
+from test_search_wall import HELD, search_repo
+
+from seal.search import suites  # noqa: E402
+from seal.suite_read import read_denied  # noqa: E402
+
+
+class SuiteReadTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.top = search_repo(self.tmp / "repo")
+        put(self.top / "scripts/acceptance.sh", "#!/bin/sh\n")
+        put(self.top / "docs/plan.md", "# plan\n")
+        self.tops = suites([str(self.top)])
+
+    def call(self, tool: str, tool_input: dict, home: str = "/nonexistent", tops: list | None = None) -> bool:
+        return read_denied(tool, tool_input, str(self.top), home, self.tops if tops is None else tops)
+
+    def bash(self, command: str, home: str = "/nonexistent") -> bool:
+        results = {self.call(tool, {"command": command}, home) for tool in ("Bash", "Monitor")}
+        self.assertEqual(len(results), 1, command)
+        return results.pop()
+
+    def test_read_set_is_denied(self) -> None:
+        for tool, tool_input in (("Read", {"file_path": f"{HELD}/test_x.py"}),
+                                 ("Read", {"file_path": f"{self.top}/{HELD}/test_x.py"}),
+                                 ("Grep", {"pattern": "make", "path": HELD}), ("Glob", {"pattern": f"{HELD}/*.py"})):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assertTrue(self.call(tool, tool_input))
+        for command in (f"cat {HELD}/test_x.py", f"head -5 {HELD}/test_x.py", "cd tests && cat acceptance/test_x.py",
+                        "cat tests/*/test_x.py", f"grep -n make {HELD}/test_x.py", f"python3 {HELD}/test_x.py",
+                        f"cp {HELD}/test_x.py /tmp/x", f"cat {HELD}", "cat tests/{unit,acceptance}/test_x.py",
+                        f"sed -n 1p {HELD}/test_x.py", f"awk 1 {HELD}/test_x.py", f"rg make {HELD}", f"find {HELD}"):
+            with self.subTest(command=command):
+                self.assertTrue(self.bash(command))
+        self.assertTrue(self.bash(f"less ~/repo/{HELD}/test_x.py", home=str(self.tmp)))
+
+    def test_other_text_is_no_read(self) -> None:
+        for command in (f'git commit -m "fix {HELD}/test_x.py name"', f"echo {HELD}", f"grep -n {HELD}/ docs/plan.md",
+                        "cat src/app.py", "cat scripts/acceptance.sh", f"cat {HELD}/new_test.py",
+                        f"sed 's|{HELD}|x|' docs/plan.md", f"python3 -c 'open(\"{HELD}/test_x.py\")'",
+                        f"cat $D/{HELD}/test_x.py", "cat 'x"):
+            with self.subTest(command=command):
+                self.assertFalse(self.bash(command))
+        for tool, tool_input in (("Grep", {"pattern": f"{HELD}/", "path": "docs/plan.md"}),
+                                 ("Read", {"file_path": "src/app.py"}), ("Glob", {"pattern": "**/*.py"})):
+            with self.subTest(tool=tool):
+                self.assertFalse(self.call(tool, tool_input))
+
+    def test_exclusion_forms_are_no_read(self) -> None:
+        for command in (f"find . -path ./{HELD} -prune -o -name '*.py' -print", f"find . -not -path '*/{HELD}/*' -name '*.py'",
+                        f"rg -g '!{HELD}/**' make", "grep -rn --exclude-dir=acceptance make .",
+                        f"git grep make -- . ':!{HELD}'"):
+            with self.subTest(command=command):
+                self.assertFalse(self.bash(command))
+
+    def test_python_script_argv_is_no_read(self) -> None:
+        devloop = "python3 .agents/skills/dev-loop/scripts/devloop.py"
+        for command, expected in ((f"{devloop} decide --kind discovery --what {HELD}/test_x.py --why x --evidence y", False),
+                                  (f"python3 -m pytest {HELD}/test_x.py", False), (f"python3 -I {HELD}/test_x.py", True)):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command), expected)
+
+    def test_second_top(self) -> None:
+        other = self.tmp / "other"
+        other.mkdir()
+        tops = suites([str(other), str(self.top)])
+        self.assertTrue(read_denied("Read", {"file_path": f"{self.top}/{HELD}/test_x.py"}, str(other), "/nonexistent", tops))
+
+    def test_bad_field_types(self) -> None:
+        for tool, tool_input in (("Read", {"file_path": 5}), ("Grep", {"path": ["x"], "glob": 3}),
+                                 ("Glob", {"pattern": None}), ("Bash", {"command": 7})):
+            with self.subTest(tool=tool):
+                self.assertFalse(self.call(tool, tool_input))
+
+
+if __name__ == "__main__":
+    unittest.main()
