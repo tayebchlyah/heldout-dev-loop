@@ -528,13 +528,10 @@ def find_denied(args: list[str], folder: str, home: str, tops: list[tuple[str, s
     return False
 
 
-def bash_denied(command: str, folder: str, tops: list[tuple[str, str]], home: str) -> bool:
-    try:
-        tokens = shell_tokens(strip_heredocs(command))
-    except ValueError:
-        return bool(SEARCH_WORD.search(command))
+def walk(command: str, folder: str, home: str) -> list[tuple[list[str], str]]:
     scopes: list[str] = []
-    for item in simple_commands(tokens):
+    found: list[tuple[list[str], str]] = []
+    for item in simple_commands(shell_tokens(strip_heredocs(command))):
         if item == "(":
             scopes.append(folder)
             continue
@@ -555,10 +552,22 @@ def bash_denied(command: str, folder: str, tops: list[tuple[str, str]], home: st
                 folder = UNKNOWN_DIR
             else:
                 folder = move(folder, target, home)
-        elif ((name in ("grep", "egrep", "fgrep", "rgrep") and grep_denied(name, args, folder, home, tops))
-              or (name == "rg" and rg_denied(args, folder, home, tops))
-              or (name == "git" and git_grep_denied(args, folder, home, tops))
-              or (name == "find" and find_denied(args, folder, home, tops))):
+        else:
+            found.append((words, folder))
+    return found
+
+
+def bash_denied(command: str, folder: str, tops: list[tuple[str, str]], home: str) -> bool:
+    try:
+        commands = walk(command, folder, home)
+    except ValueError:
+        return bool(SEARCH_WORD.search(command))
+    for words, where in commands:
+        name, args = posixpath.basename(words[0]), words[1:]
+        if ((name in ("grep", "egrep", "fgrep", "rgrep") and grep_denied(name, args, where, home, tops))
+              or (name == "rg" and rg_denied(args, where, home, tops))
+              or (name == "git" and git_grep_denied(args, where, home, tops))
+              or (name == "find" and find_denied(args, where, home, tops))):
             return True
     return False
 
