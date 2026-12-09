@@ -203,5 +203,27 @@ class SuiteWallTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), deny(SUBAGENT_RUN))
 
 
+class SuiteWallTextTests(unittest.TestCase):
+    def text(self, path: str) -> str:
+        return (ROOT / path).read_text(encoding="utf-8")
+
+    def test_texts_name_the_main_session_wall(self) -> None:
+        self.assertIn("Only the controller runs the held-out suite (`scripts/devloop.py acceptance`, `commands.acceptance`), "
+                      "after the first review table. A brief never grants it; a hook denies it to every subagent but "
+                      "`spec-tester`.", self.text("skill/SKILL.md"))
+        self.assertNotIn("reads stay open", self.text("skill/references/claude.md"))
+        for path in ("skill/references/claude.md", "skill/references/codex.md", "reference/cli/search-wall.md"):
+            for phrase in ("main session", "review table", "review-save"):
+                with self.subTest(path=path, phrase=phrase):
+                    self.assertIn(phrase, self.text(path))
+        row = next(line for line in self.text("reference/kit.md").splitlines() if line.startswith("| `.dev-loop/hooks/claude/`"))
+        walls = self.text("README.md").split("### The walls")[1].split("###")[0]
+        for phrase in ("main session", "review table"):
+            self.assertIn(phrase, row)
+            self.assertIn(phrase, walls)
+        for path in ("skill/SKILL.md", "reference/kit.md"):
+            self.assertLessEqual(len((ROOT / path).read_bytes()), 40000, path)
+
+
 if __name__ == "__main__":
     unittest.main()
