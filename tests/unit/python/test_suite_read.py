@@ -46,6 +46,20 @@ class SuiteReadTests(unittest.TestCase):
                 self.assertTrue(self.bash(command))
         self.assertTrue(self.bash(f"less ~/repo/{HELD}/test_x.py", home=str(self.tmp)))
 
+    def test_open_gaps_fail_closed(self) -> None:
+        many = "{,}" * 9
+        for command in (f"cat {HELD}/{many}test_x.py", f'cd "$(git rev-parse --show-toplevel)" && cat {HELD}/test_x.py',
+                        f"cat $PWD/{HELD}/test_x.py", f"cat ${{PWD}}/{HELD}/test_x.py", f"cd tests && cat $PWD/acceptance/test_x.py"):
+            with self.subTest(command=command):
+                self.assertTrue(self.bash(command))
+        for var in ("$HOME", "${HOME}"):
+            with self.subTest(var=var):
+                self.assertTrue(self.bash(f"cat {var}/repo/{HELD}/test_x.py", home=str(self.tmp)))
+        for command in (f"cat $PWDX/{HELD}/test_x.py", f"cat $HOMEDIR/repo/{HELD}/test_x.py", f"cat `pwd`/{HELD}/test_x.py",
+                        f'cd "$(git rev-parse --show-toplevel)" && cat src/app.py'):
+            with self.subTest(command=command):
+                self.assertFalse(self.bash(command, home=str(self.tmp)))
+
     def test_other_text_is_no_read(self) -> None:
         for command in (f'git commit -m "fix {HELD}/test_x.py name"', f"echo {HELD}", f"grep -n {HELD}/ docs/plan.md",
                         "cat src/app.py", "cat scripts/acceptance.sh", f"cat {HELD}/new_test.py",
@@ -67,8 +81,10 @@ class SuiteReadTests(unittest.TestCase):
 
     def test_python_script_argv_is_no_read(self) -> None:
         devloop = "python3 .agents/skills/dev-loop/scripts/devloop.py"
-        for command, expected in ((f"{devloop} decide --kind discovery --what {HELD}/test_x.py --why x --evidence y", False),
-                                  (f"python3 -m pytest {HELD}/test_x.py", False), (f"python3 -I {HELD}/test_x.py", True)):
+        for command, expected in ((f'{devloop} decide --kind discovery --what "{HELD}/test_x.py is slow" --why x --evidence y', False),
+                                  (f"python3 -c 'print(1)'", False), (f"python3 -m {HELD}", False),
+                                  (f"python3 -m pytest {HELD}/test_x.py", True), (f"python3 run.py {HELD}/test_x.py", True),
+                                  (f"python3 -I {HELD}/test_x.py", True)):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command), expected)
 
