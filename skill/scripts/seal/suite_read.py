@@ -10,7 +10,6 @@ import re
 from seal.search import (GREP_FLAGS, GREP_LONG, PATTERN_GIVEN, RG_FLAGS, RG_LONG, UNKNOWN_DIR, WILD, absolute, braces,
                          inside, norm, parse_options, walk)
 
-READ_COMMANDS = ("cat", "head", "tail", "less", "more", "sed", "awk", "grep", "rg", "find", "bat", "cp", "python", "python3")
 NO_OPTIONS = frozenset()
 
 
@@ -70,8 +69,8 @@ def operands(name: str, args: list[str]) -> list[str]:
         options, found, _ = parse_options(args, "fvF", (), NO_OPTIONS)
         return found if any(option == "-f" for option, _ in options) else found[1:]
     if name in ("python", "python3"):
-        _, found, _ = parse_options(args, "cmWX", (), NO_OPTIONS)
-        return found
+        options, found, _ = parse_options(args, "cmWX", (), NO_OPTIONS)
+        return [value for option, value in options if option == "-m" and value] + found
     if name == "find":
         roots = []
         for arg in args:
@@ -87,6 +86,23 @@ def operands(name: str, args: list[str]) -> list[str]:
     return [arg for arg in args if not arg.startswith("-")]
 
 
+def dotted(word: str) -> list[str]:
+    parts = word.split(".")
+    return [path for k in range(1, len(parts) + 1) for path in ("/".join(parts[:k]), "/".join(parts[:k]) + ".py")]
+
+
+def read_command(words: list[str], folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+    if folder != UNKNOWN_DIR and any(inside(norm(folder), suite) for _, suite in tops):
+        return True
+    name = posixpath.basename(words[0])
+    if name in ("echo", "printf"):
+        return False
+    found = [words[0]] + operands(name, words[1:])
+    if name in ("python", "python3") and "-m" in words[1:]:
+        found += [path for word in found for path in dotted(word)]
+    return any(hit(word, folder, home, tops) for word in found)
+
+
 def read_denied(tool: str, tool_input: dict, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
     """True when the call reads a file or folder of a held-out suite: a path field or a read command operand."""
     if tool in ("Bash", "Monitor"):
@@ -96,8 +112,7 @@ def read_denied(tool: str, tool_input: dict, folder: str, home: str, tops: list[
         try:
             commands = walk(command, folder, home)
         except ValueError:
-            return False
-        return any(hit(word, where, home, tops) for words, where in commands
-                   if posixpath.basename(words[0]) in READ_COMMANDS
-                   for word in operands(posixpath.basename(words[0]), words[1:]))
+            lowered = command.lower()
+            return any(suite.lower() in lowered or posixpath.relpath(suite, top).lower() in lowered for top, suite in tops)
+        return any(read_command(words, where, home, tops) for words, where in commands)
     return any(hit(word, folder, home, tops) for word in tool_words(tool, tool_input, folder))

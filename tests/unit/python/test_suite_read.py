@@ -46,6 +46,21 @@ class SuiteReadTests(unittest.TestCase):
                 self.assertTrue(self.bash(command))
         self.assertTrue(self.bash(f"less ~/repo/{HELD}/test_x.py", home=str(self.tmp)))
 
+    def test_any_command_word_is_a_read_operand(self) -> None:
+        for command in (f"cd {HELD} && python3 -m unittest test_x", f"cd {HELD} && python3 -m unittest",
+                        "python3 -m unittest tests.acceptance.test_x", f"wc -l {HELD}/test_x.py", f"nl {HELD}/test_x.py",
+                        f"tac {HELD}/test_x.py", f"diff {HELD}/test_x.py /dev/null", f"tar cf - {HELD}",
+                        f"timeout 5 cat {HELD}/test_x.py", f"command cat {HELD}/test_x.py", f"ls {HELD}",
+                        f"git diff origin/main -- {HELD}", f"cd {HELD} && echo hi"):
+            with self.subTest(command=command):
+                self.assertTrue(self.bash(command))
+
+    def test_unreadable_command_with_a_suite_path_is_a_read(self) -> None:
+        for command, expected in ((f'cat {HELD}/test_x.py\necho "', True), (f'echo "\ncat {self.top}/{HELD}/x', True),
+                                  ('cat src/app.py\necho "', False)):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command), expected)
+
     def test_open_gaps_fail_closed(self) -> None:
         many = "{,}" * 9
         for command in (f"cat {HELD}/{many}test_x.py", f'cd "$(git rev-parse --show-toplevel)" && cat {HELD}/test_x.py',
@@ -82,7 +97,7 @@ class SuiteReadTests(unittest.TestCase):
     def test_python_script_argv_is_no_read(self) -> None:
         devloop = "python3 .agents/skills/dev-loop/scripts/devloop.py"
         for command, expected in ((f'{devloop} decide --kind discovery --what "{HELD}/test_x.py is slow" --why x --evidence y', False),
-                                  (f"python3 -c 'print(1)'", False), (f"python3 -m {HELD}", False),
+                                  (f"python3 -c 'print(1)'", False), (f"python3 -m {HELD}", True),
                                   (f"python3 -m pytest {HELD}/test_x.py", True), (f"python3 run.py {HELD}/test_x.py", True),
                                   (f"python3 -I {HELD}/test_x.py", True)):
             with self.subTest(command=command):
