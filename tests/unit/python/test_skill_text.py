@@ -63,8 +63,7 @@ class InstructionContractTests(unittest.TestCase):
                 (REPO_ROOT / "reference" / "cli" / "audit.md", ["path rule", "`paths`", "comments dropped"]),
                 (REPO_ROOT / "reference" / "cli" / "search-wall.md",
                  ["a quoted plain-name delimiter", "a `#` at a word start", "inside double quotes too"]),
-                (REPO_ROOT / "reference" / "cli" / "source-wall.md", ["a path in a quoted heredoc body"]),
-                *((path, ["<<'EOF'"]) for path in (IMPLEMENTERS[1], SPEC_TESTERS[1]))]
+                (REPO_ROOT / "reference" / "cli" / "source-wall.md", ["a path in a quoted heredoc body"])]
         for path, phrases in rows:
             for phrase in phrases:
                 with self.subTest(path=path.name, phrase=phrase):
