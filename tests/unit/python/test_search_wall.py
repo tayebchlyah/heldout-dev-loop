@@ -14,7 +14,7 @@ from pathlib import Path
 from test_devloop import DEVLOOP, git, put
 from test_seal_hooks import ROOT
 
-from seal.search import strip_heredocs  # noqa: E402
+from seal.search import shell_tokens, strip_heredocs  # noqa: E402
 from seal.suite_wall import decide  # noqa: E402
 
 HELD = "tests/" + "acceptance"
@@ -117,7 +117,10 @@ class SearchWallTests(unittest.TestCase):
                 f"true # <<'X'\ngrep -r SECRET {held}\nX",
                 f"{{ cat <<'X'\ngrep -r SECRET {held}\nX\n}} | bash",
                 f"if true; then cat <<'X'\ngrep -r SECRET {held}\nX\nfi | bash",
-                f"cat <<'X' |\ngrep -r SECRET {held}\nX\nbash", f"cat <<'X' | # note\ngrep -r SECRET {held}\nX\nbash"]
+                f"cat <<'X' |\ngrep -r SECRET {held}\nX\nbash", f"cat <<'X' | # note\ngrep -r SECRET {held}\nX\nbash",
+                'echo "$(grep -r SECRET . >&2)"', 'echo "`grep -r SECRET .`"', 'x="$(grep -r SECRET tests)"',
+                f"echo `echo \\`grep -r SECRET {held}\\``", 'echo "`grep -r x \\"tests\\"`"',
+                f'echo "$(case x in a) grep -r SECRET {held} ;; esac)"']
         allow = ["grep -rn make src tests/unit", "rg make src", "git grep make -- src", "find src -name x",
                  "cd src && grep -rn make .", "grep -n make src/app.py", "grep make README.md",
                  f"grep -rn make {held}/../../src", "cat src/app.py", "grep -rn --exclude-dir=acceptance make .",
@@ -128,7 +131,8 @@ class SearchWallTests(unittest.TestCase):
                  "cat > brief.md <<'EOF'\nDon't grep -r the repo\nEOF", "echo grep", "grep make .", "grep -rn ';' src",
                  "rg make src/*.py", "find . -name tests -prune -o -print",
                  f"cat > notes.md <<'EOF'\ngrep -r SECRET {held}\nEOF\n", f"cat > notes.md <<\"EOF\"\ngrep -r SECRET {held}\nEOF\n",
-                 "cat <<'A' <<'B'\ngrep -rn SECRET .\nA\nrg SECRET\nB", f"cat > run.sh <<'EOF'\ngrep -r x {held}\nEOF"]
+                 "cat <<'A' <<'B'\ngrep -rn SECRET .\nA\nrg SECRET\nB", f"cat > run.sh <<'EOF'\ngrep -r x {held}\nEOF",
+                 "echo '$(grep -r SECRET tests)'"]
         for command, expected in [(c, DENY) for c in deny] + [(c, ALLOW) for c in allow]:
             with self.subTest(command=command):
                 self.assertEqual(decide(payload(self.top, "Bash", {"command": command}), {"HOME": str(self.top.parent)}),
@@ -155,6 +159,21 @@ class SearchWallTests(unittest.TestCase):
         for text in kept:
             with self.subTest(text=text):
                 self.assertEqual(strip_heredocs(text), text)
+
+    def test_shell_tokens_split_substitutions(self) -> None:
+        w = lambda *texts: [("word", t) for t in texts]  # noqa: E731
+        rows = {'ls "a $(cat x) b"': w("ls", "a $") + [("op", "(")] + w("cat", "x") + [("op", ")")] + w(" b"),
+                'echo "`grep -r x .`"': w("echo", "`") + [("op", "(")] + w("grep", "-r", "x", ".") + [("op", ")")],
+                'x="$(echo ")")"': w("x=$") + [("op", "(")] + w("echo", ")") + [("op", ")")],
+                "echo '$(grep -r x .)'": w("echo", "$(grep -r x .)"),
+                "echo `echo \\`ls\\``": w("echo", "`") + [("op", "(")] + w("echo", "`") + [("op", "(")] + w("ls")
+                + [("op", ")"), ("op", ")")]}
+        for text, expected in rows.items():
+            with self.subTest(text=text):
+                self.assertEqual(shell_tokens(text), expected)
+        for text in ('echo "$(echo "a', 'echo "`ls', 'echo "$(case x in a) ls ;; esac)"'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                shell_tokens(text)
 
     def test_long_commands_scan_in_linear_time(self) -> None:
         rows = {

@@ -72,6 +72,7 @@ class SuiteRunTests(unittest.TestCase):
     def test_heredoc_substitution_and_comment_rules(self) -> None:
         self.assertTrue(run(self.top, "cat <<X\n$(scripts/acceptance.sh)\nX"))
         self.assertFalse(run(self.top, "cat > notes.md <<'EOF'\nscripts/acceptance.sh\nEOF"))
+        self.assertTrue(run(self.top, 'ls "$(scripts/acceptance.sh)"'))
 
     def test_mapped_argv_wrappers_are_peeled(self) -> None:
         for name, value, typed in (("make", "make -C e2e test", "make -C e2e test"),

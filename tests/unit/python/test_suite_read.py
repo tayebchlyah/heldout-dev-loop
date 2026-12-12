@@ -64,6 +64,8 @@ class SuiteReadTests(unittest.TestCase):
     def test_heredoc_substitution_and_comment_rules(self) -> None:
         self.assertTrue(self.bash(f"cat <<X\n$(cat {HELD}/test_x.py)\nX"))
         self.assertFalse(self.bash(f"cat > notes.md <<'EOF'\ncat {HELD}/test_x.py\nEOF"))
+        self.assertTrue(self.bash(f'ls "$(cat {HELD}/test_x.py)"'))
+        self.assertTrue(self.bash(f'ls "`cat {HELD}/test_x.py`"'))
 
     def test_open_gaps_fail_closed(self) -> None:
         many = "{,}" * 9
