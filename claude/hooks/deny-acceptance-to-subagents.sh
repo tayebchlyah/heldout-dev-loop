@@ -7,8 +7,8 @@
 # devloop.py search-wall: no read, search or run of the suite until the first Stage 6 review table of
 # review-save. A release/ branch and the main checkout stay open.
 # Subagent run rule: every subagent but spec-tester, in every checkout, cannot run the suite.
-# The CLI is the main checkout copy (first entry of git worktree list of cwd, else of $CLAUDE_PROJECT_DIR),
-# never the branch copy. Fail closed: no CLI, a CLI error or a bad answer blocks the call.
+# The CLI is the main checkout copy (first entry of git worktree list of cwd, else of $CLAUDE_PROJECT_DIR;
+# a bare first entry: the first worktree on branch main), never the branch copy. Fail closed: no CLI, a CLI error or a bad answer blocks the call.
 # Written gaps: read commands search-wall does not list, input redirection, wrappers for reads, an early
 # review-save, a path into a walled worktree from a cwd outside it, a branch edit of this script in a
 # session started in the worktree (seal-check reports kit-changed).
@@ -103,7 +103,7 @@ main_cli() {
   local dir main
   for dir in "$(printf '%s' "$1" | jq -r '.cwd // empty')" "$CLAUDE_PROJECT_DIR"; do
     [ -n "$dir" ] || continue
-    main=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk 'NR == 1 { p = substr($0, 10) } /^bare$/ { p = "" } /^$/ { exit } END { print p }')
+    main=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk 'NR == 1 { first = substr($0, 10) } /^worktree / { p = substr($0, 10); b = "" } /^bare$/ { bare = 1 } /^branch / { b = substr($0, 8) } /^$/ { if (!bare) exit; if (b == "refs/heads/main") { print p; exit } } END { if (!bare) print first }')
     [ -n "$main" ] && [ -f "$main/.agents/skills/dev-loop/scripts/devloop.py" ] && { printf '%s' "$main/.agents/skills/dev-loop/scripts/devloop.py"; return; }
   done
 }
@@ -129,7 +129,11 @@ walled() {
 search_wall() {
   local cli out
   cli=$(main_cli "$1")
-  [ -n "$cli" ] || fail "search check failed"
+  if [ -z "$cli" ]; then
+    git -C "$(printf '%s' "$1" | jq -r '.cwd // empty')" worktree list --porcelain 2>/dev/null | grep -qx bare \
+      && fail "search check failed: no worktree of main holds the kit"
+    fail "search check failed"
+  fi
   out=$(printf '%s' "$1" | python3 "$cli" search-wall 2>/dev/null) || fail "search check failed"
   printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "search check failed"
   [ "$(printf '%s' "$out" | jq -r '.deny')" = true ] || return 0
