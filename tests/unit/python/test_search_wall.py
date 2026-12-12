@@ -125,7 +125,23 @@ class SearchWallTests(unittest.TestCase):
                 "echo $((echo '))' ) ) #' <<true\ngrep -rn SECRET .\ntrue\n#'\n",
                 f"true #'\ngrep -r SECRET {held}\n#'", f"echo $(date)#; grep -r SECRET {held}",
                 f"echo `date`#; grep -r SECRET {held}", f"echo ${{x:- #$(grep -r SECRET {held})}}",
-                f"(true)#'\ngrep -r SECRET {held}\n#'"]
+                f"(true)#'\ngrep -r SECRET {held}\n#'",
+                *[f"{w} <<'X'\ngrep -r SECRET {held}\nX" for w in ("csh", '"$SHELL"', "f", "exec 3", "python3 -")],
+                f"cat <<'X' | /bin/[b]ash\ngrep -r SECRET {held}\nX",
+                f"cat <<'X' | while read -r l; do eval \"$l\"; done\ngrep -r SECRET {held}\nX",
+                f"cat <<'X' | {{\ngrep -r SECRET {held}\nX\n}}", f"cat <<'X' |\\\ngrep -r SECRET {held}\nX\nbash",
+                f"cat <<'X' # note\ngrep -r SECRET {held}\nX", f"sh -s a\\; cat <<'X'\ngrep -r SECRET {held}\nX",
+                f"sh -s \"a; cat \" <<'X'\ngrep -r SECRET {held}\nX",
+                "f() ( bash )\nf <<'EOF'\ngrep -r x tests\nEOF\n", "cat() ( bash )\ncat <<'EOF'\ngrep -r x tests\nEOF\n",
+                "cat <<'X' \\ #'\n'; grep -r x tests; echo '\nX\n' #'\nX\n",
+                "cat <<'X' \\;#'\n'; grep -r x tests; echo '\nX\n' #'\nX\n",
+                "cat <<'X' a\\\n#'\n'; grep -r x tests; echo '\nX\n' #'\nX\n",
+                "cat <<EOF\nit's\nEOF\ngrep -r x tests # '\n", "cat <<-'EOF'\n\tit's\n\tEOF\ngrep -r x tests # '\n",
+                "echo \"$(cat <<'EOF'\n)\nEOF\ngrep -r x tests\n)\"\n",
+                f'cd src && grep -r "$(echo foo)" ../{held}', f'grep -r "$(echo foo)" {held}', 'echo "$(grep -r SECRET . >&2)"',
+                f"echo \"$(echo ${{x:-)}} ; grep -r x tests)\"\n", f"echo ${{x:-$(echo }}) #}}; grep -r x tests\n",
+                "echo \"$(echo $'\\'' ; grep -r x tests)\" # ')\"\n", "shopt -s extglob\necho @(#x|y); grep -r x tests\n",
+                "echo " + '"$(' * 2000 + "grep -r x tests" + ')"' * 2000]
         allow = ["grep -rn make src tests/unit", "rg make src", "git grep make -- src", "find src -name x",
                  "cd src && grep -rn make .", "grep -n make src/app.py", "grep make README.md",
                  f"grep -rn make {held}/../../src", "cat src/app.py", "grep -rn --exclude-dir=acceptance make .",
@@ -140,16 +156,18 @@ class SearchWallTests(unittest.TestCase):
                  "echo '$(grep -r SECRET tests)'", f"echo a#b'\ngrep -r SECRET {held}\n'", "echo ${#x}; echo $#",
                  "echo $(date)#; ls"]
         for command, expected in [(c, DENY) for c in deny] + [(c, ALLOW) for c in allow]:
-            with self.subTest(command=command):
+            with self.subTest(command=command[:80]):
                 self.assertEqual(decide(payload(self.top, "Bash", {"command": command}), {"HOME": str(self.top.parent)}),
                                  expected)
 
     def test_strip_heredocs_allowlist(self) -> None:
-        stripped = {"cat > notes.md <<'EOF'\ngrep -r x .\nEOF\n": "cat > notes.md <<'EOF'\n",
-                    'cat > n.md <<"EOF"\nx\nEOF': 'cat > n.md <<"EOF"\n',
-                    "cat <<'A' <<'B'\nx\nA\ny\nB": "cat <<'A' <<'B'\n",
-                    "cat <<'X'\n\tX\nx\nX\nls": "cat <<'X'\nls",
-                    "cat > run.sh <<'EOF'\nx\nEOF": "cat > run.sh <<'EOF'\n"}
+        stripped = {"cat > notes.md <<'EOF'\ngrep -r x .\nEOF\n": "cat > notes.md \n",
+                    'cat > n.md <<"EOF"\nx\nEOF': "cat > n.md \n",
+                    "cat <<'A' <<'B'\nx\nA\ny\nB": "cat  \n",
+                    "cat <<'X'\n\tX\nx\nX\nls": "cat \nls",
+                    "cat > run.sh <<'EOF'\nx\nEOF": "cat > run.sh \n",
+                    "mkdir -p d && cat > d/f <<'EOF'\nx\nEOF": "mkdir -p d && cat > d/f \n",
+                    "cat <<'EOF' > f\nx\nEOF": "cat  > f\n"}
         kept = ["cat <<EOF\nx\nEOF", "cat <<-'EOF'\n\tx\n\tEOF", "cat <<\\EOF\nx\nEOF", 'cat <<E"OF"\nx\nEOF',
                 "cat <<'a b'\nx\na b", "cat <<2\nx\n2", "cat <<'X'\nX \nX", "cat <<'X'\nx\\\nX", "cat <<'X'\nx",
                 "x=$(cat <<'X'\nx\nX\n)", "(cat <<'X'\nx\nX\n)", "cat <<'X' $(\nx\n)\nX", "cat <<'X' <(x)\nx\nX",
@@ -158,7 +176,14 @@ class SearchWallTests(unittest.TestCase):
                 "cat <<'X' | bash\nx\nX", "cat <<'X' | b''ash\nx\nX", "cat <<'X' | ba\\sh\nx\nX",
                 "true # <<'X'\nx\nX", "(true)# <<'X'\nx\nX", 'echo "<<\'X\'"\nx\nX', "cat <<<'X'\nx\nX",
                 "{ cat <<'X'\nx\nX\n} | bash", "if true; then cat <<'X'\nx\nX\nfi | bash",
-                "cat <<'X' |\nx\nX\nbash", "cat <<'X' | # c\nx\nX\nbash"]
+                "cat <<'X' |\nx\nX\nbash", "cat <<'X' | # c\nx\nX\nbash",
+                *[f"{w} <<'X'\nx\nX" for w in ("csh", '"$SHELL"', "f", "exec 3", "python3 -")],
+                "cat <<'X' | /bin/[b]ash\nx\nX", "cat <<'X' | while read -r l; do eval \"$l\"; done\nx\nX",
+                "cat <<'X' | {\nx\nX\n}", "cat <<'X' |\\\nx\nX\nbash", "cat <<'X' # note\nx\nX",
+                "sh -s a\\; cat <<'X'\nx\nX", "sh -s \"a; cat \" <<'X'\nx\nX", "f() ( bash )\nf <<'X'\nx\nX",
+                "cat() ( bash )\ncat <<'X'\nx\nX", "function cat { bash; }\ncat <<'X'\nx\nX", "alias cat=bash\ncat <<'X'\nx\nX",
+                "cat <<'X' \\ #'\n'; ls; echo '\nX\n' #'\nX\n", "cat <<'X' \\;#'\n'; ls; echo '\nX\n' #'\nX\n",
+                "cat <<'X' a\\\n#'\n'; ls; echo '\nX\n' #'\nX\n"]
         for text, expected in stripped.items():
             with self.subTest(text=text):
                 self.assertEqual(strip_heredocs(text), expected)
@@ -166,28 +191,33 @@ class SearchWallTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(strip_heredocs(text), text)
 
-    def test_shell_tokens_split_substitutions(self) -> None:
+    def test_shell_tokens(self) -> None:
         w = lambda *texts: [("word", t) for t in texts]  # noqa: E731
-        rows = {'ls "a $(cat x) b"': w("ls", "a $") + [("op", "(")] + w("cat", "x") + [("op", ")")] + w(" b"),
-                'echo "`grep -r x .`"': w("echo", "`") + [("op", "(")] + w("grep", "-r", "x", ".") + [("op", ")")],
-                'x="$(echo ")")"': w("x=$") + [("op", "(")] + w("echo", ")") + [("op", ")")],
+        group = lambda *texts: [("op", "(")] + w(*texts) + [("op", ")")]  # noqa: E731
+        semi, pipe = [("op", ";")], [("op", "|")]
+        rows = {'ls "a $(cat x) b"': group("cat", "x") + semi + w("ls", "a $ b"),
+                'echo "`grep -r x .`"': group("grep", "-r", "x", ".") + semi + w("echo", "`"),
+                'x="$(echo ")")"': group("echo", ")") + semi + w("x=$"),
                 "echo '$(grep -r x .)'": w("echo", "$(grep -r x .)"),
-                "echo `echo \\`ls\\``": w("echo", "`") + [("op", "(")] + w("echo", "`") + [("op", "(")] + w("ls")
-                + [("op", ")"), ("op", ")")]}
+                "echo `echo \\`ls\\``": [("op", "(")] + group("ls") + semi + w("echo", "`") + [("op", ")")] + semi
+                + w("echo", "`"),
+                'grep -r "$(echo foo)" ../t': group("echo", "foo") + semi + w("grep", "-r", "$", "../t"),
+                "x=$(rg make)": group("rg", "make") + semi + w("x=$"),
+                "echo $(a) $(b)": group("a") + semi + group("b") + semi + w("echo", "$", "$"),
+                'true | cd src "$(x)"': w("true") + pipe + group("x") + pipe + w("cd", "src", "$"),
+                "x |& echo $(a) $(b)": w("x") + [("op", "|&")] + group("a") + [("op", "|&")] + group("b") + [("op", "|&")]
+                + w("echo", "$", "$"),
+                "true #'\nls\n#'": w("true") + semi + w("ls") + semi, "#x\nls;#y": semi + w("ls") + semi,
+                "echo a#b ${#x} $#": w("echo", "a#b", "${#x}", "$#"), "cat <<<x": w("cat") + [("op", "<<<")] + w("x")}
+        errors = ['echo "$(echo "a', 'echo "`ls', 'echo "$(case x in a) ls ;; esac)"', "echo $(date)#; ls", "echo `date`#; ls",
+                  "(true)#'\nls\n#'", "echo ${x:- #y}", "echo $[1 #]", "(( 1 #x ))", "cat <<'X'\nx\nX", "cat <<-EOF\nx\nEOF",
+                  'echo "$(echo ${x:-)}"', "echo $[(1)]", "echo ${x:-$(echo }) #}", "echo $'a'", "echo @(#x)", "echo +(#x)",
+                  "echo " + '"$(' * 2000 + "ls" + ')"' * 2000]
         for text, expected in rows.items():
             with self.subTest(text=text):
                 self.assertEqual(shell_tokens(text), expected)
-        for text in ('echo "$(echo "a', 'echo "`ls', 'echo "$(case x in a) ls ;; esac)"'):
-            with self.subTest(text=text), self.assertRaises(ValueError):
-                shell_tokens(text)
-
-    def test_shell_tokens_comments(self) -> None:
-        self.assertEqual(shell_tokens("true #'\nls\n#'"), [("word", "true"), ("op", ";"), ("word", "ls"), ("op", ";")])
-        self.assertEqual(shell_tokens("#x\nls;#y"), [("op", ";"), ("word", "ls"), ("op", ";")])
-        self.assertEqual(shell_tokens("echo a#b ${#x} $#"), [("word", w) for w in ("echo", "a#b", "${#x}", "$#")])
-        for text in ("echo $(date)#; ls", "echo `date`#; ls", "(true)#'\nls\n#'", "echo ${x:- #y}", "echo $[1 #]",
-                     "(( 1 #x ))"):
-            with self.subTest(text=text), self.assertRaises(ValueError):
+        for text in errors:
+            with self.subTest(text=text[:60]), self.assertRaises(ValueError):
                 shell_tokens(text)
 
     def test_long_commands_scan_in_linear_time(self) -> None:
