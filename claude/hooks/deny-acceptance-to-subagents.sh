@@ -5,13 +5,17 @@
 # Main session read, search and run rule (#421): in a walled worktree (a linked worktree on a branch with a /
 # whose first segment is not release, dev-loop.json at its top) Read, Grep, Glob, Bash and Monitor go to
 # devloop.py search-wall: no read, search or run of the suite until the first Stage 6 review table of
-# review-save. A release/ branch and the main checkout stay open.
+# review-save. A release/ branch and the main checkout stay open. Read: every word of every command in a
+# simple command is an operand but options, non-path positions and echo/printf words. Run: no word position.
 # Subagent run rule: every subagent but spec-tester, in every checkout, cannot run the suite.
 # The CLI is the main checkout copy (first entry of git worktree list of cwd, else of $CLAUDE_PROJECT_DIR;
-# a bare first entry: the first worktree on branch main), never the branch copy. Fail closed: no CLI, a CLI error or a bad answer blocks the call.
-# Written gaps: read commands search-wall does not list, input redirection, wrappers for reads, an early
-# review-save, a path into a walled worktree from a cwd outside it, a branch edit of this script in a
-# session started in the worktree (seal-check reports kit-changed).
+# a bare first entry: the first worktree on branch main), never the branch copy. Fail closed: no CLI, a CLI error or a bad answer blocks the call;
+# in a bare layout with no worktree of main that holds the kit, the line is "Blocked: guard error: search check failed: no worktree of main holds the kit".
+# Written gaps: a path in a variable or a substitution but $PWD and $HOME, input redirection, git object
+# syntax (git show HEAD:path), a $( ) inside double quotes, paths xargs reads from stdin, a run through a
+# command word of the run exception list (git bisect run), an early review-save, a path into a walled
+# worktree from a cwd outside it, a branch edit of this script in a session started in the worktree
+# (seal-check reports kit-changed).
 # Subagents: the net below, for those that do not use the implementer definition.
 # spec-tester is exempt: it authors tests/acceptance. It gets the source wall instead: no path
 # names src/, app/, backend/ or frontend/ (the segment match of deny-path.sh, in this folder).
