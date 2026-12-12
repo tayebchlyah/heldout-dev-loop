@@ -303,8 +303,10 @@ def _scan(text: str, i: int, inner: bool) -> tuple[list[tuple[str, str]], int]:
     out: list[tuple[str, str]] = []
     word: str | None = None
     quote, depth = "", 0
+    levels = {"{": 0, "[": 0, "(": 0}
     while i < len(text):
         c = text[i]
+        before = text[i - 1] if i else "\n"
         if quote == "'":
             if c == quote:
                 quote = ""
@@ -336,7 +338,20 @@ def _scan(text: str, i: int, inner: bool) -> tuple[list[tuple[str, str]], int]:
             i += 1
         elif c in "'\"":
             quote, word = c, word or ""
+        elif c == "#" and word is None and (before in WORD_START or before in ")`"):
+            if before in ")`" or any(levels.values()) and before != "(":
+                raise ValueError("unreadable #")
+            if any(levels.values()):
+                word = c
+            else:
+                end = text.find("\n", i)
+                i = len(text) if end < 0 else end
+                continue
         elif c in " \t\n`" or c in OPS:
+            if c == "(" and (levels["("] or text.startswith("((", i) and (word is None or word.endswith("$"))):
+                levels["("] += 1
+            elif c == ")" and levels["("]:
+                levels["("] -= 1
             if word is not None:
                 out.append(("word", word))
                 word = None
@@ -355,6 +370,10 @@ def _scan(text: str, i: int, inner: bool) -> tuple[list[tuple[str, str]], int]:
             i = end
             continue
         else:
+            if c in "{[" and before == "$":
+                levels[c] += 1
+            elif c in "}]" and levels["{["["}]".index(c)]]:
+                levels["{["["}]".index(c)]] -= 1
             word = (word or "") + c
         i += 1
     if quote or inner:
