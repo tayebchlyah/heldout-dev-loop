@@ -625,18 +625,11 @@ class AuditTests(unittest.TestCase):
                 code, out = self.audit(self.transcript(lines))
                 self.assertIsNone(out["taint"], out)
 
-    def test_reads_files_heredoc_substitution_and_comment_rules(self) -> None:
-        self.assertTrue(audit_module.reads_files("cat <<X\n$(grep -r make .)\nX"))
-        self.assertFalse(audit_module.reads_files("cat > notes.md <<'EOF'\ngrep -r make tests\nEOF"))
-        self.assertTrue(audit_module.reads_files('echo "$(grep -r make .)"'))
-        self.assertTrue(audit_module.reads_files("true #'\ngrep -rn make .\n#'"))
-        self.assertTrue(audit_module.reads_files("echo $(date)#; grep -rn make ."))
-        self.assertFalse(audit_module.reads_files("echo $(date)#; ls"))
-
     def test_search_that_reads_files_taints(self) -> None:
         rows = ["grep -rn make .", "rg -l make", "git grep -n make", "find . -name '*.py'", "git ls-files | xargs grep make",
                 "git ls-files | grep -r make", "git ls-files | grep make .", "git ls-files | grep make 'unclosed",
-                "bash -c 'grep -rn make .'", "grep -rn make . | grep -v md"]
+                "bash -c 'grep -rn make .'", "grep -rn make . | grep -v md", "csh <<'X'\ngrep -rn make .\nX",
+                'echo "$(grep -r make .)"', "echo $(date)#; grep -rn make ."]
         for n, command in enumerate(rows):
             with self.subTest(command=command):
                 self.mark_start(f"f{n}")

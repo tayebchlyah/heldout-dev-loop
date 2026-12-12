@@ -65,17 +65,12 @@ class SuiteRunTests(unittest.TestCase):
                         "timeout 5 bash -c 'make acceptance'", "nohup zsh -c scripts/acceptance.sh", "eval make acceptance",
                         "time eval 'scripts/acceptance.sh'", "timeout 5 env -S 'make acceptance'",
                         "scripts/acceptance.sh # don't stop", "bash -c 'make acceptance",
-                        "x=$(y) 'a scripts/acceptance.sh", f"{D} --quiet acceptance"):
+                        "x=$(y) 'a scripts/acceptance.sh", f"{D} --quiet acceptance",
+                        "csh <<'X'\nscripts/acceptance.sh\nX", 'ls "$(scripts/acceptance.sh)"',
+                        'make "$(echo x)" acceptance', "true #'\nscripts/acceptance.sh\n#'",
+                        "echo $(date)#; scripts/acceptance.sh"):
             with self.subTest(command=command):
                 self.assertTrue(run(self.top, command))
-
-    def test_heredoc_substitution_and_comment_rules(self) -> None:
-        self.assertTrue(run(self.top, "cat <<X\n$(scripts/acceptance.sh)\nX"))
-        self.assertFalse(run(self.top, "cat > notes.md <<'EOF'\nscripts/acceptance.sh\nEOF"))
-        self.assertTrue(run(self.top, 'ls "$(scripts/acceptance.sh)"'))
-        self.assertTrue(run(self.top, "true #'\nscripts/acceptance.sh\n#'"))
-        self.assertTrue(run(self.top, "echo $(date)#; scripts/acceptance.sh"))
-        self.assertFalse(run(self.top, "echo $(date)#; ls"))
 
     def test_mapped_argv_wrappers_are_peeled(self) -> None:
         for name, value, typed in (("make", "make -C e2e test", "make -C e2e test"),
@@ -91,7 +86,8 @@ class SuiteRunTests(unittest.TestCase):
                         'git commit -m "make acceptance"', "grep acceptance Makefile", "git add scripts/acceptance.sh",
                         "git diff -- scripts/acceptance.sh", "shellcheck scripts/acceptance.sh", "cd e2e",
                         "python3 other.py acceptance", f"{D} logged --name acceptance-run -- {D} gate --summary",
-                        "head -3 scripts/acceptance.sh", "sed -n 1p scripts/acceptance.sh"):
+                        "head -3 scripts/acceptance.sh", "sed -n 1p scripts/acceptance.sh",
+                        "cat > notes.md <<'EOF'\nscripts/acceptance.sh\nEOF"):
             with self.subTest(command=command):
                 self.assertFalse(run(self.top, command))
 
