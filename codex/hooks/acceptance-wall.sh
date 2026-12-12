@@ -7,7 +7,12 @@
 # run rule (#421): in a walled worktree (a linked worktree on a branch with a / whose first segment is not
 # release, dev-loop.json at its top) Bash goes to devloop.py search-wall: no read, search or run of the suite
 # until the first Stage 6 review table of review-save. A release/ branch and the main checkout stay open; the
-# hook cwd is the session cwd, so a session started in the main checkout is open.
+# hook cwd is the session cwd, so a session started in the main checkout is open. Read: every word of
+# every command in a simple command is an operand but options, non-path positions and echo/printf words.
+# Run: no word position. Written gaps: a path in a variable or a substitution but $PWD and $HOME, input
+# redirection, git object syntax (git show HEAD:path), a $( ) inside double quotes, paths xargs reads
+# from stdin, a run through a command word of the run exception list (git bisect run), an early
+# review-save, a path into a walled worktree from a cwd outside it.
 # Subagent run rule: every subagent but spec_tester, in every checkout, cannot run the suite.
 # apply_patch (and its Edit, Write aliases): the paths are the patch file headers, never the body.
 # Every caller: no apply_patch of an installed kit file (kit files change only by upgrade).
@@ -23,7 +28,8 @@
 # git grep, find) whose root is tests/acceptance or a folder above it, unless it excludes the
 # suite; the engine is devloop.py search-wall of the main checkout (a bare first entry of git worktree list:
 # the first worktree on branch main, when KIT_ROOT is not set), called on every subagent Bash, and
-# no CLI or a CLI error blocks. Not walled: wrappers (xargs, env, command, sh -c, bash -c, eval), and ls -R, tree,
+# no CLI or a CLI error blocks; with a bare layout and no worktree of main that holds the kit, the line is
+# "Blocked: guard error: search check failed: no worktree of main holds the kit". Not walled: wrappers (xargs, env, command, sh -c, bash -c, eval), and ls -R, tree,
 # fd, ag, ack, git ls-files. The audit path rule backs up the search tools.
 # Tool walls (#97): MCP tools (mcp__*, read_mcp_resource, list_mcp_resources, list_mcp_resource_templates)
 # are denied to implementer and spec_tester; any other subagent gets the name rule on the path fields,
