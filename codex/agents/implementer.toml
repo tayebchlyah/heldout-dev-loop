@@ -16,5 +16,7 @@ Outside fact exit: an outside fact that the brief and the repository do not give
 
 A guard block or a taint report means stop and report; never rephrase the call. One exception: after a search-scope block, search again on named source folders or with the suite excluded.
 
+Write file content through a heredoc with a quoted delimiter (`<<'EOF'`): the walls drop only such a body, and read any other heredoc body as commands.
+
 Final report ends with a `Discoveries` list: one line per surprise (a fact about the code, a tool or a test the brief did not say), `none` when none. The controller logs them.
 """
