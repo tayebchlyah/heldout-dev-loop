@@ -628,6 +628,7 @@ class AuditTests(unittest.TestCase):
     def test_reads_files_heredoc_substitution_and_comment_rules(self) -> None:
         self.assertTrue(audit_module.reads_files("cat <<X\n$(grep -r make .)\nX"))
         self.assertFalse(audit_module.reads_files("cat > notes.md <<'EOF'\ngrep -r make tests\nEOF"))
+        self.assertTrue(audit_module.reads_files('echo "$(grep -r make .)"'))
 
     def test_search_that_reads_files_taints(self) -> None:
         rows = ["grep -rn make .", "rg -l make", "git grep -n make", "find . -name '*.py'", "git ls-files | xargs grep make",

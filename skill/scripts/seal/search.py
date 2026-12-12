@@ -289,18 +289,45 @@ def strip_heredocs(text: str) -> str:
     return text if pending else "".join(out)
 
 
-def shell_tokens(text: str) -> list[tuple[str, str]]:
+def _ticked(text: str, i: int, quoted: bool) -> tuple[list[tuple[str, str]], int]:
+    end = i + 1
+    while end < len(text) and text[end] != "`":
+        end += 2 if text[end] == "\\" else 1
+    if end >= len(text) and quoted:
+        raise ValueError("unclosed quote")
+    inner = re.sub(r'\\([$`\\"])' if quoted else r"\\([$`\\])", r"\1", text[i + 1:end])
+    return [("word", "`"), ("op", "("), *shell_tokens(inner), ("op", ")")], min(end, len(text)) + 1
+
+
+def _scan(text: str, i: int, inner: bool) -> tuple[list[tuple[str, str]], int]:
     out: list[tuple[str, str]] = []
     word: str | None = None
-    quote, i, ticks = "", 0, 0
+    quote, depth = "", 0
     while i < len(text):
         c = text[i]
-        if quote:
+        if quote == "'":
             if c == quote:
                 quote = ""
-            elif quote == '"' and c == "\\" and text[i + 1:i + 2] in ('"', "\\", "$", "`"):
+            else:
+                word = (word or "") + c
+        elif quote:
+            if c == quote:
+                quote = ""
+            elif c == "\\" and text[i + 1:i + 2] in ('"', "\\", "$", "`"):
                 i += 1
                 word = (word or "") + text[i]
+            elif c == "`":
+                tokens, i = _ticked(text, i, True)
+                out += ([("word", word)] if word else []) + tokens
+                word = None
+                continue
+            elif text.startswith("$(", i):
+                tokens, i = _scan(text, i + 2, True)
+                if ("word", "case") in tokens:
+                    raise ValueError("case in a quoted substitution")
+                out += [("word", (word or "") + "$"), ("op", "("), *tokens, ("op", ")")]
+                word = None
+                continue
             else:
                 word = (word or "") + c
         elif c == "\\":
@@ -313,22 +340,30 @@ def shell_tokens(text: str) -> list[tuple[str, str]]:
             if word is not None:
                 out.append(("word", word))
                 word = None
-            end = i + 1
-            while c in OPS and end < len(text) and text[end] in OPS:
-                end += 1
             if c == "`":
-                ticks += 1
-                out += [("word", "`"), ("op", "(")] if ticks % 2 else [("op", ")")]
-            elif c == "\n" or c in OPS:
+                tokens, i = _ticked(text, i, False)
+                out += tokens
+                continue
+            if c == ")" and inner and depth == 0:
+                return out, i + 1
+            depth += {"(": 1, ")": -1}.get(c, 0)
+            end = i + 1
+            while c in OPS and c not in "()" and end < len(text) and text[end] in OPS and text[end] not in "()":
+                end += 1
+            if c == "\n" or c in OPS:
                 out.append(("op", ";" if c == "\n" else text[i:end]))
             i = end
             continue
         else:
             word = (word or "") + c
         i += 1
-    if quote:
+    if quote or inner:
         raise ValueError("unclosed quote")
-    return out + ([("word", word)] if word is not None else [])
+    return out + ([("word", word)] if word is not None else []), i
+
+
+def shell_tokens(text: str) -> list[tuple[str, str]]:
+    return _scan(text, 0, False)[0]
 
 
 def simple_commands(tokens: list[tuple[str, str]]) -> list:
