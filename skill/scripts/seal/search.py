@@ -18,8 +18,11 @@ SEARCH_BLOCK_MESSAGE = (f"Blocked: this search reaches the held-out suite {ACCEP
 WILD = re.compile(r"[*?\[{]")
 SUITE_NAMES = ("acceptance", "tests", ACCEPTANCE_DIR)
 OPS = ";&|()<>"
-NAME = re.compile(r"[A-Za-z_]\w*")
-UNSURE = re.compile(r"\$'|\$\{|\$\[|`|\bcase\b")
+KEEP_ALL = re.compile(r"<\(|>\(|\[\[|\(\(|[@*+?!]\(|`|\$'|\$\{|\$\[|\bcase\b")
+FED = ("bash", "sh", "zsh", "dash", "ksh", "source", ".")
+WORD_START = " \t\n;&|("
+COMPOUND = re.compile(r"(?:\{|if|while|until|for|select)(?=[\s;&|()]|$)")
+QUOTED_NAME = re.compile(r"(['\"])([A-Za-z_]\w*)\1(?=[\s;&|()<>]|$)")
 KEYWORDS = ("!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time")
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 GREP_LONG = ("--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--directories",
@@ -194,28 +197,6 @@ def glob_tool(tool_input: dict, folder: str, home: str, suite: str) -> bool:
     return worst([full], folder, home, suite, "some") == "inside"
 
 
-def _delimiter(text: str, i: int) -> tuple[str, int]:
-    word, quote = "", ""
-    while i < len(text):
-        c = text[i]
-        if quote:
-            if c == quote:
-                quote = ""
-            else:
-                word += c
-        elif c == "\\" and i + 1 < len(text):
-            i += 1
-            word += text[i]
-        elif c in "'\"":
-            quote = c
-        elif c in " \t\n" or c in OPS:
-            break
-        else:
-            word += c
-        i += 1
-    return (word if NAME.fullmatch(word) and not quote else ""), i
-
-
 def _body_end(text: str, start: int, pending: list[str]) -> int | None:
     for delimiter in pending:
         while True:
@@ -223,78 +204,89 @@ def _body_end(text: str, start: int, pending: list[str]) -> int | None:
                 return None
             end = text.find("\n", start)
             end = len(text) if end < 0 else end
-            line = text[start:end].lstrip("\t")
+            line = text[start:end]
+            start = end + 1
             if line == delimiter:
-                start = end + 1
                 break
             if line.startswith(delimiter) or line.endswith("\\"):
-                return start
-            start = end + 1
+                return None
     return min(start, len(text))
 
 
 def strip_heredocs(text: str) -> str:
-    """Drop each heredoc body the shell reads; keep all text when the command uses a form not read here."""
-    if UNSURE.search(text):
+    """Drop the heredoc bodies only when each is a top-level one with a quoted plain-name delimiter; else keep all text."""
+    if KEEP_ALL.search(text):
         return text
     out: list[str] = []
     stack: list[str] = []
     pending: list[str] = []
-    i = 0
+    i = line_start = 0
+    compound, last = False, ""
     while i < len(text):
-        c, context = text[i], stack[-1] if stack else ""
-        step = 1
+        c, step = text[i], 1
+        before = text[i - 1] if i else "\n"
         if c == "\\":
             step = 2
-        elif text.startswith("$((", i) or context != '"' and text.startswith("((", i):
-            depth, end = 0, i
-            while end < len(text):
-                depth += {"(": 1, ")": -1}.get(text[end], 0)
-                end += 1
-                if depth == 0 and text[end - 1] == ")":
-                    break
-            step = end - i
-        elif text.startswith("$(", i):
-            stack.append(")")
-            step = 2
-        elif context == '"':
+        elif stack and stack[-1] == '"':
             if c == '"':
                 stack.pop()
+            elif text.startswith("$(", i):
+                stack.append(")")
+                step = 2
+            elif c == "\n" and pending:
+                return text
         elif c == "'":
             end = text.find("'", i + 1)
-            step = (len(text) if end < 0 else end + 1) - i
-        elif c == "#" and (i == 0 or text[i - 1] in " \t\n" or text[i - 1] in OPS):
+            if end < 0 or pending and "\n" in text[i:end]:
+                return text
+            step = end + 1 - i
+        elif c == "#" and before in WORD_START:
             end = text.find("\n", i)
-            step = (len(text) if end < 0 else end) - i
-        elif c == ")" and context == ")":
-            stack.pop()
-        elif c == '"' or c == "(" and context == ")":
-            stack.append(")" if c == "(" else c)
+            end = len(text) if end < 0 else end
+            out.append(text[i:end])
+            i = end
+            continue
+        elif c == "#" and before == ")":
+            return text
+        elif c == '"' or c == "(" or text.startswith("$(", i):
+            stack.append('"' if c == '"' else ")")
+            step = 2 if c == "$" else 1
+        elif c == ")":
+            if stack:
+                stack.pop()
         elif c == "<":
             run = i
             while run < len(text) and text[run] == "<":
                 run += 1
             step = run - i
             if step == 2:
-                start = i + 2 + text.startswith("-", i + 2)
+                start = run
                 while start < len(text) and text[start] in " \t":
                     start += 1
-                delimiter, end = _delimiter(text, start)
-                if delimiter:
-                    pending.append(delimiter)
-                step = end - i
+                name = QUOTED_NAME.match(text, start)
+                if stack or compound or not name:
+                    return text
+                pending.append(name.group(2))
+                step = name.end() - i
         elif c == "\n" and pending:
-            end = _body_end(text, i + 1, pending)
-            pending = []
+            line = re.sub(r"['\"\\]", "", text[line_start:i])
+            fed = any(posixpath.basename(word) in FED for word in re.split(r"[\s;&|()<>]+", line))
+            end = None if stack or fed or last in ("|", "&") else _body_end(text, i + 1, pending)
             if end is None:
-                out.append(text[i:])
-                break
+                return text
             out.append(c)
-            i = end
+            pending, last = [], ""
+            i = line_start = end
             continue
+        elif c == "\n" and not stack:
+            line_start, last = i + 1, ""
+        elif before in WORD_START and COMPOUND.match(text, i):
+            compound = True
+        if not text[i:i + step].isspace():
+            last = text[i + step - 1:i + step]
         out.append(text[i:i + step])
         i += step
-    return "".join(out)
+    return text if pending else "".join(out)
 
 
 def shell_tokens(text: str) -> list[tuple[str, str]]:

@@ -14,6 +14,7 @@ from pathlib import Path
 from test_devloop import DEVLOOP, git, put
 from test_seal_hooks import ROOT
 
+from seal.search import strip_heredocs  # noqa: E402
 from seal.suite_wall import decide  # noqa: E402
 
 HELD = "tests/" + "acceptance"
@@ -94,7 +95,29 @@ class SearchWallTests(unittest.TestCase):
                 "echo \"$(case x in a) echo \" <<EOF \";; esac)\"\ngrep -rn make .\nEOF",
                 "echo $[1<<2]\ngrep -rn make .\n2]", "x=$(cat <<EOF\nhi\nEOF)\ngrep -rn make .\nEOF",
                 "echo \"${x:-\" <<EOF \"}\"\ngrep -rn make .\nEOF", "cat <<$(x)\nbody\n$(x)\ngrep -rn make .\n$",
-                "cat <<EOF\nx\nEO\\\nF\ngrep -rn make .\nEOF", "cat <<EOF\nx\\\\\nEOF\ngrep -rn make .\nEOF"]
+                "cat <<EOF\nx\nEO\\\nF\ngrep -rn make .\nEOF", "cat <<EOF\nx\\\\\nEOF\ngrep -rn make .\nEOF",
+                "cat <<-EOF\n\tgrep -rn make .\n\tEOF", "x=$(cat <<'EOF'\ngrep -rn make .\nEOF\n)",
+                "cat <<A <<B\ngrep -rn make .\nA\nrg make\nB",
+                f"[[ a =~ (<<X) ]]\ngrep -r SECRET {held}\nX\n", f"[[ a == @(<<X) ]]\ngrep -r SECRET {held}\nX\n",
+                "cat <<X; [[ a =~ (\n$(grep -r SECRET .)) ]]\nbody\nX\n",
+                f"cat <<X <(\ngrep -r SECRET {held}\n)\nbody\nX\n", f"cat <<'X' > >(\ngrep -r SECRET {held}\n)\nbody\nX\n",
+                "cat <<X $(\ngrep -rn SECRET . >&2\n)\nX\n", "cat <<'X' $(\ngrep -rn SECRET . >&2\n)\nX\n",
+                "cat <<2\nx <<Y\n2\ngrep -r SECRET tests\nY", "cat <<'a b'\nx <<Y\na b\ngrep -r SECRET tests\nY",
+                "cat <<tr\\\nue\nx <<Y\ntrue\ngrep -r SECRET tests\nY", "cat <<X\n$(grep -r SECRET .)\nX",
+                "cat <<X\nX \nx <<Y\nX\ngrep -r SECRET .\nY", "cat <<'X'\nX \nx <<Y\nX\ngrep -r SECRET .\nY",
+                "cat <<X\n\tX\nx <<Y\nX\ngrep -r SECRET .\nY", "cat <<'X'\n\tX\nx <<Y\nX\ngrep -r SECRET .\nY",
+                f"cat > f.txt <<EOF\ngrep -r SECRET {held}\nEOF\n", f"x=$(cat <<'EOF'\ngrep -r SECRET {held}\nEOF\n)",
+                f"cat <<-'EOF'\n\tgrep -r SECRET {held}\n\tEOF", f"cat <<'EOF'\ngrep -r SECRET {held}",
+                f"cat > notes.md <<'EOF'\nRun `grep -r SECRET {held}` here\nEOF",
+                f"cat > t.sh <<'EOF'\n[[ -d x ]] && grep -r SECRET {held}\nEOF",
+                *[f"{w} <<'X'\ngrep -r SECRET {held}\nX" for w in ("bash", "env bash", "command bash", "nohup sh",
+                                                                    "/usr/bin/env -i bash")],
+                f"/bin/sh <<\"X\"\ngrep -r SECRET {held}\nX", f"cat <<'X' | bash\ngrep -r SECRET {held}\nX",
+                f"cat <<'X' | b''ash\ngrep -r SECRET {held}\nX", f"cat <<'X' | ba\\sh\ngrep -r SECRET {held}\nX",
+                f"true # <<'X'\ngrep -r SECRET {held}\nX",
+                f"{{ cat <<'X'\ngrep -r SECRET {held}\nX\n}} | bash",
+                f"if true; then cat <<'X'\ngrep -r SECRET {held}\nX\nfi | bash",
+                f"cat <<'X' |\ngrep -r SECRET {held}\nX\nbash", f"cat <<'X' | # note\ngrep -r SECRET {held}\nX\nbash"]
         allow = ["grep -rn make src tests/unit", "rg make src", "git grep make -- src", "find src -name x",
                  "cd src && grep -rn make .", "grep -n make src/app.py", "grep make README.md",
                  f"grep -rn make {held}/../../src", "cat src/app.py", "grep -rn --exclude-dir=acceptance make .",
@@ -103,15 +126,39 @@ class SearchWallTests(unittest.TestCase):
                  f"find . -path ./{held} -prune -o -name '*.py' -print", f"find . -not -path '*/{held}/*' -name '*.py'",
                  "grep -rn make src 2>&1 | head", "rg --files src", "rg -r x make src",
                  "cat > brief.md <<'EOF'\nDon't grep -r the repo\nEOF", "echo grep", "grep make .", "grep -rn ';' src",
-                 "rg make src/*.py", "find . -name tests -prune -o -print", "cat <<-EOF\n\tgrep -rn make .\n\tEOF",
-                 "x=$(cat <<'EOF'\ngrep -rn make .\nEOF\n)", "cat <<A <<B\ngrep -rn make .\nA\nrg make\nB"]
+                 "rg make src/*.py", "find . -name tests -prune -o -print",
+                 f"cat > notes.md <<'EOF'\ngrep -r SECRET {held}\nEOF\n", f"cat > notes.md <<\"EOF\"\ngrep -r SECRET {held}\nEOF\n",
+                 "cat <<'A' <<'B'\ngrep -rn SECRET .\nA\nrg SECRET\nB", f"cat > run.sh <<'EOF'\ngrep -r x {held}\nEOF"]
         for command, expected in [(c, DENY) for c in deny] + [(c, ALLOW) for c in allow]:
             with self.subTest(command=command):
                 self.assertEqual(decide(payload(self.top, "Bash", {"command": command}), {"HOME": str(self.top.parent)}),
                                  expected)
 
+    def test_strip_heredocs_allowlist(self) -> None:
+        stripped = {"cat > notes.md <<'EOF'\ngrep -r x .\nEOF\n": "cat > notes.md <<'EOF'\n",
+                    'cat > n.md <<"EOF"\nx\nEOF': 'cat > n.md <<"EOF"\n',
+                    "cat <<'A' <<'B'\nx\nA\ny\nB": "cat <<'A' <<'B'\n",
+                    "cat <<'X'\n\tX\nx\nX\nls": "cat <<'X'\nls",
+                    "cat > run.sh <<'EOF'\nx\nEOF": "cat > run.sh <<'EOF'\n"}
+        kept = ["cat <<EOF\nx\nEOF", "cat <<-'EOF'\n\tx\n\tEOF", "cat <<\\EOF\nx\nEOF", 'cat <<E"OF"\nx\nEOF',
+                "cat <<'a b'\nx\na b", "cat <<2\nx\n2", "cat <<'X'\nX \nX", "cat <<'X'\nx\\\nX", "cat <<'X'\nx",
+                "x=$(cat <<'X'\nx\nX\n)", "(cat <<'X'\nx\nX\n)", "cat <<'X' $(\nx\n)\nX", "cat <<'X' <(x)\nx\nX",
+                "cat > t.sh <<'X'\n[[ -d x ]]\nX", "cat <<'X'\nrun `x`\nX", "cat <<'X'\n@(x)\nX", "cat <<'X'\n${x}\nX",
+                "bash <<'X'\nx\nX", "env -i /bin/bash <<'X'\nx\nX", "nohup sh <<'X'\nx\nX", ". <<'X'\nx\nX",
+                "cat <<'X' | bash\nx\nX", "cat <<'X' | b''ash\nx\nX", "cat <<'X' | ba\\sh\nx\nX",
+                "true # <<'X'\nx\nX", "(true)# <<'X'\nx\nX", 'echo "<<\'X\'"\nx\nX', "cat <<<'X'\nx\nX",
+                "{ cat <<'X'\nx\nX\n} | bash", "if true; then cat <<'X'\nx\nX\nfi | bash",
+                "cat <<'X' |\nx\nX\nbash", "cat <<'X' | # c\nx\nX\nbash"]
+        for text, expected in stripped.items():
+            with self.subTest(text=text):
+                self.assertEqual(strip_heredocs(text), expected)
+        for text in kept:
+            with self.subTest(text=text):
+                self.assertEqual(strip_heredocs(text), text)
+
     def test_long_commands_scan_in_linear_time(self) -> None:
         rows = {
+            "quoted heredocs": f"grep -r x {HELD}; cat " + "<<'A' " * 100000,
             "unterminated heredocs": f"grep -r x {HELD}; cat <<A" + "\n<<A" * 16000,
             "single less-than signs": f"grep -r x {HELD}; cat x " + "< " * 600000,
         }

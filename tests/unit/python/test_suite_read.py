@@ -61,6 +61,10 @@ class SuiteReadTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command), expected)
 
+    def test_heredoc_substitution_and_comment_rules(self) -> None:
+        self.assertTrue(self.bash(f"cat <<X\n$(cat {HELD}/test_x.py)\nX"))
+        self.assertFalse(self.bash(f"cat > notes.md <<'EOF'\ncat {HELD}/test_x.py\nEOF"))
+
     def test_open_gaps_fail_closed(self) -> None:
         many = "{,}" * 9
         for command in (f"cat {HELD}/{many}test_x.py", f'cd "$(git rev-parse --show-toplevel)" && cat {HELD}/test_x.py',
