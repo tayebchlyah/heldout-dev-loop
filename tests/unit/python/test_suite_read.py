@@ -41,7 +41,10 @@ class SuiteReadTests(unittest.TestCase):
         for command in (f"cat {HELD}/test_x.py", f"head -5 {HELD}/test_x.py", "cd tests && cat acceptance/test_x.py",
                         "cat tests/*/test_x.py", f"grep -n make {HELD}/test_x.py", f"python3 {HELD}/test_x.py",
                         f"cp {HELD}/test_x.py /tmp/x", f"cat {HELD}", "cat tests/{unit,acceptance}/test_x.py",
-                        f"sed -n 1p {HELD}/test_x.py", f"awk 1 {HELD}/test_x.py", f"rg make {HELD}", f"find {HELD}"):
+                        f"sed -n 1p {HELD}/test_x.py", f"awk 1 {HELD}/test_x.py", f"rg make {HELD}", f"find {HELD}",
+                        f"csh <<'X'\ncat {HELD}/test_x.py\nX",
+                        f'ls "$(cat {HELD}/test_x.py)"', f'ls "`cat {HELD}/test_x.py`"',
+                        f"true #'\ncat {HELD}/test_x.py\n#'", f"echo $(date)#; cat {HELD}/test_x.py"):
             with self.subTest(command=command):
                 self.assertTrue(self.bash(command))
         self.assertTrue(self.bash(f"less ~/repo/{HELD}/test_x.py", home=str(self.tmp)))
@@ -79,7 +82,7 @@ class SuiteReadTests(unittest.TestCase):
         for command in (f'git commit -m "fix {HELD}/test_x.py name"', f"echo {HELD}", f"grep -n {HELD}/ docs/plan.md",
                         "cat src/app.py", "cat scripts/acceptance.sh", f"cat {HELD}/new_test.py",
                         f"sed 's|{HELD}|x|' docs/plan.md", f"python3 -c 'open(\"{HELD}/test_x.py\")'",
-                        f"cat $D/{HELD}/test_x.py", "cat 'x"):
+                        f"cat $D/{HELD}/test_x.py", "cat 'x", f"cat > notes.md <<'EOF'\ncat {HELD}/test_x.py\nEOF"):
             with self.subTest(command=command):
                 self.assertFalse(self.bash(command))
         for tool, tool_input in (("Grep", {"pattern": f"{HELD}/", "path": "docs/plan.md"}),

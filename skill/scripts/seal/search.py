@@ -6,7 +6,9 @@ import os
 import posixpath
 import re
 import subprocess
+from collections.abc import Iterable
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import Path
 
 from seal import ACCEPTANCE_DIR, SEARCH_WORD
@@ -18,8 +20,18 @@ SEARCH_BLOCK_MESSAGE = (f"Blocked: this search reaches the held-out suite {ACCEP
 WILD = re.compile(r"[*?\[{]")
 SUITE_NAMES = ("acceptance", "tests", ACCEPTANCE_DIR)
 OPS = ";&|()<>"
-NAME = re.compile(r"[A-Za-z_]\w*")
-UNSURE = re.compile(r"\$'|\$\{|\$\[|`|\bcase\b")
+SEPARATORS = frozenset("();|")
+BREAKS =frozenset(" \t\n" + OPS)
+PAREN_STEP ={"(": 1, ")": -1}
+KEEP_ALL = re.compile(r"<\(|>\(|\[\[|\(\(|[@*+?!]\(|`|\$'|\$\{|\$\[|\bcase\b")
+WORD_START = " \t\n;&|("
+COMPOUND = re.compile(r"(?:\{|if|while|until|for|select|function|alias)(?=[\s;&|()]|$)")
+EMPTY_PARENS = re.compile(r"\([ \t]*\)")
+QUOTED_NAME = re.compile(r"(['\"])([A-Za-z_]\w*)\1(?=[\s;&|()<>]|$)")
+HEREDOC_REDIRECT = re.compile(r"<<[ \t]*(['\"])[A-Za-z_]\w*\1")
+HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)")
+WRITE_HEAD = re.compile(r"\s*(?:cat|tee)(?:\s[\w\s./>@%+,:=~-]*)?")
+WRITE_TAIL = re.compile(r"[\w\s./>@%+,:=~-]*")
 KEYWORDS = ("!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time")
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 GREP_LONG = ("--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--directories",
@@ -194,28 +206,6 @@ def glob_tool(tool_input: dict, folder: str, home: str, suite: str) -> bool:
     return worst([full], folder, home, suite, "some") == "inside"
 
 
-def _delimiter(text: str, i: int) -> tuple[str, int]:
-    word, quote = "", ""
-    while i < len(text):
-        c = text[i]
-        if quote:
-            if c == quote:
-                quote = ""
-            else:
-                word += c
-        elif c == "\\" and i + 1 < len(text):
-            i += 1
-            word += text[i]
-        elif c in "'\"":
-            quote = c
-        elif c in " \t\n" or c in OPS:
-            break
-        else:
-            word += c
-        i += 1
-    return (word if NAME.fullmatch(word) and not quote else ""), i
-
-
 def _body_end(text: str, start: int, pending: list[str]) -> int | None:
     for delimiter in pending:
         while True:
@@ -223,123 +213,236 @@ def _body_end(text: str, start: int, pending: list[str]) -> int | None:
                 return None
             end = text.find("\n", start)
             end = len(text) if end < 0 else end
-            line = text[start:end].lstrip("\t")
+            line = text[start:end]
+            start = end + 1
             if line == delimiter:
-                start = end + 1
                 break
             if line.startswith(delimiter) or line.endswith("\\"):
-                return start
-            start = end + 1
+                return None
     return min(start, len(text))
 
 
+def _writer(line: str) -> bool:
+    head, op, tail = line.partition("<<")
+    return (bool(op) and "\\" not in line and WRITE_HEAD.fullmatch(re.split(r"[;&|]", head)[-1]) is not None
+            and WRITE_TAIL.fullmatch(HEREDOC_REDIRECT.sub("", op + tail)) is not None)
+
+
 def strip_heredocs(text: str) -> str:
-    """Drop each heredoc body the shell reads; keep all text when the command uses a form not read here."""
-    if UNSURE.search(text):
+    """Drop each heredoc redirect and body only for a top-level quoted plain-name delimiter on a plain `cat` or `tee` write line; else keep all text."""
+    if KEEP_ALL.search(text):
         return text
     out: list[str] = []
     stack: list[str] = []
     pending: list[str] = []
-    i = 0
-    while i < len(text):
-        c, context = text[i], stack[-1] if stack else ""
-        step = 1
+    i = line_start = 0
+    compound = False
+    prev = "\n"
+    size = len(text)
+    while i < size:
+        c, step, drop = text[i], 1, False
+        before = prev
         if c == "\\":
             step = 2
-        elif text.startswith("$((", i) or context != '"' and text.startswith("((", i):
-            depth, end = 0, i
-            while end < len(text):
-                depth += {"(": 1, ")": -1}.get(text[end], 0)
-                end += 1
-                if depth == 0 and text[end - 1] == ")":
-                    break
-            step = end - i
-        elif text.startswith("$(", i):
-            stack.append(")")
-            step = 2
-        elif context == '"':
+        elif stack and stack[-1] == '"':
             if c == '"':
                 stack.pop()
+            elif text.startswith("$(", i):
+                stack.append(")")
+                step = 2
+            elif c == "\n" and pending:
+                return text
         elif c == "'":
             end = text.find("'", i + 1)
-            step = (len(text) if end < 0 else end + 1) - i
-        elif c == "#" and (i == 0 or text[i - 1] in " \t\n" or text[i - 1] in OPS):
+            if end < 0 or pending and "\n" in text[i:end]:
+                return text
+            step = end + 1 - i
+        elif c == "#" and before in WORD_START:
             end = text.find("\n", i)
-            step = (len(text) if end < 0 else end) - i
-        elif c == ")" and context == ")":
-            stack.pop()
-        elif c == '"' or c == "(" and context == ")":
-            stack.append(")" if c == "(" else c)
+            end = len(text) if end < 0 else end
+            out.append(text[i:end])
+            i, prev = end, "x"
+            continue
+        elif c == "#" and before == ")":
+            return text
+        elif c == '"' or c == "(" or text.startswith("$(", i):
+            compound = compound or (c == "(" and EMPTY_PARENS.match(text, i) is not None)
+            stack.append('"' if c == '"' else ")")
+            step = 2 if c == "$" else 1
+        elif c == ")":
+            if stack:
+                stack.pop()
         elif c == "<":
             run = i
-            while run < len(text) and text[run] == "<":
+            while run < size and text[run] == "<":
                 run += 1
             step = run - i
             if step == 2:
-                start = i + 2 + text.startswith("-", i + 2)
-                while start < len(text) and text[start] in " \t":
+                start = run
+                while start < size and text[start] in " \t":
                     start += 1
-                delimiter, end = _delimiter(text, start)
-                if delimiter:
-                    pending.append(delimiter)
-                step = end - i
+                name = QUOTED_NAME.match(text, start)
+                if stack or compound or not name:
+                    return text
+                pending.append(name.group(2))
+                step, drop = name.end() - i, True
         elif c == "\n" and pending:
-            end = _body_end(text, i + 1, pending)
-            pending = []
+            end = None if stack or not _writer(text[line_start:i]) else _body_end(text, i + 1, pending)
             if end is None:
-                out.append(text[i:])
-                break
+                return text
             out.append(c)
-            i = end
+            pending = []
+            i = line_start = end
+            prev = "\n"
             continue
-        out.append(text[i:i + step])
+        elif c == "\n" and not stack:
+            line_start = i + 1
+        elif before in WORD_START and COMPOUND.match(text, i):
+            compound = True
+        if not drop:
+            out.append(text[i:i + step])
+        prev = (prev if text[i + 1:i + 2] == "\n" else "x") if c == "\\" else text[i + step - 1]
         i += step
-    return "".join(out)
+    return text if pending else "".join(out)
 
 
-def shell_tokens(text: str) -> list[tuple[str, str]]:
+def _ticked(text: str, i: int, quoted: bool) -> tuple[list[tuple[str, str]], int]:
+    end = i + 1
+    while end < len(text) and text[end] != "`":
+        end += 2 if text[end] == "\\" else 1
+    if end >= len(text) and quoted:
+        raise ValueError("unclosed quote")
+    inner = re.sub(r'\\([$`\\"])' if quoted else r"\\([$`\\])", r"\1", text[i + 1:end])
+    return shell_tokens(inner), min(end, len(text)) + 1
+
+
+def _separator(op: str) -> bool:
+    return not SEPARATORS.isdisjoint(op) or op in ("&", "&&")
+
+
+def _graft(out: list[tuple[str, str]], start: int, held: list[list[tuple[str, str]]]) -> None:
+    pipe = out[start - 1] if start and out[start - 1] in (("op", "|"), ("op", "|&")) else ("op", ";")
+    out[start:start] = [token for group in held for token in (("op", "("), *group, ("op", ")"), pipe)]
+
+
+def _substitute(text: str, i: int, quoted: bool) -> tuple[list[tuple[str, str]], int, str]:
+    if text[i] == "`":
+        return (*_ticked(text, i, quoted), "`")
+    tokens, end = _scan(text, i + 2, True)
+    if quoted and ("word", "case") in tokens:
+        raise ValueError("case in a quoted substitution")
+    return tokens, end, "$"
+
+
+def _scan(text: str, i: int, inner: bool) -> tuple[list[tuple[str, str]], int]:
     out: list[tuple[str, str]] = []
+    held: list[list[tuple[str, str]]] = []
     word: str | None = None
-    quote, i, ticks = "", 0, 0
-    while i < len(text):
+    quote, depth, start, closed = "", 0, 0, -1
+    levels = {"{": 0, "[": 0, "(": 0}
+    size = len(text)
+    while i < size:
         c = text[i]
-        if quote:
+        before = text[i - 1] if i else "\n"
+        if quote == "'":
             if c == quote:
                 quote = ""
-            elif quote == '"' and c == "\\" and text[i + 1:i + 2] in ('"', "\\", "$", "`"):
-                i += 1
-                word = (word or "") + text[i]
             else:
                 word = (word or "") + c
+        elif quote:
+            if c == quote:
+                quote = ""
+            elif c == "\\" and text[i + 1:i + 2] in ('"', "\\", "$", "`"):
+                i += 1
+                word = (word or "") + text[i]
+            elif c == "`" or text.startswith("$(", i):
+                tokens, i, mark = _substitute(text, i, True)
+                held.append(tokens)
+                word, closed = (word or "") + mark, i
+                continue
+            else:
+                word = (word or "") + c
+        elif c in BREAKS:
+            if c in "()" and (levels["{"] or levels["["]):
+                raise ValueError("parenthesis in an open expansion")
+            if c == "(" and (levels["("] or text.startswith("((", i) and (word is None or word.endswith("$"))):
+                levels["("] += 1
+            elif c == ")" and levels["("]:
+                levels["("] -= 1
+            if word is not None:
+                out.append(("word", word))
+                word = None
+            if c == ")" and inner and depth == 0:
+                _graft(out, start, held)
+                return out, i + 1
+            depth += PAREN_STEP.get(c, 0)
+            end = i + 1
+            while c in OPS and c not in "()" and end < size and text[end] in OPS and text[end] not in "()":
+                end += 1
+            if c == "\n" or c in OPS:
+                op = ";" if c == "\n" else text[i:end]
+                if "<<" in op and HEREDOC_OP.search(op):
+                    raise ValueError("heredoc")
+                if _separator(op):
+                    _graft(out, start, held)
+                    held = []
+                    out.append(("op", op))
+                    start = len(out)
+                else:
+                    out.append(("op", op))
+            i = end
+            continue
         elif c == "\\":
             if text[i + 1:i + 2] != "\n":
                 word = (word or "") + text[i + 1:i + 2]
             i += 1
+        elif c == "`" or text.startswith("$(", i) and not text.startswith("$((", i):
+            tokens, i, mark = _substitute(text, i, False)
+            held.append(tokens)
+            word, closed = (word or "") + mark, i
+            continue
+        elif c == "'" and before == "$":
+            raise ValueError("ANSI-C quote")
         elif c in "'\"":
             quote, word = c, word or ""
-        elif c in " \t\n`" or c in OPS:
-            if word is not None:
-                out.append(("word", word))
-                word = None
-            end = i + 1
-            while c in OPS and end < len(text) and text[end] in OPS:
-                end += 1
-            if c == "`":
-                ticks += 1
-                out += [("word", "`"), ("op", "(")] if ticks % 2 else [("op", ")")]
-            elif c == "\n" or c in OPS:
-                out.append(("op", ";" if c == "\n" else text[i:end]))
-            i = end
-            continue
+        elif c == "#" and (i == closed or word is None and (before in WORD_START or before == ")")):
+            if (i == closed or before == ")" or any(levels.values()) and before != "("
+                    or before == "(" and i > 1 and text[i - 2] in "@*+?!"):
+                raise ValueError("unreadable #")
+            if any(levels.values()):
+                word = c
+            else:
+                end = text.find("\n", i)
+                i = len(text) if end < 0 else end
+                continue
         else:
+            if c in "{[" and before == "$":
+                levels[c] += 1
+            elif c in "}]" and levels["{["["}]".index(c)]]:
+                levels["{["["}]".index(c)]] -= 1
             word = (word or "") + c
         i += 1
-    if quote:
+    if quote or inner:
         raise ValueError("unclosed quote")
-    return out + ([("word", word)] if word is not None else [])
+    if word is not None:
+        out.append(("word", word))
+    _graft(out, start, held)
+    return out, i
 
 
-def simple_commands(tokens: list[tuple[str, str]]) -> list:
+def shell_tokens(text: str) -> list[tuple[str, str]]:
+    try:
+        return _scan(text, 0, False)[0]
+    except RecursionError as error:
+        raise ValueError("nesting too deep") from error
+
+
+@lru_cache(maxsize=2)
+def _parsed(command: str) -> tuple[tuple[str, str], ...]:
+    return tuple(shell_tokens(strip_heredocs(command)))
+
+
+def simple_commands(tokens: Iterable[tuple[str, str]]) -> list:
     items: list = []
     words: list[str] = []
     piped = skip = False
@@ -351,7 +454,7 @@ def simple_commands(tokens: list[tuple[str, str]]) -> list:
         words, piped = [], op in ("|", "|&")
 
     for kind, text in tokens:
-        if kind == "op" and (set(text) & set("();|") or text in ("&", "&&")):
+        if kind == "op" and _separator(text):
             flush(text)
             items += [c for c in text if c in "()"]
             skip = False
@@ -524,7 +627,7 @@ def find_denied(args: list[str], folder: str, home: str, tops: list[tuple[str, s
 def walk(command: str, folder: str, home: str) -> list[tuple[list[str], str]]:
     scopes: list[str] = []
     found: list[tuple[list[str], str]] = []
-    for item in simple_commands(shell_tokens(strip_heredocs(command))):
+    for item in simple_commands(_parsed(command)):
         if item == "(":
             scopes.append(folder)
             continue

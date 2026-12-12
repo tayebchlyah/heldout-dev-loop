@@ -628,7 +628,8 @@ class AuditTests(unittest.TestCase):
     def test_search_that_reads_files_taints(self) -> None:
         rows = ["grep -rn make .", "rg -l make", "git grep -n make", "find . -name '*.py'", "git ls-files | xargs grep make",
                 "git ls-files | grep -r make", "git ls-files | grep make .", "git ls-files | grep make 'unclosed",
-                "bash -c 'grep -rn make .'", "grep -rn make . | grep -v md"]
+                "bash -c 'grep -rn make .'", "grep -rn make . | grep -v md", "csh <<'X'\ngrep -rn make .\nX",
+                'echo "$(grep -r make .)"', "echo $(date)#; grep -rn make ."]
         for n, command in enumerate(rows):
             with self.subTest(command=command):
                 self.mark_start(f"f{n}")
