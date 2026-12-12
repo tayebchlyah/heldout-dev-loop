@@ -126,9 +126,11 @@ class SourceWallTests(unittest.TestCase):
                   "echo \"$(case x in a) echo \" <<EOF \";; esac)\"\ncat internal/x.go\nEOF",
                   "echo $[1<<2]\ncat internal/x.go\n2]", "x=$(cat <<EOF\nhi\nEOF)\ncat internal/x.go\nEOF",
                   "echo \"${x:-\" <<EOF \"}\"\ncat internal/x.go\nEOF", "cat <<$(x)\nbody\n$(x)\ncat internal/x.go\n$",
-                  "cat <<EOF\nx\nEO\\\nF\ncat internal/x.go\nEOF", "cat <<EOF\nx\\\\\nEOF\ncat internal/x.go\nEOF"]
-        allowed = ["cat <<-EOF\n\tinternal/x.go\n\tEOF", "x=$(cat <<'EOF'\ninternal/x.go\nEOF\n)",
-                   "cat <<A <<B\ninternal/x.go\nA\ninternal/y.go\nB", "cat <<\\EOF\ninternal/x.go\nEOF"]
+                  "cat <<EOF\nx\nEO\\\nF\ncat internal/x.go\nEOF", "cat <<EOF\nx\\\\\nEOF\ncat internal/x.go\nEOF",
+                  "cat <<-EOF\n\tinternal/x.go\n\tEOF", "x=$(cat <<'EOF'\ninternal/x.go\nEOF\n)",
+                  "cat <<A <<B\ninternal/x.go\nA\ninternal/y.go\nB", "cat <<\\EOF\ninternal/x.go\nEOF",
+                  f"cat > {SUITE}/test_h.py <<EOF\nPATH = \"internal/x.go\"\nEOF", "cat <<X <(\ncat internal/x.go\n)\nX"]
+        allowed = [f"cat > {SUITE}/test_h.py <<'EOF'\nPATH = \"internal/x.go\"\nEOF"]
         self.verdicts([(bash(r, c), True) for c in denied] + [(bash(r, c), False) for c in allowed])
 
     def test_suite_seal_and_heredoc_exceptions(self) -> None:
@@ -140,7 +142,8 @@ class SourceWallTests(unittest.TestCase):
                    call(r, "Grep", {"pattern": "api", "path": SUITE}), bash(r, SEAL + '"cover api/ flags"'),
                    bash(r, f"cat > {SUITE}/test_h.py <<'EOF'\nPATH = \"api/spec.go\"\nEOF")]
         denied = [read(r, "api/spec.go"), read(r, "tests/conftest.py"), read(r, "scripts/run.sh"),
-                  bash(r, SEAL + '"$(cat api/spec.go)"'), bash(r, SEAL + '"cover api/ flags"\ncat api/spec.go')]
+                  bash(r, SEAL + '"$(cat api/spec.go)"'), bash(r, SEAL + '"cover api/ flags"\ncat api/spec.go'),
+                  bash(r, f"cat > {SUITE}/test_h.py <<EOF\nPATH = \"api/spec.go\"\nEOF")]
         self.verdicts([(hook, False) for hook in allowed] + [(hook, True) for hook in denied])
         os.symlink("../..", r / SUITE / "up")
         self.verdicts([(read(r, f"{SUITE}/up/api/spec.go"), True)])

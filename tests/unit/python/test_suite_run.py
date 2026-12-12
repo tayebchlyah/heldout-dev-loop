@@ -69,6 +69,10 @@ class SuiteRunTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertTrue(run(self.top, command))
 
+    def test_heredoc_substitution_and_comment_rules(self) -> None:
+        self.assertTrue(run(self.top, "cat <<X\n$(scripts/acceptance.sh)\nX"))
+        self.assertFalse(run(self.top, "cat > notes.md <<'EOF'\nscripts/acceptance.sh\nEOF"))
+
     def test_mapped_argv_wrappers_are_peeled(self) -> None:
         for name, value, typed in (("make", "make -C e2e test", "make -C e2e test"),
                                    ("env", "env CI=1 npx playwright test --last-failed", "env CI=1 npx playwright test --last-failed"),
