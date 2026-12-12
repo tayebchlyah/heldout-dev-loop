@@ -59,10 +59,12 @@ class QuotedArgumentTests(SourceWallRepo):
 
 class CommonNameTests(SourceWallRepo):
     def test_f3_common_names_wall_only_their_root_folder(self) -> None:
-        """F3, O3: `api/`, `tests/`, `scripts/` wall their root folder only; the suite, the seal command and a
-        heredoc body stay reachable; a symlink, a command substitution and a second line do not pass."""
+        """F3, O3 as replaced (Heredoc Scan Fail Closed): `api/`, `tests/`, `scripts/` wall their root folder only;
+        the suite, the seal command and a quoted heredoc body (`<<'EOF'`) stay reachable; an unquoted heredoc body
+        (`<<EOF`), a symlink, a command substitution and a second line do not pass."""
         self.main_key(["api/", "tests/", "scripts/"])
         heredoc = 'cat > tests/acceptance/test_h.py <<\'EOF\'\nPATH = "api/spec.go"\nEOF'
+        unquoted = 'cat > tests/acceptance/test_h.py <<EOF\nPATH = "api/spec.go"\nEOF'
         self.expect("O3", (
             write("tests/acceptance/api/test_gizmo.py"),
             bash("git add tests/acceptance/api/test_gizmo.py"),
@@ -78,6 +80,7 @@ class CommonNameTests(SourceWallRepo):
             read("scripts/run.sh"),
             bash(f'{SEAL} --message "$(cat api/spec.go)"'),
             bash(f'{SEAL} --message "cover api/ flags"\ncat api/spec.go'),
+            bash(unquoted),
         ), walled=True)
         os.symlink("../..", self.repo / "tests" / "acceptance" / "up")
         self.expect("O3", (read("tests/acceptance/up/api/spec.go"),), walled=True)
