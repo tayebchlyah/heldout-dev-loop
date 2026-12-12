@@ -55,6 +55,20 @@ class SuiteRunTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertTrue(run(self.top, command))
 
+    def test_run_match_has_no_word_position(self) -> None:
+        for command in ("timeout 900 scripts/acceptance.sh", "nohup scripts/acceptance.sh &", "command scripts/acceptance.sh",
+                        "exec scripts/acceptance.sh", "source scripts/acceptance.sh", ". scripts/acceptance.sh",
+                        "xargs -n1 scripts/acceptance.sh", "$PWD/scripts/acceptance.sh",
+                        "python3 -I skill/scripts/devloop.py acceptance", "python3.15 skill/scripts/devloop.py acceptance",
+                        "skill/scripts/devloop.py acceptance", "uv run python skill/scripts/devloop.py acceptance",
+                        "make -j4 acceptance", "timeout 60 make acceptance", "echo make acceptance",
+                        "timeout 5 bash -c 'make acceptance'", "nohup zsh -c scripts/acceptance.sh", "eval make acceptance",
+                        "time eval 'scripts/acceptance.sh'", "timeout 5 env -S 'make acceptance'",
+                        "scripts/acceptance.sh # don't stop", "bash -c 'make acceptance",
+                        "x=$(y) 'a scripts/acceptance.sh", f"{D} --quiet acceptance"):
+            with self.subTest(command=command):
+                self.assertTrue(run(self.top, command))
+
     def test_mapped_argv_wrappers_are_peeled(self) -> None:
         for name, value, typed in (("make", "make -C e2e test", "make -C e2e test"),
                                    ("env", "env CI=1 npx playwright test --last-failed", "env CI=1 npx playwright test --last-failed"),
@@ -66,8 +80,10 @@ class SuiteRunTests(unittest.TestCase):
 
     def test_other_commands_are_no_run(self) -> None:
         for command in ("make test", "make acceptance-report", f"{D} gate --summary", "cat scripts/acceptance.sh",
-                        "echo make acceptance", 'git commit -m "make acceptance"', "grep acceptance Makefile",
-                        "bash -c 'make acceptance", "cd e2e", "python3 other.py acceptance"):
+                        'git commit -m "make acceptance"', "grep acceptance Makefile", "git add scripts/acceptance.sh",
+                        "git diff -- scripts/acceptance.sh", "shellcheck scripts/acceptance.sh", "cd e2e",
+                        "python3 other.py acceptance", f"{D} logged --name acceptance-run -- {D} gate --summary",
+                        "head -3 scripts/acceptance.sh", "sed -n 1p scripts/acceptance.sh"):
             with self.subTest(command=command):
                 self.assertFalse(run(self.top, command))
 

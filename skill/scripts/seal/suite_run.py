@@ -17,7 +17,8 @@ ENV_FLAGS = ("-i", "-0", "--ignore-environment", "--null")
 ENV_VALUED = ("-u", "--unset", "-C", "--chdir")
 ENV_SPLIT = ("-S", "--split-string")
 SHELL_VALUED = ("-o", "-O", "+o", "+O", "--rcfile", "--init-file")
-PYTHONS = ("python", "python3")
+SHELLS = ("bash", "sh", "zsh")
+READERS = ("cat", "head", "tail", "less", "more", "bat", "grep", "rg", "sed", "awk", "wc", "ls", "diff", "git", "chmod", "shellcheck")
 
 
 def mapped_argvs(top: Path) -> list[list[str]]:
@@ -133,26 +134,66 @@ def peel(words: list[str]) -> tuple[list[str], str | None]:
     return words, None
 
 
+def in_order(argv: list[str], words: list[str]) -> bool:
+    it = iter(words)
+    return all(item in it for item in argv)
+
+
+def acceptance_script(word: str, folder: str, home: str, top: str) -> bool:
+    for name, value in (("PWD", folder), ("HOME", home)):
+        word = word.replace("${" + name + "}", value).replace("$" + name, value)
+    if re.search(r"[$`]", word):
+        return False
+    return norm(absolute(word, folder, home)) == norm(f"{top}/scripts/acceptance.sh")
+
+
+def devloop_acceptance(words: list[str]) -> bool:
+    for i, word in enumerate(words):
+        if posixpath.basename(word) == "devloop.py":
+            if next((w for w in words[i + 1:] if not w.startswith("-")), None) == "acceptance":
+                return True
+    return False
+
+
+def nested_run(words: list[str], folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
+    for i, word in enumerate(words):
+        name = posixpath.basename(word)
+        if name in SHELLS:
+            script = shell_operand(words[i:])[0]
+            if script is not None and suite_run(script, folder, home, top, argvs):
+                return True
+        elif name == "eval" and suite_run(" ".join(words[i + 1:]), folder, home, top, argvs):
+            return True
+        elif name == "env" and is_run(drop_env(words[i:]), folder, home, top, argvs):
+            return True
+    return False
+
+
 def is_run(words: list[str], folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
-    words, script = peel(words)
-    if script is not None:
-        return suite_run(script, folder, home, top, argvs)
     if not words:
         return False
-    if any(argv and words[:len(argv)] == argv for argv in (peel(mapped)[0] for mapped in argvs)):
+    if devloop_acceptance(words):
         return True
-    if (len(words) > 2 and posixpath.basename(words[0]) in PYTHONS and posixpath.basename(words[1]) == "devloop.py"
-            and words[2] == "acceptance"):
-        return True
-    if top is None or re.search(r"[$`]", words[0]):
+    if posixpath.basename(words[0]) in READERS:
         return False
-    return norm(absolute(words[0], folder, home)) == norm(f"{top}/scripts/acceptance.sh")
+    if nested_run(words, folder, home, top, argvs):
+        return True
+    if any(argv and in_order(argv, words) for argv in (peel(mapped)[0] for mapped in argvs)):
+        return True
+    return top is not None and any(acceptance_script(word, folder, home, top) for word in words)
 
 
 def suite_run(command: str, folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
-    """True when a simple command of `command` runs the held-out suite; an unparseable command is no run."""
+    """True when a simple command of `command` runs the held-out suite; an unreadable command is a run when its text holds a run."""
     try:
         commands = walk(command, folder, home)
     except ValueError:
-        return False
+        return text_run(command, argvs)
     return any(is_run(words, where, home, top, argvs) for words, where in commands)
+
+
+def text_run(command: str, argvs: list[list[str]]) -> bool:
+    def holds(words: list[str]) -> bool:
+        return bool(re.search(".*?".join(rf"(?<![\w-]){re.escape(word)}(?![\w-])" for word in words), command, re.S))
+
+    return holds(["acceptance.sh"]) or holds(["devloop.py", "acceptance"]) or any(argv and holds(peel(argv)[0]) for argv in argvs)
