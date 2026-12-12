@@ -27,6 +27,29 @@ def refusal(line: str) -> tuple[int, str]:
     return 2, line + "\n"
 
 
+def bare_repos(root: Path, *, main_worktree: bool = True, main_cli: bool = True) -> Path:
+    seed = worktree_repo(root / "seed")["main"]
+    bare = root / "bare.git"
+    git(seed, "clone", "-q", "--bare", str(seed), str(bare))
+    if main_worktree:
+        git(bare, "worktree", "add", "-q", str(root / "bmain"), "main")
+        if not main_cli:
+            (root / "bmain" / ".agents" / "skills" / "dev-loop" / "scripts").unlink()
+    git(bare, "worktree", "add", "-q", "-b", "feat/bare", str(root / "bfeat"), "main")
+    return root / "bfeat"
+
+
+def bare_rows(wall: tuple[str, ...], root: Path, env: dict) -> list[tuple]:
+    no_main = refusal(GUARD.rstrip("\n") + ": no worktree of main holds the kit")
+    rows = []
+    for name, kwargs, expected in (("ok", {}, OK), ("no-main", {"main_worktree": False}, no_main),
+                                   ("no-cli", {"main_cli": False}, no_main)):
+        feat = bare_repos(root / name, **kwargs)
+        for caller, command in (({"agent_id": "a", "agent_type": "implementer"}, "ls src"), ({}, "git status")):
+            rows.append((wall, caller, "Bash", {"command": command}, feat, env, expected))
+    return rows
+
+
 def check(case: unittest.TestCase, rows: list[tuple]) -> None:
     calls = [(wall, {**caller, "cwd": str(cwd), "tool_name": tool, "tool_input": tool_input}, env)
              for wall, caller, tool, tool_input, cwd, env, _ in rows]
@@ -101,6 +124,9 @@ class ClaudeSuiteWallTests(unittest.TestCase):
                            ("Read", {"file_path": f"{self.main}/{HELD}/test_x.py"})], self.wt, refusal(READ))
         check(self, rows)
 
+    def test_slow_bare_repository_main_worktree(self) -> None:
+        check(self, bare_rows(CLAUDE_WALL, self.tmp, {"HOME": str(self.tmp)}))
+
     def test_fail_closed(self) -> None:
         implementer = {"agent_id": "a", "agent_type": "implementer"}
         env = {"HOME": str(self.tmp)}
@@ -155,6 +181,9 @@ class CodexSuiteWallTests(unittest.TestCase):
             result = run_wall(CODEX_WALL, {**tester, "cwd": str(self.wt), "tool_name": "Bash",
                                            "tool_input": {"command": command}}, self.env)
             self.assertNotIn(SUBAGENT_RUN, result.stderr)
+
+    def test_slow_bare_repository_main_worktree(self) -> None:
+        check(self, bare_rows(CODEX_WALL, self.tmp, self.env))
 
     def test_fail_closed(self) -> None:
         implementer = {"agent_id": "a", "agent_type": "implementer"}

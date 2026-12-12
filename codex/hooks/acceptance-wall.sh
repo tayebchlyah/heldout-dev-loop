@@ -21,7 +21,8 @@
 # One exception: after a search-scope block, search again on named source folders or with the suite excluded.
 # Search rule (#91): the Bash of a subagent but spec_tester cannot run a recursive search (grep -r, rg,
 # git grep, find) whose root is tests/acceptance or a folder above it, unless it excludes the
-# suite; the engine is devloop.py search-wall of the main checkout, called on every subagent Bash, and
+# suite; the engine is devloop.py search-wall of the main checkout (a bare first entry of git worktree list:
+# the first worktree on branch main, when KIT_ROOT is not set), called on every subagent Bash, and
 # no CLI or a CLI error blocks. Not walled: wrappers (xargs, env, command, sh -c, bash -c, eval), and ls -R, tree,
 # fd, ag, ack, git ls-files. The audit path rule backs up the search tools.
 # Tool walls (#97): MCP tools (mcp__*, read_mcp_resource, list_mcp_resources, list_mcp_resource_templates)
@@ -84,9 +85,13 @@ walled() {
 }
 search_check() {
   main=$KIT_MAIN
-  [ -n "$main" ] || main=$(git -C "$cwd" worktree list --porcelain 2>/dev/null | awk 'NR==1{w=substr($0,10)} /^bare$/{w=""} /^$/{exit} END{print w}')
+  [ -n "$main" ] || main=$(git -C "$cwd" worktree list --porcelain 2>/dev/null | awk 'NR==1{first=substr($0,10)} /^worktree /{p=substr($0,10);b=""} /^bare$/{bare=1} /^branch /{b=substr($0,8)} /^$/{if(!bare)exit; if(b=="refs/heads/main"){print p;exit}} END{if(!bare)print first}')
   cli=${KIT_ROOT:-$main}/.agents/skills/dev-loop/scripts/devloop.py
-  [ -f "$cli" ] || fail "search check failed"
+  if [ ! -f "$cli" ]; then
+    [ -z "$KIT_ROOT" ] && git -C "$cwd" worktree list --porcelain 2>/dev/null | grep -qx bare \
+      && fail "search check failed: no worktree of main holds the kit"
+    fail "search check failed"
+  fi
   out=$(printf '%s' "$input" | python3 -I "$cli" search-wall 2>/dev/null) || fail "search check failed"
   printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "search check failed"
   if [ "$(printf '%s' "$out" | jq -r '.deny')" = true ]; then
