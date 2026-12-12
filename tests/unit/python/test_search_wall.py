@@ -120,7 +120,12 @@ class SearchWallTests(unittest.TestCase):
                 f"cat <<'X' |\ngrep -r SECRET {held}\nX\nbash", f"cat <<'X' | # note\ngrep -r SECRET {held}\nX\nbash",
                 'echo "$(grep -r SECRET . >&2)"', 'echo "`grep -r SECRET .`"', 'x="$(grep -r SECRET tests)"',
                 f"echo `echo \\`grep -r SECRET {held}\\``", 'echo "`grep -r x \\"tests\\"`"',
-                f'echo "$(case x in a) grep -r SECRET {held} ;; esac)"']
+                f'echo "$(case x in a) grep -r SECRET {held} ;; esac)"',
+                "((echo '))' ) ) #' <<true\ngrep -rn SECRET .\ntrue\n#'\n",
+                "echo $((echo '))' ) ) #' <<true\ngrep -rn SECRET .\ntrue\n#'\n",
+                f"true #'\ngrep -r SECRET {held}\n#'", f"echo $(date)#; grep -r SECRET {held}",
+                f"echo `date`#; grep -r SECRET {held}", f"echo ${{x:- #$(grep -r SECRET {held})}}",
+                f"(true)#'\ngrep -r SECRET {held}\n#'"]
         allow = ["grep -rn make src tests/unit", "rg make src", "git grep make -- src", "find src -name x",
                  "cd src && grep -rn make .", "grep -n make src/app.py", "grep make README.md",
                  f"grep -rn make {held}/../../src", "cat src/app.py", "grep -rn --exclude-dir=acceptance make .",
@@ -132,7 +137,8 @@ class SearchWallTests(unittest.TestCase):
                  "rg make src/*.py", "find . -name tests -prune -o -print",
                  f"cat > notes.md <<'EOF'\ngrep -r SECRET {held}\nEOF\n", f"cat > notes.md <<\"EOF\"\ngrep -r SECRET {held}\nEOF\n",
                  "cat <<'A' <<'B'\ngrep -rn SECRET .\nA\nrg SECRET\nB", f"cat > run.sh <<'EOF'\ngrep -r x {held}\nEOF",
-                 "echo '$(grep -r SECRET tests)'"]
+                 "echo '$(grep -r SECRET tests)'", f"echo a#b'\ngrep -r SECRET {held}\n'", "echo ${#x}; echo $#",
+                 "echo $(date)#; ls"]
         for command, expected in [(c, DENY) for c in deny] + [(c, ALLOW) for c in allow]:
             with self.subTest(command=command):
                 self.assertEqual(decide(payload(self.top, "Bash", {"command": command}), {"HOME": str(self.top.parent)}),
@@ -172,6 +178,15 @@ class SearchWallTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(shell_tokens(text), expected)
         for text in ('echo "$(echo "a', 'echo "`ls', 'echo "$(case x in a) ls ;; esac)"'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                shell_tokens(text)
+
+    def test_shell_tokens_comments(self) -> None:
+        self.assertEqual(shell_tokens("true #'\nls\n#'"), [("word", "true"), ("op", ";"), ("word", "ls"), ("op", ";")])
+        self.assertEqual(shell_tokens("#x\nls;#y"), [("op", ";"), ("word", "ls"), ("op", ";")])
+        self.assertEqual(shell_tokens("echo a#b ${#x} $#"), [("word", w) for w in ("echo", "a#b", "${#x}", "$#")])
+        for text in ("echo $(date)#; ls", "echo `date`#; ls", "(true)#'\nls\n#'", "echo ${x:- #y}", "echo $[1 #]",
+                     "(( 1 #x ))"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 shell_tokens(text)
 

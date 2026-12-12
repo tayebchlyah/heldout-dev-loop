@@ -66,6 +66,9 @@ class SuiteReadTests(unittest.TestCase):
         self.assertFalse(self.bash(f"cat > notes.md <<'EOF'\ncat {HELD}/test_x.py\nEOF"))
         self.assertTrue(self.bash(f'ls "$(cat {HELD}/test_x.py)"'))
         self.assertTrue(self.bash(f'ls "`cat {HELD}/test_x.py`"'))
+        self.assertTrue(self.bash(f"true #'\ncat {HELD}/test_x.py\n#'"))
+        self.assertTrue(self.bash(f"echo $(date)#; cat {HELD}/test_x.py"))
+        self.assertFalse(self.bash("echo $(date)#; cat src/app.py"))
 
     def test_open_gaps_fail_closed(self) -> None:
         many = "{,}" * 9

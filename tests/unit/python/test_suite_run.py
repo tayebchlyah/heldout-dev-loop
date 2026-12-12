@@ -73,6 +73,9 @@ class SuiteRunTests(unittest.TestCase):
         self.assertTrue(run(self.top, "cat <<X\n$(scripts/acceptance.sh)\nX"))
         self.assertFalse(run(self.top, "cat > notes.md <<'EOF'\nscripts/acceptance.sh\nEOF"))
         self.assertTrue(run(self.top, 'ls "$(scripts/acceptance.sh)"'))
+        self.assertTrue(run(self.top, "true #'\nscripts/acceptance.sh\n#'"))
+        self.assertTrue(run(self.top, "echo $(date)#; scripts/acceptance.sh"))
+        self.assertFalse(run(self.top, "echo $(date)#; ls"))
 
     def test_mapped_argv_wrappers_are_peeled(self) -> None:
         for name, value, typed in (("make", "make -C e2e test", "make -C e2e test"),

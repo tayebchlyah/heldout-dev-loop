@@ -629,6 +629,9 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(audit_module.reads_files("cat <<X\n$(grep -r make .)\nX"))
         self.assertFalse(audit_module.reads_files("cat > notes.md <<'EOF'\ngrep -r make tests\nEOF"))
         self.assertTrue(audit_module.reads_files('echo "$(grep -r make .)"'))
+        self.assertTrue(audit_module.reads_files("true #'\ngrep -rn make .\n#'"))
+        self.assertTrue(audit_module.reads_files("echo $(date)#; grep -rn make ."))
+        self.assertFalse(audit_module.reads_files("echo $(date)#; ls"))
 
     def test_search_that_reads_files_taints(self) -> None:
         rows = ["grep -rn make .", "rg -l make", "git grep -n make", "find . -name '*.py'", "git ls-files | xargs grep make",
