@@ -6,7 +6,9 @@ import os
 import posixpath
 import re
 import subprocess
+from collections.abc import Iterable
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import Path
 
 from seal import ACCEPTANCE_DIR, SEARCH_WORD
@@ -18,6 +20,9 @@ SEARCH_BLOCK_MESSAGE = (f"Blocked: this search reaches the held-out suite {ACCEP
 WILD = re.compile(r"[*?\[{]")
 SUITE_NAMES = ("acceptance", "tests", ACCEPTANCE_DIR)
 OPS = ";&|()<>"
+SEPARATORS = frozenset("();|")
+BREAKS =frozenset(" \t\n" + OPS)
+PAREN_STEP ={"(": 1, ")": -1}
 KEEP_ALL = re.compile(r"<\(|>\(|\[\[|\(\(|[@*+?!]\(|`|\$'|\$\{|\$\[|\bcase\b")
 WORD_START = " \t\n;&|("
 COMPOUND = re.compile(r"(?:\{|if|while|until|for|select|function|alias)(?=[\s;&|()]|$)")
@@ -233,7 +238,8 @@ def strip_heredocs(text: str) -> str:
     i = line_start = 0
     compound = False
     prev = "\n"
-    while i < len(text):
+    size = len(text)
+    while i < size:
         c, step, drop = text[i], 1, False
         before = prev
         if c == "\\":
@@ -268,12 +274,12 @@ def strip_heredocs(text: str) -> str:
                 stack.pop()
         elif c == "<":
             run = i
-            while run < len(text) and text[run] == "<":
+            while run < size and text[run] == "<":
                 run += 1
             step = run - i
             if step == 2:
                 start = run
-                while start < len(text) and text[start] in " \t":
+                while start < size and text[start] in " \t":
                     start += 1
                 name = QUOTED_NAME.match(text, start)
                 if stack or compound or not name:
@@ -311,7 +317,7 @@ def _ticked(text: str, i: int, quoted: bool) -> tuple[list[tuple[str, str]], int
 
 
 def _separator(op: str) -> bool:
-    return bool(set(op) & set("();|")) or op in ("&", "&&")
+    return not SEPARATORS.isdisjoint(op) or op in ("&", "&&")
 
 
 def _graft(out: list[tuple[str, str]], start: int, held: list[list[tuple[str, str]]]) -> None:
@@ -334,7 +340,8 @@ def _scan(text: str, i: int, inner: bool) -> tuple[list[tuple[str, str]], int]:
     word: str | None = None
     quote, depth, start, closed = "", 0, 0, -1
     levels = {"{": 0, "[": 0, "(": 0}
-    while i < len(text):
+    size = len(text)
+    while i < size:
         c = text[i]
         before = text[i - 1] if i else "\n"
         if quote == "'":
@@ -355,6 +362,36 @@ def _scan(text: str, i: int, inner: bool) -> tuple[list[tuple[str, str]], int]:
                 continue
             else:
                 word = (word or "") + c
+        elif c in BREAKS:
+            if c in "()" and (levels["{"] or levels["["]):
+                raise ValueError("parenthesis in an open expansion")
+            if c == "(" and (levels["("] or text.startswith("((", i) and (word is None or word.endswith("$"))):
+                levels["("] += 1
+            elif c == ")" and levels["("]:
+                levels["("] -= 1
+            if word is not None:
+                out.append(("word", word))
+                word = None
+            if c == ")" and inner and depth == 0:
+                _graft(out, start, held)
+                return out, i + 1
+            depth += PAREN_STEP.get(c, 0)
+            end = i + 1
+            while c in OPS and c not in "()" and end < size and text[end] in OPS and text[end] not in "()":
+                end += 1
+            if c == "\n" or c in OPS:
+                op = ";" if c == "\n" else text[i:end]
+                if "<<" in op and HEREDOC_OP.search(op):
+                    raise ValueError("heredoc")
+                if _separator(op):
+                    _graft(out, start, held)
+                    held = []
+                    out.append(("op", op))
+                    start = len(out)
+                else:
+                    out.append(("op", op))
+            i = end
+            continue
         elif c == "\\":
             if text[i + 1:i + 2] != "\n":
                 word = (word or "") + text[i + 1:i + 2]
@@ -378,36 +415,6 @@ def _scan(text: str, i: int, inner: bool) -> tuple[list[tuple[str, str]], int]:
                 end = text.find("\n", i)
                 i = len(text) if end < 0 else end
                 continue
-        elif c in " \t\n" or c in OPS:
-            if c in "()" and (levels["{"] or levels["["]):
-                raise ValueError("parenthesis in an open expansion")
-            if c == "(" and (levels["("] or text.startswith("((", i) and (word is None or word.endswith("$"))):
-                levels["("] += 1
-            elif c == ")" and levels["("]:
-                levels["("] -= 1
-            if word is not None:
-                out.append(("word", word))
-                word = None
-            if c == ")" and inner and depth == 0:
-                _graft(out, start, held)
-                return out, i + 1
-            depth += {"(": 1, ")": -1}.get(c, 0)
-            end = i + 1
-            while c in OPS and c not in "()" and end < len(text) and text[end] in OPS and text[end] not in "()":
-                end += 1
-            if c == "\n" or c in OPS:
-                op = ";" if c == "\n" else text[i:end]
-                if HEREDOC_OP.search(op):
-                    raise ValueError("heredoc")
-                if _separator(op):
-                    _graft(out, start, held)
-                    held = []
-                    out.append(("op", op))
-                    start = len(out)
-                else:
-                    out.append(("op", op))
-            i = end
-            continue
         else:
             if c in "{[" and before == "$":
                 levels[c] += 1
@@ -430,7 +437,12 @@ def shell_tokens(text: str) -> list[tuple[str, str]]:
         raise ValueError("nesting too deep") from error
 
 
-def simple_commands(tokens: list[tuple[str, str]]) -> list:
+@lru_cache(maxsize=2)
+def _parsed(command: str) -> tuple[tuple[str, str], ...]:
+    return tuple(shell_tokens(strip_heredocs(command)))
+
+
+def simple_commands(tokens: Iterable[tuple[str, str]]) -> list:
     items: list = []
     words: list[str] = []
     piped = skip = False
@@ -615,7 +627,7 @@ def find_denied(args: list[str], folder: str, home: str, tops: list[tuple[str, s
 def walk(command: str, folder: str, home: str) -> list[tuple[list[str], str]]:
     scopes: list[str] = []
     found: list[tuple[list[str], str]] = []
-    for item in simple_commands(shell_tokens(strip_heredocs(command))):
+    for item in simple_commands(_parsed(command)):
         if item == "(":
             scopes.append(folder)
             continue

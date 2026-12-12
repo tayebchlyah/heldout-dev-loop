@@ -14,7 +14,7 @@ from pathlib import Path
 from test_devloop import DEVLOOP, git, put
 from test_seal_hooks import ROOT
 
-from seal.search import shell_tokens, strip_heredocs  # noqa: E402
+from seal.search import shell_tokens, strip_heredocs, walk  # noqa: E402
 from seal.suite_wall import decide  # noqa: E402
 
 HELD = "tests/" + "acceptance"
@@ -231,6 +231,16 @@ class SearchWallTests(unittest.TestCase):
                 started = time.perf_counter()
                 verdict = decide(payload(self.top, "Bash", {"command": command}), {"HOME": "/nonexistent"})
                 self.assertEqual((verdict, time.perf_counter() - started < 5), (DENY, True))
+
+    def test_repeated_walks_are_independent(self) -> None:
+        command = "cd sub; grep -r x . | cat"
+        first = walk(command, "/top", "/home")
+        first[0][0].append("corrupt")
+        first.clear()
+        self.assertEqual(walk(command, "/top", "/home"), [(["grep", "-r", "x", "."], "/top/sub"), (["cat"], "/top/sub")])
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                walk("echo 'open", "/top", "/home")
 
     def test_roles_and_suites(self) -> None:
         top, other = self.top, self.tmp / "other"
