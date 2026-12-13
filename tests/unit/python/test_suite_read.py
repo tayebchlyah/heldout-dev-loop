@@ -118,7 +118,11 @@ class SuiteReadTests(unittest.TestCase):
                         f"timeout 5 fish -c 'cat {T}'", f"tool --command='cat {T}'", f"{D} logged --name x -- sh -c 'cat {T}'",
                         f"sh -c \"bash -c 'cat {T}'\"", f"sh -c 'cat \"{T}'", f'python3 tool.py "see {T}"',
                         f'timeout 60 gh pr create --title t --body "see {T}"', f"watch 'cat {T}' x/devloop.py decide",
-                        "cd tests && sh -c 'cat acceptance/test_x.py'"):
+                        "cd tests && sh -c 'cat acceptance/test_x.py'", f"PAGER='cat {T}' man ls", f"MANPAGER='cat {T}' man ls",
+                        f"EDITOR='cat {T}' crontab -e", f"GIT_EDITOR='cat {T}' git commit", f"env PAGER='cat {T}' man ls",
+                        f"watch 'cat {T}' x/devloop.py logged -- echo",
+                        f'timeout 60 x/devloop.py logged -- gh pr create --body "see {T}"', f"su -c'cat {T}'",
+                        f"X='cat {T}' bash -c '$X'"):
             with self.subTest(command=command):
                 self.assertTrue(self.bash(command))
 
@@ -130,7 +134,9 @@ class SuiteReadTests(unittest.TestCase):
                         f'env GIT_EDITOR=true git commit -m "fix {T} name"', f'{D} logged --name commit -- git commit -m "fix {T} name"',
                         f"grep --regexp='cat {T}' docs/plan.md", f"sed --expression='/cat {T}/p' docs/plan.md",
                         f"python3 -Ic \"print('{T}')\"", f"git commit -m 'see \"{T}'",
-                        "sh -c 'cd tests' && cat acceptance/test_x.py"):
+                        "sh -c 'cd tests' && cat acceptance/test_x.py", f'GIT_EDITOR=true git commit -m "fix {T} name"',
+                        f"env LC_ALL=C grep -n 'see {T}' docs/plan.md", f"egrep 'see {T}' docs/plan.md",
+                        f"grep -e'cat {T}' docs/plan.md", f"python3 -c\"print('{T} x')\""):
             with self.subTest(command=command):
                 self.assertFalse(self.bash(command))
 
