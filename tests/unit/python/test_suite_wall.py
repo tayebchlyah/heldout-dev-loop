@@ -232,8 +232,19 @@ class SuiteWallTextTests(unittest.TestCase):
             for phrase in ("command string", "depth of 4", "`git`", "`gh`", "`echo`", "`printf`", "`decide`", "`pause`"):
                 with self.subTest(line=line[:12], phrase=phrase):
                     self.assertIn(phrase, line)
-        for phrase in ("an alias of `git` or `gh` that runs a shell command", "a command string in a non-path position"):
-            self.assertIn(phrase, gaps)
+        for phrase in ("a `NAME=value` word", "attached value of a short option", "`devloop.py` is the command word"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, run)
+                self.assertIn(phrase, read)
+        for phrase in ("`egrep`", "`fgrep`", "attached form", "`env LC_ALL=C grep -n"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, read if phrase != "`env LC_ALL=C grep -n" else run)
+        self.assertIn("reads the `python -c` value again", run)
+        for phrase in ("a command string in a non-path position", "`git -c core.pager=", "`GIT_PAGER`", "`git rebase --exec`",
+                       "`git submodule foreach`", "`GIT_PAGER='cat <path>' git log` is a hit",
+                       "a variable set in another tool call", "`$X` with no `X=...`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, gaps)
 
 
 if __name__ == "__main__":
