@@ -624,7 +624,7 @@ def find_denied(args: list[str], folder: str, home: str, tops: list[tuple[str, s
     return False
 
 
-def walk(command: str, folder: str, home: str) -> list[tuple[list[str], str]]:
+def walk(command: str, folder: str, home: str, assigned: list[tuple[str, str]] | None = None) -> list[tuple[list[str], str]]:
     scopes: list[str] = []
     found: list[tuple[list[str], str]] = []
     for item in simple_commands(_parsed(command)):
@@ -636,6 +636,8 @@ def walk(command: str, folder: str, home: str) -> list[tuple[list[str], str]]:
             continue
         words, detached = item
         while words and (words[0] in KEYWORDS or ASSIGNMENT.match(words[0])):
+            if assigned is not None and words[0] not in KEYWORDS:
+                assigned.append((words[0].split("=", 1)[1], folder))
             words = words[1:]
         if not words:
             continue

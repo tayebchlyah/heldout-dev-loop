@@ -158,15 +158,31 @@ def devloop_acceptance(words: list[str]) -> bool:
 
 
 def command_strings(words: list[str]) -> list[str]:
-    """Each word of a simple command, the value of a `--name=value` word, that holds a blank, a tab, a newline or `;|&()`."""
-    values = (word.split("=", 1)[1] if word.startswith("--") and "=" in word else word for word in words)
-    return [value for value in values if re.search(r"[ \t\n;|&()]", value)]
+    """Each word of a simple command, the value of a `--name=value` or `NAME=value` word, and each suffix of a `-abc` word after leading option letters, that holds a blank, a tab, a newline or `;|&()`."""
+    found: list[str] = []
+    for word in words:
+        if (word.startswith("--") or ASSIGNMENT.match(word)) and "=" in word:
+            word = word.split("=", 1)[1]
+        letters = re.match(r"-[A-Za-z]+", word)
+        found.append(word)
+        if letters:
+            found.extend(word[k:] for k in range(2, letters.end() + 1))
+    return [value for value in found if re.search(r"[ \t\n;|&()]", value)]
 
 
-def carrier(words: list[str]) -> bool:
-    """True when a simple command carries text: `git`, `gh`, `echo`, `printf`, or a `devloop.py` `decide` or `pause` call."""
+def anchored_logged(words: list[str]) -> list[str] | None:
+    i = 0
+    if posixpath.basename(words[0]) in ("python", "python3"):
+        i = next((k for k, word in enumerate(words) if k and not word.startswith("-")), len(words))
+    if i < len(words) and posixpath.basename(words[i]) == "devloop.py" and words[i + 1:i + 2] == ["logged"]:
+        rest = words[i + 2:]
+        return rest[rest.index("--") + 1:] if "--" in rest else []
+    return None
+
+
+def peeled(words: list[str]) -> list[str]:
     while words:
-        inner = logged_argv(words)
+        inner = anchored_logged(words)
         if ASSIGNMENT.match(words[0]):
             words = words[1:]
         elif inner is not None:
@@ -175,6 +191,12 @@ def carrier(words: list[str]) -> bool:
             words = drop_env(words)
         else:
             break
+    return words
+
+
+def carrier(words: list[str]) -> bool:
+    """True when a simple command carries text: `git`, `gh`, `echo`, `printf`, or a `devloop.py` `decide` or `pause` call."""
+    words = peeled(words)
     if not words:
         return False
     name = posixpath.basename(words[0])
@@ -217,17 +239,22 @@ def is_run(words: list[str], folder: str, home: str, top: str | None, argvs: lis
         return True
     if top is not None and any(acceptance_script(word, folder, home, top) for word in words):
         return True
-    return not carrier(words) and any(run_at(text, folder, home, top, argvs, level + 1) for text in command_strings(words))
+    inner = peeled(words)
+    if carrier(words) or (inner and posixpath.basename(inner[0]) in READERS):
+        return False
+    return any(run_at(text, folder, home, top, argvs, level + 1) for text in command_strings(words))
 
 
 def run_at(command: str, folder: str, home: str, top: str | None, argvs: list[list[str]], level: int) -> bool:
     if level > LEVELS:
         return text_run(command, argvs)
+    assigned: list[tuple[str, str]] = []
     try:
-        commands = walk(command, folder, home)
+        commands = walk(command, folder, home, assigned)
     except ValueError:
         return text_run(command, argvs)
-    return any(is_run(words, where, home, top, argvs, level) for words, where in commands)
+    return (any(is_run(words, where, home, top, argvs, level) for words, where in commands)
+            or any(run_at(value, where, home, top, argvs, level + 1) for value, where in assigned if command_strings([value])))
 
 
 def suite_run(command: str, folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
