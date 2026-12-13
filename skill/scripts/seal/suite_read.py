@@ -9,7 +9,7 @@ import re
 
 from seal.search import (GREP_FLAGS, GREP_LONG, PATTERN_GIVEN, RG_FLAGS, RG_LONG, UNKNOWN_DIR, WILD, absolute, braces,
                          inside, norm, parse_options, walk)
-from seal.suite_run import LEVELS, carrier, command_strings
+from seal.suite_run import LEVELS, carrier, command_strings, peeled
 
 NO_OPTIONS = frozenset()
 
@@ -109,9 +109,15 @@ def script_values(name: str, args: list[str]) -> list[str]:
 
 def strings_to_read(words: list[str]) -> list[str]:
     texts = command_strings(words)
-    for value in script_values(posixpath.basename(words[0]), words[1:]):
-        if value in texts:
-            texts.remove(value)
+    inner = peeled(words)
+    if inner:
+        name = posixpath.basename(inner[0])
+        for value in script_values({"egrep": "grep", "fgrep": "grep"}.get(name, name), inner[1:]):
+            if value in texts:
+                texts.remove(value)
+            attached = [text for text in texts if text.startswith("-") and text.endswith(value)]
+            dropped = {word[k:] for word in attached for k in range(2, len(word))} | set(attached)
+            texts = [text for text in texts if text not in dropped]
     return texts
 
 
@@ -123,13 +129,15 @@ def text_hit(command: str, tops: list[tuple[str, str]]) -> bool:
 def read_at(command: str, folder: str, home: str, tops: list[tuple[str, str]], level: int) -> bool:
     if level > LEVELS:
         return text_hit(command, tops)
+    assigned: list[tuple[str, str]] = []
     try:
-        commands = walk(command, folder, home)
+        commands = walk(command, folder, home, assigned)
     except ValueError:
         return text_hit(command, tops)
-    return any(read_command(words, where, home, tops)
-               or (not carrier(words) and any(read_at(text, where, home, tops, level + 1) for text in strings_to_read(words)))
-               for words, where in commands)
+    return (any(read_command(words, where, home, tops)
+                or (not carrier(words) and any(read_at(text, where, home, tops, level + 1) for text in strings_to_read(words)))
+                for words, where in commands)
+            or any(read_at(value, where, home, tops, level + 1) for value, where in assigned if command_strings([value])))
 
 
 def dotted(word: str) -> list[str]:

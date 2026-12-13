@@ -181,6 +181,7 @@ def anchored_logged(words: list[str]) -> list[str] | None:
 
 
 def peeled(words: list[str]) -> list[str]:
+    """The words after each leading `NAME=value`, `env` with its options and anchored `devloop.py logged ... --`, removed repeatedly."""
     while words:
         inner = anchored_logged(words)
         if ASSIGNMENT.match(words[0]):
