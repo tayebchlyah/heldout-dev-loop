@@ -14,7 +14,7 @@ from test_devloop import git, put
 from test_seal_hooks import ROOT  # noqa: F401
 
 from seal.search import walk  # noqa: E402
-from seal.suite_run import LEVELS, carrier, command_strings, mapped_argvs, suite_run  # noqa: E402
+from seal.suite_run import LEVELS, carrier, command_strings, mapped_argvs, peeled, suite_run  # noqa: E402
 
 D = "python3 .agents/skills/dev-loop/scripts/devloop.py"
 CONFIG = {"version": "3.0.0", "commands": {"acceptance": "make acceptance", "acceptance_failed": "make acceptance-failed"}}
@@ -141,6 +141,10 @@ class SuiteRunTests(unittest.TestCase):
         self.assertEqual(command_strings(["a", "b;c", "d|e", "f&g", "h(i", "j)k", "l\tm", "n\no", "p<q"]),
                          ["b;c", "d|e", "f&g", "h(i", "j)k", "l\tm", "n\no"])
         self.assertEqual(command_strings(["-e", "--name=value", "--a b"]), ["--a b"])
+        self.assertEqual(command_strings(["env", "X=make acceptance", "PAGER=less", "bash"]), ["make acceptance"])
+        self.assertIn("make acceptance", command_strings(["script", "-qcmake acceptance", "/dev/null"]))
+        self.assertEqual(command_strings(["fish", "-cmake acceptance"])[0], "-cmake acceptance")
+        self.assertNotIn("make acceptance", command_strings(["x", "--cmake acceptance"]))
 
     def test_carrier(self) -> None:
         for words in (["git", "commit", "-m", "a b"], ["/usr/bin/gh", "pr", "create"], ["echo", "a b"], ["printf", "%s", "a b"],
@@ -153,15 +157,31 @@ class SuiteRunTests(unittest.TestCase):
                 self.assertTrue(carrier(words))
         for words in (["timeout", "60", "gh", "pr", "create"], ["command", "git", "commit"], ["python3", "tool.py", "a b"],
                       ["watch", "cat x", "x/devloop.py", "decide"], [*D.split(), "gate"], ["python3.15", "x/devloop.py", "decide"],
-                      [*D.split(), "logged", "--name", "c", "git", "commit"], ["sh", "-c", "git commit"], ["env"], []):
+                      [*D.split(), "logged", "--name", "c", "git", "commit"], ["sh", "-c", "git commit"], ["env"], [],
+                      ["watch", "make acceptance", "x/devloop.py", "logged", "--", "echo"],
+                      ["timeout", "5", "x/devloop.py", "logged", "--", "echo", "make acceptance"]):
             with self.subTest(words=words):
                 self.assertFalse(carrier(words))
+
+    def test_peeled(self) -> None:
+        self.assertEqual(peeled(["A=1", "env", "-i", "B=2", *D.split(), "logged", "--name", "c", "--", "env", "git", "x"]), ["git", "x"])
+        self.assertEqual(peeled(["python3", "-I", "x/devloop.py", "logged", "--", "echo", "a b"]), ["echo", "a b"])
+        for words in (["watch", "x/devloop.py", "logged", "--", "echo"], ["timeout", "5", "x/devloop.py", "logged", "--", "echo"]):
+            with self.subTest(words=words):
+                self.assertEqual(peeled(words), words)
 
     def test_command_strings_are_runs(self) -> None:
         for command in ("ssh host 'make acceptance'", "watch 'scripts/acceptance.sh'", f"su -c '{D} acceptance'",
                         "timeout 5 fish -c 'make acceptance'", "$SHELL -c 'make acceptance'", "tool --command='make acceptance'",
                         "ssh h \"ssh h2 'make acceptance'\"", "ssh host 'make \"acceptance'", "x 'cd e2e; make acceptance'",
-                        "timeout 60 gh pr create --body 'make acceptance'"):
+                        "timeout 60 gh pr create --body 'make acceptance'",
+                        "watch 'make acceptance' x/devloop.py logged -- echo",
+                        "timeout 5 x/devloop.py logged -- echo 'make acceptance'",
+                        "PAGER='make acceptance' man ls", "MANPAGER='make acceptance' man ls",
+                        "X='make acceptance' bash -c '$X'", "env X='make acceptance' bash -c '$X'",
+                        "X='make acceptance'; $X", "export X='make acceptance'; eval \"$X\"",
+                        "fish -c'make acceptance'", "su -c'make acceptance'", "script -qc'make acceptance' /dev/null",
+                        "timeout 5 fish -c'make acceptance'"):
             with self.subTest(command=command):
                 self.assertTrue(run(self.top, command))
 
@@ -172,7 +192,9 @@ class SuiteRunTests(unittest.TestCase):
                         'gh pr comment 1 --body "make acceptance is green"', "sh -c 'make test'", 'echo "make acceptance"',
                         "printf '%s\\n' 'make acceptance'", 'env GIT_EDITOR=true git commit -m "make acceptance"',
                         f'env -i FOO=1 {D} logged --name c -- env GIT_EDITOR=true git commit -m "make acceptance"',
-                        "git commit -m 'make \"acceptance'", "x 'a b'"):
+                        "git commit -m 'make \"acceptance'", "x 'a b'",
+                        "GIT_EDITOR=true git commit -m \"make acceptance\"", "FOO=1 make test",
+                        "env LC_ALL=C grep -n 'make acceptance' docs/plan.md"):
             with self.subTest(command=command):
                 self.assertFalse(run(self.top, command))
 
@@ -193,6 +215,9 @@ class SuiteRunTests(unittest.TestCase):
                          [(["cat", "x"], "/r/tests"), (["ls"], "/a"), (["pwd"], "/r/tests")])
         with self.assertRaises(ValueError):
             walk("cat 'x", "/r", "/h")
+        assigned: list[tuple[str, str]] = []
+        walk("A='a b' B=c cat x; cd t; D=e; (F=g ls)", "/r", "/h", assigned)
+        self.assertEqual(assigned, [("a b", "/r"), ("c", "/r"), ("e", "/r/t"), ("g", "/r/t")])
 
 
 if __name__ == "__main__":
