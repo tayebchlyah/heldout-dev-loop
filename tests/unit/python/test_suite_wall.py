@@ -224,6 +224,17 @@ class SuiteWallTextTests(unittest.TestCase):
         for path in ("skill/SKILL.md", "reference/kit.md"):
             self.assertLessEqual(len((ROOT / path).read_bytes()), 40000, path)
 
+    def test_search_wall_names_command_strings(self) -> None:
+        lines = self.text("reference/cli/search-wall.md").splitlines()
+        read, run, gaps = (next(line for line in lines if line.startswith(head))
+                           for head in ("- Read rule", "- Run match:", "- Written gaps:"))
+        for line in (read, run):
+            for phrase in ("command string", "depth of 4", "`git`", "`gh`", "`echo`", "`printf`", "`decide`", "`pause`"):
+                with self.subTest(line=line[:12], phrase=phrase):
+                    self.assertIn(phrase, line)
+        for phrase in ("an alias of `git` or `gh` that runs a shell command", "a command string in a non-path position"):
+            self.assertIn(phrase, gaps)
+
 
 if __name__ == "__main__":
     unittest.main()
