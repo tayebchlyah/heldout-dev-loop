@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import shlex
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -12,6 +14,10 @@ from test_search_wall import HELD, search_repo
 
 from seal.search import suites  # noqa: E402
 from seal.suite_read import read_denied  # noqa: E402
+from seal.suite_run import LEVELS  # noqa: E402
+
+D = "python3 .agents/skills/dev-loop/scripts/devloop.py"
+T = f"{HELD}/test_x.py"
 
 
 class SuiteReadTests(unittest.TestCase):
@@ -105,6 +111,40 @@ class SuiteReadTests(unittest.TestCase):
                                   (f"python3 -I {HELD}/test_x.py", True)):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command), expected)
+
+    def test_command_strings_are_read_again(self) -> None:
+        for command in (f"sh -c 'cat {T}'", f'bash -c "cat {T}"', "sh -c 'cd tests; cat acceptance/test_x.py'", f'eval "cat {T}"',
+                        f"ssh host 'cat {T}'", f"watch 'cat {T}'", f"su -c 'cat {T}'", f"$SHELL -c 'cat {T}'",
+                        f"timeout 5 fish -c 'cat {T}'", f"tool --command='cat {T}'", f"{D} logged --name x -- sh -c 'cat {T}'",
+                        f"sh -c \"bash -c 'cat {T}'\"", f"sh -c 'cat \"{T}'", f'python3 tool.py "see {T}"',
+                        f'timeout 60 gh pr create --title t --body "see {T}"', f"watch 'cat {T}' x/devloop.py decide",
+                        "cd tests && sh -c 'cat acceptance/test_x.py'"):
+            with self.subTest(command=command):
+                self.assertTrue(self.bash(command))
+
+    def test_carriers_and_non_path_positions_are_not_read_again(self) -> None:
+        for command in (f'git commit -m "fix {T} name"', f'{D} decide --kind discovery --what "{T} is slow" --why x --evidence y',
+                        f'gh pr create --title t --body "see {T} for the case"', f'echo "cat {T}"', f"printf '%s' 'cat {T}'",
+                        "sh -c 'cat src/app.py'", f'grep -n "{T} is" docs/plan.md', f"rg 'cat {T}' docs",
+                        f"sed -n '/cat {T}/p' docs/plan.md", f"awk '/cat {T}/' docs/plan.md", f"python3 -c \"print('{T}')\"",
+                        f'env GIT_EDITOR=true git commit -m "fix {T} name"', f'{D} logged --name commit -- git commit -m "fix {T} name"',
+                        f"grep --regexp='cat {T}' docs/plan.md", f"sed --expression='/cat {T}/p' docs/plan.md",
+                        f"python3 -Ic \"print('{T}')\"", f"git commit -m 'see \"{T}'",
+                        "sh -c 'cd tests' && cat acceptance/test_x.py"):
+            with self.subTest(command=command):
+                self.assertFalse(self.bash(command))
+
+    def test_depth_of_command_strings(self) -> None:
+        text = f'grep -n "cat {T}" docs/plan.md'
+        for level in range(1, LEVELS + 2):
+            text = "x " + shlex.quote(text)
+            with self.subTest(level=level):
+                self.assertEqual(self.bash(text), level > LEVELS)
+
+    def test_many_command_strings_stay_fast(self) -> None:
+        command = "; ".join(f"x 'a{k} b'" for k in range(5000))
+        started = time.perf_counter()
+        self.assertEqual((self.bash(command), time.perf_counter() - started < 10), (False, True))
 
     def test_second_top(self) -> None:
         other = self.tmp / "other"

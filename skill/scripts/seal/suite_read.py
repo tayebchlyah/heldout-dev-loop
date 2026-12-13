@@ -9,6 +9,7 @@ import re
 
 from seal.search import (GREP_FLAGS, GREP_LONG, PATTERN_GIVEN, RG_FLAGS, RG_LONG, UNKNOWN_DIR, WILD, absolute, braces,
                          inside, norm, parse_options, walk)
+from seal.suite_run import LEVELS, carrier, command_strings
 
 NO_OPTIONS = frozenset()
 
@@ -86,6 +87,51 @@ def operands(name: str, args: list[str]) -> list[str]:
     return [arg for arg in args if not arg.startswith("-")]
 
 
+def script_values(name: str, args: list[str]) -> list[str]:
+    if name in ("grep", "rg"):
+        flags, long = (GREP_FLAGS, GREP_LONG) if name == "grep" else (RG_FLAGS, RG_LONG)
+        options, found, _ = parse_options(args, "efmABCdD" if name == "grep" else "efgtTmABCjMrdE", long, flags)
+        names = {option for option, _ in options}
+        given = [value for option, value in options if option in ("-e", "--regexp") and value]
+        return given if names & PATTERN_GIVEN or "--files" in names else given + found[:1]
+    if name == "sed":
+        options, found, _ = parse_options(args, "ef", ("--expression", "--file"), NO_OPTIONS)
+        given = [value for option, value in options if option in ("-e", "--expression") and value]
+        return given if {option for option, _ in options} & {"-e", "-f", "--expression", "--file"} else found[:1]
+    if name == "awk":
+        options, found, _ = parse_options(args, "fvF", (), NO_OPTIONS)
+        return [] if any(option == "-f" for option, _ in options) else found[:1]
+    if name in ("python", "python3"):
+        options, _, _ = parse_options(args, "cmWX", (), NO_OPTIONS)
+        return [value for option, value in options if option == "-c" and value]
+    return []
+
+
+def strings_to_read(words: list[str]) -> list[str]:
+    texts = command_strings(words)
+    for value in script_values(posixpath.basename(words[0]), words[1:]):
+        if value in texts:
+            texts.remove(value)
+    return texts
+
+
+def text_hit(command: str, tops: list[tuple[str, str]]) -> bool:
+    lowered = command.lower()
+    return any(suite.lower() in lowered or posixpath.relpath(suite, top).lower() in lowered for top, suite in tops)
+
+
+def read_at(command: str, folder: str, home: str, tops: list[tuple[str, str]], level: int) -> bool:
+    if level > LEVELS:
+        return text_hit(command, tops)
+    try:
+        commands = walk(command, folder, home)
+    except ValueError:
+        return text_hit(command, tops)
+    return any(read_command(words, where, home, tops)
+               or (not carrier(words) and any(read_at(text, where, home, tops, level + 1) for text in strings_to_read(words)))
+               for words, where in commands)
+
+
 def dotted(word: str) -> list[str]:
     parts = word.split(".")
     return [path for k in range(1, len(parts) + 1) for path in ("/".join(parts[:k]), "/".join(parts[:k]) + ".py")]
@@ -104,15 +150,10 @@ def read_command(words: list[str], folder: str, home: str, tops: list[tuple[str,
 
 
 def read_denied(tool: str, tool_input: dict, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
-    """True when the call reads a file or folder of a held-out suite: a path field or a read command operand."""
+    """True when the call reads a file or folder of a held-out suite: a path field, a read command operand, or one in a command string."""
     if tool in ("Bash", "Monitor"):
         command = tool_input.get("command")
         if not isinstance(command, str):
             return False
-        try:
-            commands = walk(command, folder, home)
-        except ValueError:
-            lowered = command.lower()
-            return any(suite.lower() in lowered or posixpath.relpath(suite, top).lower() in lowered for top, suite in tops)
-        return any(read_command(words, where, home, tops) for words, where in commands)
+        return read_at(command, folder, home, tops, 0)
     return any(hit(word, folder, home, tops) for word in tool_words(tool, tool_input, folder))
