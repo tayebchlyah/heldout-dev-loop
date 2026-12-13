@@ -19,6 +19,8 @@ ENV_SPLIT = ("-S", "--split-string")
 SHELL_VALUED = ("-o", "-O", "+o", "+O", "--rcfile", "--init-file")
 SHELLS = ("bash", "sh", "zsh")
 READERS = ("cat", "head", "tail", "less", "more", "bat", "grep", "rg", "sed", "awk", "wc", "ls", "diff", "git", "chmod", "shellcheck")
+CARRIERS = ("git", "gh", "echo", "printf")
+LEVELS = 4
 
 
 def mapped_argvs(top: Path) -> list[list[str]]:
@@ -155,41 +157,82 @@ def devloop_acceptance(words: list[str]) -> bool:
     return False
 
 
-def nested_run(words: list[str], folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
+def command_strings(words: list[str]) -> list[str]:
+    """Each word of a simple command, the value of a `--name=value` word, that holds a blank, a tab, a newline or `;|&()`."""
+    values = (word.split("=", 1)[1] if word.startswith("--") and "=" in word else word for word in words)
+    return [value for value in values if re.search(r"[ \t\n;|&()]", value)]
+
+
+def carrier(words: list[str]) -> bool:
+    """True when a simple command carries text: `git`, `gh`, `echo`, `printf`, or a `devloop.py` `decide` or `pause` call."""
+    while words:
+        inner = logged_argv(words)
+        if ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        elif inner is not None:
+            words = inner
+        elif posixpath.basename(words[0]) == "env":
+            words = drop_env(words)
+        else:
+            break
+    if not words:
+        return False
+    name = posixpath.basename(words[0])
+    if name in CARRIERS:
+        return True
+    rest = words[1:]
+    if name in ("python", "python3"):
+        rest = [word for word in rest if not word.startswith("-")]
+        if not rest:
+            return False
+        name, rest = posixpath.basename(rest[0]), rest[1:]
+    subcommand = next((word for word in rest if not word.startswith("-")), None)
+    return name == "devloop.py" and subcommand in ("decide", "pause")
+
+
+def nested_run(words: list[str], folder: str, home: str, top: str | None, argvs: list[list[str]], level: int) -> bool:
     for i, word in enumerate(words):
         name = posixpath.basename(word)
         if name in SHELLS:
             script = shell_operand(words[i:])[0]
-            if script is not None and suite_run(script, folder, home, top, argvs):
+            if script is not None and run_at(script, folder, home, top, argvs, level):
                 return True
-        elif name == "eval" and suite_run(" ".join(words[i + 1:]), folder, home, top, argvs):
+        elif name == "eval" and run_at(" ".join(words[i + 1:]), folder, home, top, argvs, level):
             return True
-        elif name == "env" and is_run(drop_env(words[i:]), folder, home, top, argvs):
+        elif name == "env" and is_run(drop_env(words[i:]), folder, home, top, argvs, level):
             return True
     return False
 
 
-def is_run(words: list[str], folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
+def is_run(words: list[str], folder: str, home: str, top: str | None, argvs: list[list[str]], level: int) -> bool:
     if not words:
         return False
     if devloop_acceptance(words):
         return True
     if posixpath.basename(words[0]) in READERS:
         return False
-    if nested_run(words, folder, home, top, argvs):
+    if nested_run(words, folder, home, top, argvs, level):
         return True
     if any(argv and in_order(argv, words) for argv in (peel(mapped)[0] for mapped in argvs)):
         return True
-    return top is not None and any(acceptance_script(word, folder, home, top) for word in words)
+    if top is not None and any(acceptance_script(word, folder, home, top) for word in words):
+        return True
+    return not carrier(words) and any(run_at(text, folder, home, top, argvs, level + 1) for text in command_strings(words))
 
 
-def suite_run(command: str, folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
-    """True when a simple command of `command` runs the held-out suite; an unreadable command is a run when its text holds a run."""
+def run_at(command: str, folder: str, home: str, top: str | None, argvs: list[list[str]], level: int) -> bool:
+    if level > LEVELS:
+        return text_run(command, argvs)
     try:
         commands = walk(command, folder, home)
     except ValueError:
         return text_run(command, argvs)
-    return any(is_run(words, where, home, top, argvs) for words, where in commands)
+    return any(is_run(words, where, home, top, argvs, level) for words, where in commands)
+
+
+def suite_run(command: str, folder: str, home: str, top: str | None, argvs: list[list[str]]) -> bool:
+    """True when a simple command of `command`, or of a command string in it, runs the held-out suite; an unreadable command is a run when its text holds a run."""
+    return run_at(command, folder, home, top, argvs, 0)
 
 
 def text_run(command: str, argvs: list[list[str]]) -> bool:

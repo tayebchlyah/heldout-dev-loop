@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import json
+import shlex
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from test_devloop import git, put
 from test_seal_hooks import ROOT  # noqa: F401
 
 from seal.search import walk  # noqa: E402
-from seal.suite_run import mapped_argvs, suite_run  # noqa: E402
+from seal.suite_run import LEVELS, carrier, command_strings, mapped_argvs, suite_run  # noqa: E402
 
 D = "python3 .agents/skills/dev-loop/scripts/devloop.py"
 CONFIG = {"version": "3.0.0", "commands": {"acceptance": "make acceptance", "acceptance_failed": "make acceptance-failed"}}
@@ -132,6 +134,59 @@ class SuiteRunTests(unittest.TestCase):
     def test_no_top_keeps_b(self) -> None:
         self.assertFalse(suite_run("make acceptance", "/", "/x", None, []))
         self.assertTrue(suite_run(f"{D} acceptance", "/", "/x", None, []))
+
+    def test_command_strings(self) -> None:
+        self.assertEqual(command_strings(["sh", "-c", "cat x"]), ["cat x"])
+        self.assertEqual(command_strings(["tool", "--command=cat x", "--x=y", "-c"]), ["cat x"])
+        self.assertEqual(command_strings(["a", "b;c", "d|e", "f&g", "h(i", "j)k", "l\tm", "n\no", "p<q"]),
+                         ["b;c", "d|e", "f&g", "h(i", "j)k", "l\tm", "n\no"])
+        self.assertEqual(command_strings(["-e", "--name=value", "--a b"]), ["--a b"])
+
+    def test_carrier(self) -> None:
+        for words in (["git", "commit", "-m", "a b"], ["/usr/bin/gh", "pr", "create"], ["echo", "a b"], ["printf", "%s", "a b"],
+                      ["env", "GIT_EDITOR=true", "git", "commit"], ["env", "-i", "-u", "X", "gh", "pr"], ["FOO=1", "echo"],
+                      [*D.split(), "logged", "--name", "c", "--", "git", "commit", "-m", "a b"],
+                      ["env", "-i", "FOO=1", *D.split(), "logged", "--name", "c", "--", "env", "GIT_EDITOR=true", "git", "commit"],
+                      [*D.split(), "decide", "--what", "a b"], ["python3", "-I", "x/devloop.py", "--quiet", "pause"],
+                      ["python", "x/devloop.py", "decide"], ["skill/scripts/devloop.py", "decide"]):
+            with self.subTest(words=words):
+                self.assertTrue(carrier(words))
+        for words in (["timeout", "60", "gh", "pr", "create"], ["command", "git", "commit"], ["python3", "tool.py", "a b"],
+                      ["watch", "cat x", "x/devloop.py", "decide"], [*D.split(), "gate"], ["python3.15", "x/devloop.py", "decide"],
+                      [*D.split(), "logged", "--name", "c", "git", "commit"], ["sh", "-c", "git commit"], ["env"], []):
+            with self.subTest(words=words):
+                self.assertFalse(carrier(words))
+
+    def test_command_strings_are_runs(self) -> None:
+        for command in ("ssh host 'make acceptance'", "watch 'scripts/acceptance.sh'", f"su -c '{D} acceptance'",
+                        "timeout 5 fish -c 'make acceptance'", "$SHELL -c 'make acceptance'", "tool --command='make acceptance'",
+                        "ssh h \"ssh h2 'make acceptance'\"", "ssh host 'make \"acceptance'", "x 'cd e2e; make acceptance'",
+                        "timeout 60 gh pr create --body 'make acceptance'"):
+            with self.subTest(command=command):
+                self.assertTrue(run(self.top, command))
+
+    def test_readers_and_carriers_hold_no_run(self) -> None:
+        for command in ('grep -n "make acceptance" docs/plan.md', 'git commit -m "run make acceptance later"',
+                        f'{D} logged --name commit -- git commit -m "run make acceptance later"',
+                        f'{D} decide --kind discovery --what "ran scripts/acceptance.sh" --why x --evidence y',
+                        'gh pr comment 1 --body "make acceptance is green"', "sh -c 'make test'", 'echo "make acceptance"',
+                        "printf '%s\\n' 'make acceptance'", 'env GIT_EDITOR=true git commit -m "make acceptance"',
+                        f'env -i FOO=1 {D} logged --name c -- env GIT_EDITOR=true git commit -m "make acceptance"',
+                        "git commit -m 'make \"acceptance'", "x 'a b'"):
+            with self.subTest(command=command):
+                self.assertFalse(run(self.top, command))
+
+    def test_depth_of_command_strings(self) -> None:
+        text = 'grep "make acceptance" docs/plan.md'
+        for level in range(1, LEVELS + 2):
+            text = "x " + shlex.quote(text)
+            with self.subTest(level=level):
+                self.assertEqual(run(self.top, text), level > LEVELS)
+
+    def test_many_command_strings_stay_fast(self) -> None:
+        command = "; ".join(f"x 'a{k} b'" for k in range(5000))
+        started = time.perf_counter()
+        self.assertEqual((run(self.top, command), time.perf_counter() - started < 5), (False, True))
 
     def test_walk_yields_words_and_folders(self) -> None:
         self.assertEqual(walk("cd tests && FOO=1 cat x; (cd /a; ls) ; pwd", "/r", "/h"),
