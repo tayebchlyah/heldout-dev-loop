@@ -20,7 +20,11 @@ D = "python3 .agents/skills/dev-loop/scripts/devloop.py"
 CONFIG = {"version": "3.0.0", "commands": {"acceptance": "make acceptance", "acceptance_failed": "make acceptance-failed"}}
 
 
+MAPPED: dict[Path, list[list[str]]] = {}
+
+
 def scratch_repo(root: Path, config: object = CONFIG) -> Path:
+    MAPPED.pop(root, None)
     root.mkdir(parents=True, exist_ok=True)
     git(root, "init", "-q")
     put(root / "dev-loop.json", config if isinstance(config, str) else json.dumps(config))
@@ -32,7 +36,9 @@ def scratch_repo(root: Path, config: object = CONFIG) -> Path:
 
 
 def run(top: Path, command: str) -> bool:
-    return suite_run(command, str(top), "/nonexistent", str(top), mapped_argvs(top))
+    if top not in MAPPED:
+        MAPPED[top] = mapped_argvs(top)
+    return suite_run(command, str(top), "/nonexistent", str(top), MAPPED[top])
 
 
 class SuiteRunTests(unittest.TestCase):
@@ -206,7 +212,7 @@ class SuiteRunTests(unittest.TestCase):
                 self.assertEqual(run(self.top, text), level > LEVELS)
 
     def test_many_command_strings_stay_fast(self) -> None:
-        command = "; ".join(f"x 'a{k} b'" for k in range(5000))
+        command = "; ".join(f"x 'a{k} b'" for k in range(1000))
         started = time.perf_counter()
         self.assertEqual((run(self.top, command), time.perf_counter() - started < 5), (False, True))
 

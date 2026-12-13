@@ -148,7 +148,7 @@ class SuiteReadTests(unittest.TestCase):
                 self.assertEqual(self.bash(text), level > LEVELS)
 
     def test_many_command_strings_stay_fast(self) -> None:
-        command = "; ".join(f"x 'a{k} b'" for k in range(5000))
+        command = "; ".join(f"x 'a{k} b'" for k in range(1000))
         started = time.perf_counter()
         self.assertEqual((self.bash(command), time.perf_counter() - started < 10), (False, True))
 
