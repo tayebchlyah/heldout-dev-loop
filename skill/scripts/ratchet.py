@@ -109,8 +109,8 @@ def load(path: Path) -> dict | None:
     return record
 
 
-def lookup(top: Path, kind: str, main_ref: str) -> dict | None:
-    base = git(top, "merge-base", "HEAD", main_ref)
+def lookup(top: Path, kind: str, main_ref: str, head: str = "HEAD") -> dict | None:
+    base = git(top, "merge-base", head, main_ref)
     trees = git(top, "log", "--first-parent", f"-n{LOOKBACK}", "--format=%T", base) if base else None
     folder = store(top, kind)
     for tree in (trees or "").split():
@@ -118,6 +118,23 @@ def lookup(top: Path, kind: str, main_ref: str) -> dict | None:
         if record:
             return record
     return None
+
+
+def slow_marked(top: Path, head: str, main_ref: str) -> list[str]:
+    """Slow-marked ids of the gate record of the `head` tree that the baseline record does not hold; [] when either
+    record is missing or `test_time` is off or invalid at `main_ref`."""
+    try:
+        if limits(top, main_ref, "gate") is None:
+            return []
+    except ValueError:
+        return []
+    tree = git(top, "rev-parse", f"{head}^{{tree}}")
+    record = load(store(top, "gate") / f"{tree}.json") if tree else None
+    base = lookup(top, "gate", main_ref, head)
+    if record is None or base is None:
+        return []
+    known = set(base["times"]) | set(base.get("skipped", []))
+    return sorted(i for i in set(record["times"]) | set(record.get("skipped", [])) if SLOW.search(i) and i not in known)
 
 
 def waivers(repo: Path, main_ref: str, head: str) -> list[dict]:

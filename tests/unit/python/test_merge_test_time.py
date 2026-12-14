@@ -1,8 +1,9 @@
-"""`merge-check`: the `test-time-waived` reason and the `test_time` key of `config-changed`."""
+"""`merge-check`: the `test-time-waived` and `slow-marked` reasons and the `test_time` key of `config-changed`."""
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from test_devloop import git
 from test_merge_check import MergeCheckCase
@@ -20,6 +21,35 @@ class MergeTestTimeTests(MergeCheckCase):
         self.assertEqual(out["merge"], "human")
         self.assertEqual(self.reasons(out, "test-time-waived"),
                          [{"reason": "test-time-waived", "commit": sha, "waiver": "new subsystem"}])
+
+    def test_slow_marked_rows(self) -> None:
+        wt, sha = self.reviewed_feature()
+        common = git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+        folder = Path(common) / "dev-loop" / "test-times" / "gate"
+        folder.mkdir(parents=True)
+
+        def record(rev: str, cwd: Path, times: dict) -> Path:
+            tree = git(cwd, "rev-parse", f"{rev}^{{tree}}").strip()
+            path = folder / f"{tree}.json"
+            path.write_text(json.dumps({"tree": tree, "head": self.head(cwd), "at": "2026-12-14T00:00:00Z",
+                                        "times": times, "skipped": []}))
+            return path
+
+        main = record("HEAD", self.repo, {"a": 1.0})
+        head = record("HEAD", wt, {"a": 1.0, "n_slow_new": 3.0, "n_new": 1.0})
+        out = self.ok(wt)
+        self.assertEqual((out["merge"], self.reasons(out, "slow-marked")),
+                         ("human", [{"reason": "slow-marked", "ids": ["n_slow_new"]}]))
+        for name, path in (("no head record", head), ("no main record", main)):
+            with self.subTest(name):
+                text = path.read_text()
+                path.unlink()
+                self.assertEqual(self.reasons(self.ok(wt), "slow-marked"), [])
+                path.write_text(text)
+        for value in (False, {"gate": {"max": -1}}):
+            with self.subTest(test_time=value):
+                self.main_config({"version": "2.0.0", "test_time": value})
+                self.assertEqual(self.reasons(self.ok(wt), "slow-marked"), [])
 
     def test_test_time_change_needs_a_human(self) -> None:
         base = {"version": "0.0.0"}
