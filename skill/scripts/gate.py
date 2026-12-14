@@ -188,6 +188,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
     if not parsed:
         payload["hint"] = JUNIT_HINT
     import ratchet
+    import retime
     import size
     from notes_path import main_ref
     from seal.check import check
@@ -196,10 +197,10 @@ def cmd_gate(args: argparse.Namespace) -> int:
     payload["seal"] = check(top, True)
     payload["weakened"] = weakened(top)
     payload["size"] = size.check(top, "uncommitted")
-    payload["ratchet"] = ratchet.check("gate", top, reports, main_ref(top), log)
+    payload["ratchet"], retimed = retime.gate_ratchet(top, reports, main_ref(top), log, env)
     ok = payload["exit"] == 0 and payload["seal"]["ok"] and payload["size"]["ok"] and payload["ratchet"]["ok"]
     if (ok and payload["scope"] != "changed" and payload["ratchet"]["state"] in ("checked", "no-baseline")
             and ratchet.clean(top)):
         payload["ratchet"]["record"] = ratchet.write_record("gate", top, reports, payload["ratchet"]["factor"] or 1.0,
-                                                            payload["ratchet"]["cached"])
+                                                            payload["ratchet"]["cached"], retimed)
     return emit(payload, 0 if ok else 1)

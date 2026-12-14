@@ -14,7 +14,7 @@ Dogfood: repo runs dev-loop on itself, installed kit pinned to the latest tag, r
 - `skill/SKILL.md`: the dev-loop skill payload.
 - `skill/references/`: harness routes (`claude.md`, `codex.md`), `bootstrap.md` (Stage 0), `building.md`, `coding-standards.md` (template), `tests.md`, `spec.md`, `mutation.md`, `benchmark.md`, `maps.md`, `verify.md`, `deferred.md`, `pause.md` (pause, continue), `build.md` (parallel build); `skill/references/second-review.md`: second reviewer prompt.
 - `skill/scripts/devloop.py`: `devloop` CLI: parser, dispatch, shared git helpers.
-- `skill/scripts/status.py`: `status`; `merge_check.py`: `merge-check`; `cleanup.py`: `cleanup`; `gate.py`: `logged`, `gate`; `ratchet.py`: time ratchet.
+- `skill/scripts/status.py`: `status`; `merge_check.py`: `merge-check`; `cleanup.py`: `cleanup`; `gate.py`: `logged`, `gate`; `ratchet.py`: time ratchet; `retime.py`: its re-time of red ids.
 - `skill/scripts/check_setup.py`: post-install verifier; `security_skill.py`: its security-audit skill check; `capabilities.py`: its `capabilities` and `commands.acceptance` lines; `notes_path.py`: notes path resolver.
 - `skill/scripts/source_dirs.py`: `source_dirs` key: validator, matcher, main ref read, setup lines; `source_wall.py`: `source-wall`; `stacks.py`: `stack-detect`, the `stacks` lines; `skill/presets.json`: build tool presets.
 - `skill/scripts/models.py`: `models` key: roles, validator, layers, `models`, installer entry; `skill/models.json`: kit defaults; `models_setup.py`: its `check_setup.py` lines.

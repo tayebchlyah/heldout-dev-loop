@@ -152,7 +152,16 @@ def leaves(ids: set[str]) -> set[str]:
     return ids - parents
 
 
-def check(kind: str, top: Path, report_dir: Path, main_ref: str | None, log: Path | None = None) -> dict:
+def kept(times: dict[str, float], factor: float, retimed: dict[str, float | None] | None) -> dict[str, float]:
+    norm = {i: t / factor for i, t in sorted(times.items())}
+    for cid, t in (retimed or {}).items():
+        if t is not None and cid in norm:
+            norm[cid] = min(norm[cid], t)
+    return norm
+
+
+def check(kind: str, top: Path, report_dir: Path, main_ref: str | None, log: Path | None = None,
+          retimed: dict[str, float | None] | None = None) -> dict:
     """The `ratchet` payload of a `kind` run (`gate` or `acceptance`) whose JUnit files are in `report_dir`."""
     if main_ref is None:
         return skipped("no-main-ref")
@@ -179,7 +188,7 @@ def check(kind: str, top: Path, report_dir: Path, main_ref: str | None, log: Pat
     head = git(top, "rev-parse", "HEAD") or ""
     found = waivers(top, main_ref, head)
     waiver = found[-1]["reason"] if found else None
-    norm = {i: t / factor for i, t in sorted(times.items())}
+    norm = kept(times, factor, retimed)
     payload.update(state="checked", baseline={k: record[k] for k in ("tree", "head", "at")}, factor=round(factor, 3))
     for cid, t in norm.items():
         old = base.get(cid)
@@ -234,11 +243,11 @@ def clean(top: Path) -> bool:
 
 
 def write_record(kind: str, top: Path, report_dir: Path, factor: float = 1.0,
-                 cached: Sequence[str] = ()) -> str | None:
+                 cached: Sequence[str] = (), retimed: dict[str, float | None] | None = None) -> str | None:
     """Write the times of this run, divided by `factor`, and its skipped ids as the record of the HEAD tree,
     keep the newest 50 of `kind`; its path, or None."""
     raw, skips = read_times(top, report_dir, cached)
-    times = {i: t / factor for i, t in raw.items()}
+    times = kept(raw, factor, retimed)
     tree, head = git(top, "rev-parse", "HEAD^{tree}"), git(top, "rev-parse", "HEAD")
     if not times or not tree or not head:
         return None
