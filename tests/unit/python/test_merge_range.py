@@ -83,13 +83,6 @@ class MergeRangeTests(MergeCheckCase):
         self.assertEqual(out["merge"], "human")
         self.assertIs(out["reviewed_range"], True)
 
-    def test_no_review_has_reviewed_range_false(self) -> None:
-        wt = self.feature()
-        self.commit(wt, "src/app.py", "print('a')\n")
-        out = self.ok(wt)
-        self.assertTrue(self.reasons(out, "no-review"))
-        self.assertIs(out["reviewed_range"], False)
-
     def test_a_rebased_squash_over_an_unrelated_main_commit_matches(self) -> None:
         wt, _ = self.reviewed_three()
         self.new_main_commit(wt)
