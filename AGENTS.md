@@ -17,6 +17,7 @@ Dogfood: repo runs dev-loop on itself, installed kit pinned to the latest tag, r
 - `skill/scripts/status.py`: `status`; `merge_check.py`: `merge-check`; `cleanup.py`: `cleanup`; `gate.py`: `logged`, `gate`; `ratchet.py`: time ratchet.
 - `skill/scripts/check_setup.py`: post-install verifier; `security_skill.py`: its security-audit skill check; `capabilities.py`: its `capabilities` and `commands.acceptance` lines; `notes_path.py`: notes path resolver.
 - `skill/scripts/source_dirs.py`: `source_dirs` key: validator, matcher, main ref read, setup lines; `source_wall.py`: `source-wall`; `stacks.py`: `stack-detect`, the `stacks` lines; `skill/presets.json`: build tool presets.
+- `skill/scripts/models.py`: `models` key: roles, validator, layers, `models`, installer entry; `skill/models.json`: kit defaults; `models_setup.py`: its `check_setup.py` lines.
 - `skill/scripts/autonomy.py`: `decide`, `pause`, pause note in `status`; `verify.py`, `drive.mjs`, `capture.py`: `verify-init`, `drive`, `capture`.
 - `skill/scripts/ci.py`: `ci wait`, the GitHub settings check; `ci_skip.py`: `ci-skip`.
 - `skill/scripts/push.py`: `push` (Stage 7 feature branch push, `--lease`).
@@ -67,6 +68,7 @@ Read `reference/cli/<command>.md` before you change, test or debug a command, or
 - `skill-wall`: `reference/cli/skill-wall.md`
 - `source-wall`: `reference/cli/source-wall.md`
 - `stack-detect`: `reference/cli/stack-detect.md`
+- `models`: `reference/cli/models.md`
 - `mutation`: `reference/cli/mutation.md`
 - `size-check`: `reference/cli/size-check.md`
 - `verify-init`: `reference/cli/verify-init.md`

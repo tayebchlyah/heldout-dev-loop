@@ -1,0 +1,22 @@
+{
+  "claude": {
+    "shaping": {"effort": "high"},
+    "delivery": {"effort": "medium"},
+    "planner": {"model": "opus", "effort": "high"},
+    "spec_tester": {"model": "opus", "effort": "high"},
+    "implementer": {"model": "sonnet", "effort": "medium"},
+    "reviewer": {"model": "opus", "effort": "high"},
+    "security_verifier": {"model": "opus", "effort": "high"},
+    "layout_check": {"model": "sonnet"},
+    "build": {"model": "opus", "effort": "medium"}
+  },
+  "codex": {
+    "shaping": {"model": "gpt-6.2-sol", "effort": "high"},
+    "delivery": {"model": "gpt-6.2-sol", "effort": "medium"},
+    "planner": {"model": "gpt-6.2-sol", "effort": "high"},
+    "spec_tester": {"model": "gpt-6.2-sol", "effort": "high"},
+    "implementer": {"model": "gpt-6.2-sol", "effort": "medium"},
+    "reviewer": {"model": "gpt-6.2-sol", "effort": "high"},
+    "build": {"model": "gpt-6.2-sol", "effort": "medium"}
+  }
+}

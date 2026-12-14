@@ -19,6 +19,7 @@
   devloop.py skill-wall                               PreToolUse hook JSON on stdin: may implementer load this project skill
   devloop.py source-wall [--repo PATH]                PreToolUse hook JSON on stdin: decide a spec-tester call against source_dirs
   devloop.py stack-detect [--repo PATH]               propose the stacks, capabilities and source_dirs of a repo from presets.json
+  devloop.py models --harness H [--role R] [--repo PATH]  the model and effort of each role: kit, main ref, local layers
   devloop.py mutation --head REV [--base REV] [--main BRANCH] [--repo PATH] [--run] [--entry PATH] [--only UNIT ...]
                                                       select the changed critical lines of each mutation entry; --run: run its adapter
   devloop.py size-check [--uncommitted | --all]       file-size ratchet: a new or grown file over 40,000 bytes fails
@@ -394,6 +395,12 @@ def main() -> int:
     stack_detect = commands.add_parser("stack-detect")
     stack_detect.add_argument("--repo", default=".")
     stack_detect.set_defaults(run=("stacks", "cmd_stack_detect"))
+
+    models = commands.add_parser("models")
+    models.add_argument("--harness", choices=("claude", "codex"), required=True)
+    models.add_argument("--role")
+    models.add_argument("--repo", default=".")
+    models.set_defaults(run=("models", "cmd_models"))
 
     mutation = commands.add_parser("mutation")
     mutation.add_argument("--head", required=True)
