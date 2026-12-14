@@ -1,6 +1,6 @@
 """Child session of `devloop build`: environment, prompts and argv of a headless Claude Code or Codex run, kit setup check.
 
-Public API: `STRIP`, `STRIP_PREFIXES`, `TURN_RULE`, `caller_harness`, `child_env`, `account`, `prompt`, `continue_prompt`,
+Public API: `STRIP`, `STRIP_PREFIXES`, `TURN_RULE`, `caller_harness`, `child_env`, `temp_folder`, `account`, `prompt`, `continue_prompt`,
 `claude_argv`, `codex_grants`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Mapping
 
@@ -38,9 +39,12 @@ def caller_harness(env: Mapping[str, str]) -> str | None:
 
 def child_env(env: Mapping[str, str], run_folder: Path, jobs: int, cpus: int | None = None) -> dict[str, str]:
     out = {k: v for k, v in env.items() if k not in STRIP and not k.startswith(STRIP_PREFIXES)}
-    out["TMPDIR"] = str(run_folder / "tmp")
     out["DEVLOOP_TEST_JOBS"] = str(max(2, (cpus or os.cpu_count() or 2) // jobs))
     return out
+
+
+def temp_folder(env: Mapping[str, str], run: str) -> Path:
+    return Path(env.get("TMPDIR") or tempfile.gettempdir()) / f"devloop-build-{run}"
 
 
 def account(harness: str, env: Mapping[str, str]) -> str:

@@ -210,6 +210,7 @@ class SuperviseTests(BuildSandbox):
         self.assertEqual((data["state"], data["result"]), ("ended", "failed"))
         self.assertTrue(data["report"].startswith("supervisor error: "), data["report"])
         self.assertFalse((self.run_folder(run) / "nudge.json").exists())
+        self.assertFalse(child.temp_folder(self.env, run).exists())
         self.assertEqual(self.run_json("queued-b")["state"], "running")
         self.assertEqual(json.loads(self.pause_note(run).read_text())["intent"], f"build run {run} ended: failed")
 
@@ -222,6 +223,44 @@ class SuperviseTests(BuildSandbox):
         data = self.run_json(run)
         self.assertEqual((data["result"], data["exit"]), ("timeout", -signal.SIGKILL))
         self.assertFalse(nudge.exists())
+
+    def test_the_temp_folder_is_gone_after_each_result(self) -> None:
+        cases = (("stopped", {"exit": 0}), ("failed", {"exit": 1}), ("pr-waiting", {"pr": {"state": "OPEN", "url": URL}}))
+        self.spec("alpha")
+        for (result, step), target in zip(cases, ("G1", "G2", "alpha")):
+            with self.subTest(result):
+                self.plan(step)
+                run = self.prepared(target, no_issue=True)
+                self.supervise(run)
+                self.assertEqual(self.run_json(run)["result"], result)
+                self.assertEqual(self.invocations()[-1]["tmp_mode"], "0o700")
+                self.assertFalse(child.temp_folder(self.env, run).exists())
+
+    def test_a_leftover_entry_at_the_temp_path_is_replaced(self) -> None:
+        for kind, target in (("file", "G1"), ("link", "G2")):
+            with self.subTest(kind):
+                run = self.prepared(target, no_issue=True)
+                path = child.temp_folder(self.env, run)
+                if kind == "file":
+                    path.write_text("x")
+                else:
+                    outside = self.root / "outside"
+                    outside.mkdir()
+                    (outside / "keep.txt").write_text("k")
+                    path.symlink_to(outside)
+                self.supervise(run)
+                last = self.invocations()[-1]
+                self.assertEqual((last["tmp_mode"], last["tmp_entries"]), ("0o700", []))
+                self.assertFalse(path.exists() or path.is_symlink())
+                if kind == "link":
+                    self.assertTrue((self.root / "outside" / "keep.txt").exists())
+
+    def test_a_child_start_failure_leaves_no_temp_folder(self) -> None:
+        run = self.prepared("G1", no_issue=True)
+        with mock.patch.object(child, "claude_argv", lambda *a, **k: [str(self.root / "missing-binary")]):
+            self.supervise_here(run)
+        self.assertEqual(self.run_json(run)["result"], "failed")
+        self.assertFalse(child.temp_folder(self.env, run).exists())
 
     def test_a_stop_ends_a_child_that_ignores_sigint_then_sigterm(self) -> None:
         sup = supervise._Supervisor(self.main, self.common, "x")
@@ -245,7 +284,6 @@ class SuperviseTests(BuildSandbox):
     def test_a_child_start_removes_the_last_message_file_of_the_one_before(self) -> None:
         folder = runs.create(self.common, "y", {"state": "running", "worktree": None})
         (folder / "last.md").write_text("A")
-        self.assertEqual((folder / "tmp").stat().st_mode & 0o777, 0o700)
         sup = supervise._Supervisor(self.main, self.common, "y")
         proc, reader, stop = sup.start_child([sys.executable, "-c", "pass"], self.root, [None])
         self.assertFalse((folder / "last.md").exists())
@@ -253,6 +291,7 @@ class SuperviseTests(BuildSandbox):
         stop.set()
         reader.join()
         proc.stdout.close()
+        sup.drop_temp()
 
     def test_an_error_after_the_end_record_keeps_the_real_result(self) -> None:
         run = self.prepared("G1", no_issue=True)

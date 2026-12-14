@@ -17,7 +17,7 @@ from unittest import mock
 
 import support  # noqa: F401
 from build_fixtures import HANG_SECONDS, BuildSandbox
-from build_run import control, prepare, runs, supervise, targets
+from build_run import child, control, prepare, runs, supervise, targets
 from test_devloop import run_cli
 
 
@@ -157,6 +157,22 @@ class ControlTests(BuildSandbox):
         self.wait_invocations(2)
         self.wait_ended(run)
 
+    def test_resume_gets_a_fresh_temp_folder_slow(self) -> None:
+        self.plan({"touch_tmp": True}, {})
+        run = self.start("alpha")[0]
+        self.wait_ended(run)
+        deadline = time.monotonic() + HANG_SECONDS
+        code, _ = self.build("resume", run)
+        while code and time.monotonic() < deadline:
+            time.sleep(0.05)
+            code, _ = self.build("resume", run)
+        self.assertEqual(code, 0)
+        first, second = self.wait_invocations(2)
+        self.assertEqual(second["env"]["TMPDIR"], first["env"]["TMPDIR"])
+        self.assertNotIn("mark", second["tmp_entries"])
+        self.wait_ended(run)
+        self.assertFalse(Path(first["env"]["TMPDIR"]).exists())
+
     def test_resume_refusals(self) -> None:
         other = subprocess.Popen(["sleep", "30"], start_new_session=True, stdin=subprocess.DEVNULL)
         self.addCleanup(other.wait)
@@ -184,6 +200,11 @@ class ControlTests(BuildSandbox):
         after = self.run_json(run)
         self.assertEqual((after["state"], after["result"]), ("ended", "cancelled"))
         self.assertFalse(runs.alive(data["child_pid"]))
+        gone = child.temp_folder(self.env, run)
+        deadline = time.monotonic() + HANG_SECONDS
+        while gone.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(gone.exists())
         other = subprocess.Popen(["sleep", "30"], start_new_session=True, stdin=subprocess.DEVNULL)
         try:
             self.synthetic("s-foreign", state="running", supervisor_pid=other.pid)

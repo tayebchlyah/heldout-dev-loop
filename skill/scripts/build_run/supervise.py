@@ -12,6 +12,7 @@ import contextlib
 import json
 import os
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -94,6 +95,7 @@ class _Supervisor:
     def __init__(self, main: Path, common: Path, run: str) -> None:
         self.main, self.common, self.run = main, common, run
         self.folder = runs.folder(common, run)
+        self.temp = child.temp_folder(os.environ, run)
         self.guard = threading.Lock()
         self.cancelled = False
         self.grants: list[Path] | None = None
@@ -173,12 +175,24 @@ class _Supervisor:
                     self.record(out, line, known)
             self.record(out, rest, known)
 
+    def drop_temp(self) -> None:
+        if self.temp.is_symlink() or not self.temp.is_dir():
+            self.temp.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(self.temp, ignore_errors=True)
+
     def start_child(self, argv: list[str], worktree: Path, known: list[str | None]) -> tuple[subprocess.Popen, threading.Thread, threading.Event]:
         (self.folder / "last.md").unlink(missing_ok=True)
+        self.drop_temp()
+        self.temp.mkdir(mode=0o700)
+        os.chmod(self.temp, 0o700)
         err = os.open(self.folder / "stderr.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
-            proc = subprocess.Popen(argv, cwd=worktree, env=dict(os.environ), stdin=subprocess.DEVNULL,
+            proc = subprocess.Popen(argv, cwd=worktree, env={**os.environ, "TMPDIR": str(self.temp)}, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=err)
+        except OSError:
+            self.drop_temp()
+            raise
         finally:
             os.close(err)
         self.child = proc
@@ -242,6 +256,7 @@ class _Supervisor:
             stop.set()
             reader.join()
             proc.stdout.close()
+            self.drop_temp()
             with contextlib.suppress(FileNotFoundError):
                 os.chmod(self.folder / "last.md", 0o600)
             exit_code, launch = proc.returncode, None
@@ -294,6 +309,7 @@ class _Supervisor:
             if self.child is not None and self.child.poll() is None:
                 self.child.kill()
                 self.child.wait(timeout=5)
+            self.drop_temp()
             if self.result is not None:
                 return self.result
             data = self.save(state="ended", ended=runs.now_iso(), exit=None, result="failed",

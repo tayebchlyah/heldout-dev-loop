@@ -24,10 +24,16 @@ class ChildTests(unittest.TestCase):
             self.assertNotIn(name, out)
         for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH", "ANTHROPIC_API_KEY"):
             self.assertEqual(out[name], env[name])
-        self.assertEqual(out["TMPDIR"], str(RUN / "tmp"))
+        self.assertEqual(child.child_env({**env, "TMPDIR": "/caller"}, RUN, 3)["TMPDIR"], "/caller")
+        self.assertNotIn("TMPDIR", child.child_env(env, RUN, 3))
         self.assertEqual(out["DEVLOOP_TEST_JOBS"], "2")
         self.assertEqual(child.child_env(env, RUN, 3, cpus=12)["DEVLOOP_TEST_JOBS"], "4")
         self.assertEqual(child.child_env(out, RUN, 3, cpus=12), child.child_env(env, RUN, 3, cpus=12))
+
+    def test_temp_folder(self) -> None:
+        self.assertEqual(child.temp_folder({"TMPDIR": "/t"}, "r1"), Path("/t/devloop-build-r1"))
+        for env in ({}, {"TMPDIR": ""}):
+            self.assertEqual(child.temp_folder(env, "r1"), Path(tempfile.gettempdir()) / "devloop-build-r1")
 
     def test_caller_harness(self) -> None:
         cases = [
