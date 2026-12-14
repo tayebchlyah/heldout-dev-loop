@@ -49,22 +49,26 @@ def rebasing(worktree: Path) -> str | None:
     return None
 
 
-def spec_issue(repo: Path, slug: str) -> str | None:
+def slug_names(repo: Path, slug: str) -> re.Pattern[str]:
+    """The last branch segment of feature `slug`, case ignored: the slug, `<issue>-<slug>` for the spec `issue:`, and
+    for a spec with no issue `<n>-<slug>` with any number n that is no spec slug, as `feature_slug` maps it back."""
     try:
-        notes = resolve(repo, os.environ, Path.home())
+        found = specs(resolve(repo, os.environ, Path.home()))
     except NotesPathError:
-        return None
-    matches = [path for name, path in specs(notes) if name == slug]
-    return (frontmatter(matches[-1]).get("issue", "").lstrip("#") or None) if matches else None
+        found = []
+    matches = [path for name, path in found if name == slug]
+    issue = frontmatter(matches[-1]).get("issue", "").lstrip("#") if matches else None
+    names = [re.escape(slug)]
+    if issue:
+        names.append(re.escape(f"{issue}-{slug}"))
+    elif issue == "":
+        taken = "|".join(re.escape(name) for name, _ in found)
+        names.append(rf"(?!(?:{taken})$)\d+-{re.escape(slug)}")
+    return re.compile(rf"/(?:{'|'.join(names)})$", re.IGNORECASE)
 
 
-def slug_names(repo: Path, slug: str) -> tuple[str, ...]:
-    issue = spec_issue(repo, slug)
-    return (slug, f"{issue}-{slug}") if issue else (slug,)
-
-
-def names_branch(branch: str, names: tuple[str, ...]) -> bool:
-    return any(branch.lower().endswith(f"/{name}") for name in names)
+def names_branch(branch: str, names: re.Pattern[str]) -> bool:
+    return names.search(branch) is not None
 
 
 def feature_slug(repo: Path, segment: str) -> str:

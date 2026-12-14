@@ -87,3 +87,26 @@ class IssueBranchTests(Sandbox):
         wt = self.worktree("feat/7-widget")
         out = self.status("--feature", "widget")
         self.assertEqual(out["worktree"], str(wt))
+
+    def test_status_feature_finds_a_numbered_branch_of_a_spec_with_no_issue(self) -> None:
+        self.spec(issue=None)
+        wt = self.worktree("feat/7-widget")
+        out = self.status("--feature", "widget")
+        self.assertEqual(out["worktree"], str(wt))
+
+    def test_merge_check_feature_finds_a_numbered_branch_of_a_spec_with_an_empty_issue(self) -> None:
+        self.spec(issue="")
+        self.worktree("feat/7-widget")
+        code, out = run_cli("merge-check", "--feature", "widget", cwd=self.repo, env=self.env)
+        self.assertEqual((out["feature"], out["branch"]), ("widget", "feat/7-widget"), (code, out))
+
+    def test_status_feature_skips_a_numbered_branch_another_spec_names(self) -> None:
+        self.spec(issue=None)
+        self.spec("7-widget", issue=None)
+        self.worktree("feat/7-widget")
+        self.assertIsNone(self.status("--feature", "widget")["worktree"])
+
+    def test_status_feature_skips_a_branch_of_another_issue(self) -> None:
+        self.spec(issue="8")
+        self.worktree("feat/7-widget")
+        self.assertIsNone(self.status("--feature", "widget")["worktree"])
