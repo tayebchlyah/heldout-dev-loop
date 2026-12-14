@@ -48,13 +48,18 @@ class SkillContractTests(unittest.TestCase):
         def section(title: str) -> str:
             return self.skill.split(f"\n## {title}\n", 1)[1].split("\n## ", 1)[0]
 
-        rule = next(line for line in (SKILL_ROOT / "references" / "tests.md").read_text().splitlines()
-                    if line.startswith("6. "))
-        for phrase in ("the word `slow` in the test id", "2 s", "10 s", "30 s", "3%"):
+        tests_md = (SKILL_ROOT / "references" / "tests.md").read_text()
+        rule = next(line for line in tests_md.splitlines() if line.startswith("6. "))
+        for phrase in ("the word `slow` in the test id", "2 s", "10 s", "30 s", "3%", "over 3% and over 10 s"):
             self.assertIn(phrase, rule)
+        ratchet = tests_md.split("\n## Time ratchet\n", 1)[1].split("\n## ", 1)[0]
+        for phrase in ("`commands.gate_retime`", "stop item", "`slow-marked`", "`flaky`", "Attention item",
+                       "`Test-Time: <reason>`", "decide --risk"):
+            self.assertIn(phrase, ratchet)
+        self.assertIn("references/tests.md#time-ratchet", section("5 Build"))
+        self.assertNotIn("Test-Time", section("5 Build"))
         for title, phrases in (("6 Feature gate", ("grown held-out test", "fix round", "new slow held-out test",
                                                    "Attention item")),
-                               ("5 Build", ("`Test-Time: <reason>`", "decide --risk")),
                                ("7 Ship", ("time ratchet record",))):
             for phrase in phrases:
                 self.assertIn(phrase, section(title), title)
@@ -66,7 +71,7 @@ class SkillContractTests(unittest.TestCase):
             self.assertIn(term, glossary)
         self.assertIn("`test_time`", (ROOT / "docs" / "configuration.md").read_text())
         self.assertIn("Test time ratchet upgrade (#325)", (ROOT / "reference" / "kit.md").read_text())
-        self.assertLessEqual(len(SKILL.read_bytes()), 40000)
+        self.assertLess(len(SKILL.read_bytes()), 39992)
 
     def test_route_files_name_the_tool_walls(self) -> None:
         claude = (SKILL_ROOT / "references" / "claude.md").read_text()
