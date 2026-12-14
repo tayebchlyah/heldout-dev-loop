@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest import mock
 
-from test_devloop import git, put
+from test_devloop import git, load_script, put
 from test_merge_check import MergeCheckCase
 
 
@@ -55,6 +56,23 @@ class MergeRangeTests(MergeCheckCase):
         out = self.ok(wt)
         self.assertEqual([r["commit"] for r in self.reasons(out, "unreviewed")], [self.head(wt)])
         self.assertIs(out["reviewed_range"], False)
+
+    def test_a_squash_that_flips_a_file_mode_waits(self) -> None:
+        wt = self.feature()
+        self.new_main_commit(wt)
+        git(wt, "rebase", "-q", "origin/main")
+        self.commit(wt, "other.txt", "m\nn\n")
+        reviewed = self.head(wt)
+        self.gate_green(wt, reviewed)
+        git(wt, "reset", "-q", "--soft", "origin/main")
+        git(wt, "update-index", "--chmod=+x", "other.txt")
+        git(wt, "commit", "-q", "-m", "squash")
+        out = self.ok(wt)
+        self.assertEqual([r["commit"] for r in self.reasons(out, "unreviewed")], [self.head(wt)])
+        self.assertIs(out["reviewed_range"], False)
+        merge_check = load_script("merge_check")
+        with mock.patch.object(merge_check, "diff_patch_id", lambda *a: "same"):
+            self.assertFalse(merge_check.range_matches(wt, "origin/main", self.head(wt), reviewed))
 
     def test_a_matched_range_keeps_other_reasons(self) -> None:
         self.main_config({"version": "2.0.0", "merge_human_paths": ["src/*"]})

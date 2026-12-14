@@ -146,9 +146,21 @@ def patch_id(repo: Path, commit: str) -> str | None:
     return diff_patch_id(repo, f"{commit}^1", commit)
 
 
+def mode_changes(repo: Path, *revs: str) -> list[tuple[str, str, str]] | None:
+    raw = subprocess.run(["git", "-C", str(repo), "diff", "--raw", "-z", *DIFF_FLAGS, *revs], capture_output=True)
+    if raw.returncode != 0:
+        return None
+    parts = raw.stdout.decode(errors="surrogateescape").split("\0")
+    return sorted((path, meta.split()[0], meta.split()[1])
+                  for meta, path in zip(parts[0::2], parts[1::2]) if meta)
+
+
 def range_matches(repo: Path, ref: str, head: str, reviewed: str) -> bool:
     landing = diff_patch_id(repo, f"{ref}...{head}")
-    return bool(landing) and landing == diff_patch_id(repo, f"{ref}...{reviewed}")
+    if not landing or landing != diff_patch_id(repo, f"{ref}...{reviewed}"):
+        return False
+    modes = mode_changes(repo, f"{ref}...{head}")
+    return modes is not None and modes == mode_changes(repo, f"{ref}...{reviewed}")
 
 
 def reviewed_head(worktree: Path | None, notes: Path, spec: Path | None) -> str | None:
