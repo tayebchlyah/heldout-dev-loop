@@ -34,7 +34,7 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
     start.add_argument("targets", nargs="+")
     start.add_argument("--jobs", type=devloop.positive_int, default=3)
     start.add_argument("--model")
-    start.add_argument("--effort", default="medium")
+    start.add_argument("--effort")
     start.add_argument("--timeout", type=devloop.finite_minutes)
     start.add_argument("--stall", type=devloop.finite_minutes, default=20)
     start.add_argument("--issue", action="append", default=[])

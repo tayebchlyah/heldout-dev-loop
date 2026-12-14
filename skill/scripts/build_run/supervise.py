@@ -116,13 +116,13 @@ class _Supervisor:
 
     def fresh(self, harness: str, text: str, data: dict, worktree: Path) -> list[str]:
         if harness == "claude":
-            return child.claude_argv(text, data.get("model"), data["effort"])
-        return child.codex_argv(text, worktree, self.folder, data["effort"], data.get("model"), self.codex_grants(worktree))
+            return child.claude_argv(text, data.get("model"), data.get("effort"))
+        return child.codex_argv(text, worktree, self.folder, data.get("effort"), data.get("model"), self.codex_grants(worktree))
 
     def same(self, harness: str, text: str, data: dict, worktree: Path, session: str) -> list[str]:
         if harness == "claude":
-            return child.claude_argv(text, data.get("model"), data["effort"], session)
-        return child.codex_resume_argv(session, text, self.folder, data["effort"], data.get("model"),
+            return child.claude_argv(text, data.get("model"), data.get("effort"), session)
+        return child.codex_resume_argv(session, text, self.folder, data.get("effort"), data.get("model"),
                                        self.codex_grants(worktree))
 
     def first_argv(self, data: dict, worktree: Path) -> tuple[list[str], str]:

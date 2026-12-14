@@ -63,10 +63,11 @@ def continue_prompt(harness: str, message: str | None) -> str:
     return f"{base}\n\n{message}" if message else base
 
 
-def claude_argv(prompt: str, model: str | None, effort: str, session: str | None = None) -> list[str]:
+def claude_argv(prompt: str, model: str | None, effort: str | None, session: str | None = None) -> list[str]:
     argv = [
         "claude", "-p", prompt, "--permission-mode", "auto", "--permission-prompts", "none",
-        "--output-format", "stream-json", "--verbose", "--model", model or "opus", "--effort", effort,
+        "--output-format", "stream-json", "--verbose",
+        *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
     ]
     return argv + ["--resume", session] if session else argv
 
@@ -75,24 +76,24 @@ def codex_grants(common: Path, worktree_git_dir: Path) -> list[Path]:
     return [common / "objects", common / "refs", common / "logs", common / "dev-loop", worktree_git_dir]
 
 
-def _codex_config(run_folder: Path, effort: str, model: str | None) -> list[str]:
+def _codex_config(run_folder: Path, effort: str | None, model: str | None) -> list[str]:
     argv = [
         "-o", str(run_folder / "last.md"),
         "-c", 'approval_policy="never"',
         "-c", 'default_permissions="dev-workspace"',
-        "-c", f"model_reasoning_effort={effort}",
+        *(["-c", f"model_reasoning_effort={effort}"] if effort else []),
     ]
     return argv + ["--model", model] if model else argv
 
 
-def codex_argv(prompt: str, worktree: Path, run_folder: Path, effort: str, model: str | None, grants: list[Path]) -> list[str]:
+def codex_argv(prompt: str, worktree: Path, run_folder: Path, effort: str | None, model: str | None, grants: list[Path]) -> list[str]:
     argv = ["codex", "exec", "-C", str(worktree), "--json", *_codex_config(run_folder, effort, model)]
     for grant in grants:
         argv += ["--add-dir", str(grant)]
     return argv + [prompt]
 
 
-def codex_resume_argv(session: str, prompt: str, run_folder: Path, effort: str, model: str | None, grants: list[Path]) -> list[str]:
+def codex_resume_argv(session: str, prompt: str, run_folder: Path, effort: str | None, model: str | None, grants: list[Path]) -> list[str]:
     argv = ["codex", "exec", "--json", *_codex_config(run_folder, effort, model)]
     for grant in grants:
         argv += ["-c", f'permissions.dev-workspace.filesystem."{grant}"="write"']
