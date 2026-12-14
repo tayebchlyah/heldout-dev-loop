@@ -128,12 +128,11 @@ def changed_paths(repo: Path, *revs: str) -> list[str]:
     return sorted(p for p in out.split("\0") if p)
 
 
-def patch_id(repo: Path, commit: str) -> str | None:
-    """`git patch-id --verbatim` (stable, whitespace kept) of the commit against its first parent: "" for an empty
-    diff, None when git fails (no first parent, for one). The diff flags keep `.gitattributes` and user config from
-    rendering two different changes the same way."""
-    diff = subprocess.run(["git", "-C", str(repo), "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                           "--no-renames", "--ignore-submodules=none", "-a", f"{commit}^1", commit], capture_output=True)
+DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "-a")
+
+
+def diff_patch_id(repo: Path, *revs: str) -> str | None:
+    diff = subprocess.run(["git", "-C", str(repo), "diff", *DIFF_FLAGS, *revs], capture_output=True)
     if diff.returncode != 0:
         return None
     out = subprocess.run(["git", "-C", str(repo), "patch-id", "--verbatim"], input=diff.stdout,
@@ -141,6 +140,15 @@ def patch_id(repo: Path, commit: str) -> str | None:
     if out.returncode != 0:
         return None
     return out.stdout.split()[0].decode() if out.stdout.split() else ""
+
+
+def patch_id(repo: Path, commit: str) -> str | None:
+    return diff_patch_id(repo, f"{commit}^1", commit)
+
+
+def range_matches(repo: Path, ref: str, head: str, reviewed: str) -> bool:
+    landing = diff_patch_id(repo, f"{ref}...{head}")
+    return bool(landing) and landing == diff_patch_id(repo, f"{ref}...{reviewed}")
 
 
 def reviewed_head(worktree: Path | None, notes: Path, spec: Path | None) -> str | None:
@@ -237,9 +245,10 @@ def merge_check(args: argparse.Namespace) -> int:
         reviewed = git(worktree, "rev-parse", "--verify", "-q", f"{reviewed}^{{commit}}") \
             if re.fullmatch(r"[0-9a-f]{7,40}", reviewed) else None
     minor: list[dict] = []
+    reviewed_range = reviewed is not None and range_matches(repo, ref, head, reviewed)
     if reviewed is None:
         reasons.append({"reason": "no-review"})
-    else:
+    elif not reviewed_range:
         base = git(repo, "merge-base", reviewed, ref)
         reviewed_pids = {c: patch_id(repo, c) for c in
                          git_out(repo, "rev-list", "--reverse", f"{base}..{reviewed}" if base else reviewed).split()}
@@ -277,4 +286,4 @@ def merge_check(args: argparse.Namespace) -> int:
             elif commit not in upstream:
                 reasons.append({"reason": "dropped", "commit": commit})
     return emit({"merge": "human" if reasons else "auto", "reasons": reasons, "reviewed": reviewed,
-                 "head": head, "branch": branch, "unreviewed_minor": minor, "feature": slug, "track": track}, 0)
+                 "head": head, "branch": branch, "unreviewed_minor": minor, "reviewed_range": reviewed_range, "feature": slug, "track": track}, 0)
