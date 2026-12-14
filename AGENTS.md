@@ -36,6 +36,7 @@ Dogfood: repo runs dev-loop on itself, installed kit pinned to the latest tag, r
 - `tests/unit/node/`: installer suite (`project-init`, `project-upgrade`, `project-hooks`, shared `helpers.mjs`), board render and `drive.mjs` tests, `frontmatter` (strict YAML of each kit `SKILL.md` and `claude/agents/*.md`, `yaml` devDependency).
 - `tests/acceptance/`: held-out suite. Written only by `spec-tester`, through `devloop.py seal`. Run by `commands.acceptance` (CI job `acceptance`), never the gate. Implementers never read, list or run it.
 - `scripts/gate.sh`: repo gate, node and skill suites at once; `GATE_SCOPE=changed`: `impact_map.py select` modules (`tests/impact-map.json`).
+- `scripts/retime.sh`: `commands.gate_retime` of this repo, one skill or node id (mapped by the kit upgrade that brings the key).
 - `scripts/temp_leak.sh`, `scripts/suite_lock.sh`: leak rule of `gate.sh`, `acceptance.sh` (empty `TMPDIR`, leftover fails); one suite run at a time.
 - `scripts/acceptance.sh [<folder>]`: held-out suite runner (`commands.acceptance`), leak guard.
 - `scripts/canary.sh`: live canary before a release (this repo only); `scripts/canary_verdicts.sh`: its transcript verdicts, sourced; `scripts/canary_push.sh`: its Codex push probe, sourced; `scripts/canary_codex.sh`: its Codex web wall and fail-closed probes, sourced. `scripts/canary_build.sh`: its build probe, `codex_ready` (trust, hook hashes) each Codex probe calls, sourced. `scripts/mutation_canary.sh`, `mutation-canary.yml`: weekly adapter canary.
