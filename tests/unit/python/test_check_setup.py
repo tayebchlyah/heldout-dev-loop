@@ -83,6 +83,11 @@ class ProjectConfigTests(unittest.TestCase):
             ["unknown commands key in dev-loop.json: deploy"],
         )
 
+    def test_gate_retime_key(self) -> None:
+        self.assertEqual(self.check({"commands": {"gate_retime": "scripts/retime.sh"}}), [])
+        self.assertEqual(self.check({"commands": {"gate_retimes": "x"}}),
+                         ["unknown commands key in dev-loop.json: gate_retimes"])
+
     def test_empty_command_fails(self) -> None:
         self.assertEqual(
             self.check({"commands": {"gate": "", "stack_up": 3}}),

@@ -44,7 +44,7 @@ PROJECT_SKILL_DENIES = [
 ]
 SAFE_OPS = ("rm", "cp", "mv", "ln")
 COMMAND_KEYS = ("gate", "stack_up", "stack_reset", "acceptance", "acceptance_failed", "compose_project",
-                "release_prepare", "release_check", "release_verify")
+                "release_prepare", "release_check", "release_verify", "gate_retime")
 MERGE_VALUES = ("auto", "human")
 
 
