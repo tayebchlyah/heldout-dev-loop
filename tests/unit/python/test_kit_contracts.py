@@ -253,8 +253,8 @@ class FeatureWorktreeContractTests(unittest.TestCase):
     def test_routes_name_the_planner_the_wall_and_the_exit_step(self) -> None:
         routes = {
             "claude.md": (["worktree-wall.sh", "ExitWorktree", "`keep`", "/clear",
-                           "- Task reviewers and re-reviewers: `general-purpose`, `effort: high`."],
-                          ["general-purpose", "model: opus", "effort: high", "superpowers:writing-plans", "notes_path.py",
+                           "- Task reviewers and re-reviewers: `general-purpose`, role `reviewer`."],
+                          ["general-purpose", "role `planner`", "devloop.py models", "superpowers:writing-plans", "notes_path.py",
                            "size-check --all", "one module or one seam", "applies the SKILL.md Stage 4 checks"]),
             "codex.md": ([".codex/agents/planner.toml", "/reasoning", "No worktree wall"],
                          ["`planner`", "No worktree wall", "applies the SKILL.md Stage 4 checks"]),

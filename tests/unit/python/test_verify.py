@@ -640,7 +640,7 @@ class VerifyTextTests(unittest.TestCase):
         for route in ("claude.md", "codex.md"):
             text = (refs / route).read_text()
             self.assertIn("devloop.py drive", text)
-        self.assertIn("model: sonnet", (refs / "claude.md").read_text())
+        self.assertIn("role `layout_check`", (refs / "claude.md").read_text())
         self.assertNotIn("computer-use", (refs / "codex.md").read_text())
 
     def test_kit_text_names_closing_drive_and_captures(self) -> None:

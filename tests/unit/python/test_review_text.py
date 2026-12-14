@@ -19,7 +19,7 @@ class ReviewWaveContractTests(unittest.TestCase):
 
     def test_review_wave_has_three_reviewers_per_route(self) -> None:
         for value in [
-            "`general-purpose`", "`model: opus`", "one message, four Agent calls",
+            "`general-purpose`", "role `reviewer`", "one message, four Agent calls",
             "skill `code-review`, args `high <feature branch>`", "skill `security-review`",
             "`git diff origin/main...GATE_SHA` from the feature worktree, not the working tree",
             "Pocock spec desk", "Pocock standards desk", "`mattpocock-skills:code-review` SKILL.md",
@@ -54,7 +54,7 @@ class ReviewWaveContractTests(unittest.TestCase):
             with self.subTest(path=name):
                 parsed = tomllib.loads((REPO_ROOT / "codex" / "agents" / name).read_text())
                 self.assertEqual(parsed["model_reasoning_effort"], "high")
-        self.assertIn("four Agent calls, all `general-purpose` with `model: opus` and `effort: high`", self.claude)
+        self.assertIn("four Agent calls, all `general-purpose` with role `reviewer`", self.claude)
 
     def test_no_simplify_or_mutation_in_gate(self) -> None:
         for name, text in [("SKILL.md", self.stage), ("claude.md", self.claude), ("codex.md", self.codex)]:
@@ -146,7 +146,7 @@ class ReviewYieldContractTests(unittest.TestCase):
                 self.assertIn(value, self.stage)
         claude = section(REFERENCES / "claude.md", "## Feature gate")
         codex = section(REFERENCES / "codex.md", "## Feature gate")
-        for value in ["`general-purpose`, `model: opus`, `effort: high`",
+        for value in ["`general-purpose`, role `security_verifier`",
                       "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/security-audit/VALIDATION-AND-REPORTING.md"]:
             with self.subTest(route="claude", value=value):
                 self.assertIn(value, claude)

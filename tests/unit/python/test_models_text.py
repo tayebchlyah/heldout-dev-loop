@@ -35,5 +35,31 @@ class HandOffTextTests(unittest.TestCase):
         self.assertLessEqual(len(SKILL.read_bytes()), 40000)
 
 
+class RouteTextTests(unittest.TestCase):
+    def test_claude_route_roles(self) -> None:
+        text = (REFERENCES / "claude.md").read_text()
+        for value in ["devloop.py models --harness claude", "passes its role `model` and `effort`", "role `planner`",
+                      "role `reviewer`", "role `security_verifier`", "role `layout_check`", "`implementer`", "`spec_tester`"]:
+            with self.subTest(value=value):
+                self.assertIn(value, text)
+        for value in ["`model: opus`", "`effort: high`", "`model: sonnet`"]:
+            with self.subTest(value=value):
+                self.assertNotIn(value, text)
+
+    def test_codex_route_lines(self) -> None:
+        text = (REFERENCES / "codex.md").read_text()
+        for value in ["`/reasoning <delivery effort>`", "`/model <delivery model>`", "upgrade",
+                      "agent files carry the configured"]:
+            with self.subTest(value=value):
+                self.assertIn(value, text)
+
+    def test_configuration_guide(self) -> None:
+        text = (ROOT / "docs" / "configuration.md").read_text()
+        for value in ["`models`", "dev-loop.local.json", "upgrade", "CLAUDE_CODE_EFFORT_LEVEL",
+                      "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"]:
+            with self.subTest(value=value):
+                self.assertIn(value, text)
+
+
 if __name__ == "__main__":
     unittest.main()
