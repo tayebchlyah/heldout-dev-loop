@@ -41,7 +41,14 @@ while True:
         break
     except FileExistsError:
         n += 1
-record = dict(name=name, argv=args, cwd=os.getcwd(), env=dict(os.environ), stdin=stdin, pid=os.getpid())
+T = os.environ.get("TMPDIR")
+tmp_ok = bool(T) and os.path.isdir(T)
+record = dict(
+    name=name, argv=args, cwd=os.getcwd(), env=dict(os.environ), stdin=stdin, pid=os.getpid(),
+    tmp_mode=oct(os.stat(T).st_mode & 0o777) if tmp_ok else None,
+    tmp_git=subprocess.run(["git", "-C", T, "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode if tmp_ok else None,
+    tmp_entries=sorted(os.listdir(T)) if tmp_ok else None,
+)
 os.write(fd, json.dumps(record).encode())
 os.close(fd)
 
@@ -54,6 +61,9 @@ step = steps[min(n, len(steps) - 1)]
 session = step.get("session", "s-%d" % n)
 last = step.get("last", "done")
 claude = name == "claude"
+if step.get("touch_tmp"):
+    with open(os.path.join(T, "mark"), "w") as handle:
+        handle.write("x")
 
 
 def flag(option):
@@ -206,6 +216,8 @@ class BuildSandbox(Sandbox):
         env = {k: v for k, v in self.env.items()
                if k not in STRIP and not k.startswith(STRIP_PREFIXES) and k not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
         env["PATH"] = f"{self.bins}{os.pathsep}{env.get('PATH', '')}"
+        (self.root / "tmp").mkdir(exist_ok=True)
+        env["TMPDIR"] = str(self.root / "tmp")
         env.update(FAKE_PLAN=str(self.root / "fake-plan.json"), FAKE_RECORDS=str(self.records),
                    GH_STATE=str(self.gh_state), CLAUDE_CODE_SESSION_ID="caller-1")
         self.env = env

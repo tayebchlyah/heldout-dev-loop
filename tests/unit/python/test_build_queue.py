@@ -110,6 +110,6 @@ class QueueTests(BuildSandbox):
         self.make("a")
         seen: list = []
         with mock.patch.object(queue, "spawn", lambda main, folder, run, env: seen.append(dict(env)) or 4000000):
-            queue.promote(self.main, self.common, {**self.env, "CLAUDE_CODE_SESSION_ID": "x"})
+            queue.promote(self.main, self.common, {**self.env, "TMPDIR": "/caller", "CLAUDE_CODE_SESSION_ID": "x"})
         self.assertNotIn("CLAUDE_CODE_SESSION_ID", seen[0])
-        self.assertEqual(seen[0]["TMPDIR"], str(runs.folder(self.common, "a") / "tmp"))
+        self.assertEqual(seen[0]["TMPDIR"], "/caller")

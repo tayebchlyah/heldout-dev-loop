@@ -45,7 +45,7 @@ class RunsTests(Sandbox):
         self.assertEqual(folder, runs.folder(self.common, "5-x"))
         self.assertEqual(mode(folder), 0o700)
         self.assertEqual(mode(folder / "run.json"), 0o600)
-        self.assertTrue((folder / "tmp").is_dir())
+        self.assertFalse((folder / "tmp").exists())
         data = runs.read(folder)
         self.assertEqual((data["run"], data["target"]), ("5-x", "G1"))
         self.assertEqual(runs.parse_iso(data["created"]) // 60, time.time() // 60)
@@ -68,7 +68,7 @@ class RunsTests(Sandbox):
         folder = runs.create(self.common, "r1", {})
         self.assertEqual(runs.update(folder, result="x")["result"], "x")
         self.assertEqual(mode(folder / "run.json"), 0o600)
-        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["run.json", "tmp"])
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["run.json"])
         self.assertEqual(runs.read(folder)["result"], "x")
 
     def test_folder_refuses_path_parts(self) -> None:

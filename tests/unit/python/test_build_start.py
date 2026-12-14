@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -132,11 +133,24 @@ class StartTests(BuildSandbox):
         self.wait_ended(run)
         child_env = self.invocations()[0]["env"]
         self.assertEqual((child_env["CLAUDE_CONFIG_DIR"], child_env["CODEX_HOME"]), ("/acc/a", "/acc/c"))
-        self.assertTrue(child_env["TMPDIR"].startswith(str(self.run_folder(run))), child_env["TMPDIR"])
+        temp = Path(self.env["TMPDIR"]) / f"devloop-build-{run}"
+        record = self.invocations()[0]
+        self.assertEqual(child_env["TMPDIR"], str(temp))
+        self.assertEqual((record["tmp_mode"], record["tmp_git"] != 0), ("0o700", True))
+        self.assertFalse(temp.exists())
+        self.assertNotIn("tmp", os.listdir(self.run_folder(run)))
         self.assertGreaterEqual(int(child_env["DEVLOOP_TEST_JOBS"]), 2)
         leaked = [k for k in child_env if k in STRIP or k.startswith(("CLAUDE_CODE_MESSAGING_", "CODEX_COMPANION_"))]
         self.assertEqual(leaked, [])
         self.assertEqual(self.run_json(run)["account"], "/acc/a")
+
+    def test_a_queued_run_gets_the_caller_temp_folder(self) -> None:
+        first, second = [r["run"] for r in self.start("--no-issue", "--jobs", "1", "G1", "G2")["runs"]]
+        self.wait_ended(first)
+        self.wait_ended(second)
+        tree = str(Path(self.run_json(second)["worktree"]).resolve())
+        record = next(i for i in self.invocations() if i["cwd"] == tree)
+        self.assertEqual(record["env"]["TMPDIR"], str(Path(self.env["TMPDIR"]) / f"devloop-build-{second}"))
 
     def test_no_harness_exits_2_slow(self) -> None:
         env = {k: v for k, v in self.env.items() if k != "CLAUDE_CODE_SESSION_ID"}
