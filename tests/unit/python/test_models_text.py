@@ -13,7 +13,8 @@ class HandOffTextTests(unittest.TestCase):
         stage = stage_text(2)
         for value in ["`/effort <delivery effort>`", "`/compact`", "`/model <delivery model>`", "`Start Delivery of <slug>`",
                       "own code block", "after the compaction", "devloop.py models",
-                      "only when the `delivery` model is set and differs from the `shaping` model"]:
+                      "only when the `delivery` model is set and differs from the `shaping` model",
+                      "only when the `delivery` effort is set"]:
             with self.subTest(value=value):
                 self.assertIn(value, stage)
         self.assertNotIn("`/effort medium`", stage)
@@ -31,6 +32,7 @@ class HandOffTextTests(unittest.TestCase):
                       "chart the map from"]:
             with self.subTest(value=value):
                 self.assertIn(value, maps)
+        self.assertNotIn("](references/maps.md)", maps)
         self.assertIn("section Map trigger", stage_text(1))
         self.assertLessEqual(len(SKILL.read_bytes()), 40000)
 
