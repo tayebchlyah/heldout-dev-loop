@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -56,17 +57,105 @@ class SuiteLockTests(unittest.TestCase):
         self.assertEqual(wait_line(holder.stdout, "held"), "held")
         return holder
 
+    def spawn(self, script: str, *args: str) -> subprocess.Popen:
+        proc = subprocess.Popen(["bash", "-c", script, LOCK, *args], cwd=self.other, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env=env(), start_new_session=True)
+
+        def stop() -> None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            proc.communicate()
+
+        self.addCleanup(stop)
+        return proc
+
     def test_a_second_worktree_waits_and_names_the_holder(self) -> None:
         holder = self.hold(self.main)
-        taker = subprocess.Popen(["bash", "-c", TAKE, LOCK], cwd=self.other, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True, env=env())
-        self.addCleanup(lambda: (taker.kill(), taker.communicate()))
-        self.assertEqual(wait_line(taker.stderr, "waiting"), f"suite lock: waiting for the suite run in {self.main}")
+        taker = self.spawn(TAKE)
+        self.assertEqual(wait_line(taker.stderr, "waiting"),
+                         f"suite lock: waiting for the suite run in {self.main} (queue place 1)")
         time.sleep(0.5)
         self.assertIsNone(taker.poll())
         holder.communicate("\n", timeout=20)
         out, _ = taker.communicate(timeout=20)
         self.assertEqual((out, taker.returncode), ("got\n", 0))
+
+    def waiter(self, name: str, order: Path) -> subprocess.Popen:
+        return self.spawn('. "$0"; suite_lock || exit 9; echo "$1" >> "$2"; sleep 0.3', name, str(order))
+
+    def queue_dir(self) -> Path:
+        common = Path(git(self.main, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+        return common / "dev-loop" / "suite-queue"
+
+    def queued(self) -> list[str]:
+        folder = self.queue_dir()
+        return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+
+    def test_waiters_take_the_lock_in_arrival_order(self) -> None:
+        holder = self.hold(self.main)
+        order = self.main.parent / "order.txt"
+        waiters = []
+        for name, place in (("A", 1), ("B", 2), ("C", 3)):
+            waiters.append(self.waiter(name, order))
+            self.assertTrue(wait_line(waiters[-1].stderr, "waiting").endswith(f"(queue place {place})"))
+        holder.communicate("\n", timeout=20)
+        for proc in waiters:
+            proc.communicate(timeout=20)
+            self.assertEqual(proc.returncode, 0)
+        self.assertEqual(order.read_text(), "A\nB\nC\n")
+        self.assertEqual(self.queued(), [])
+
+    def test_a_killed_waiter_is_skipped(self) -> None:
+        holder = self.hold(self.main)
+        order = self.main.parent / "order.txt"
+        waiters = []
+        for name, place in (("A", 1), ("B", 2), ("C", 3)):
+            waiters.append(self.waiter(name, order))
+            self.assertTrue(wait_line(waiters[-1].stderr, "waiting").endswith(f"(queue place {place})"))
+        os.killpg(waiters[1].pid, signal.SIGKILL)
+        waiters[1].wait(timeout=20)
+        holder.communicate("\n", timeout=20)
+        for proc in (waiters[0], waiters[2]):
+            proc.communicate(timeout=20)
+            self.assertEqual(proc.returncode, 0)
+        self.assertEqual(order.read_text(), "A\nC\n")
+
+    def test_a_terminated_waiter_removes_its_ticket(self) -> None:
+        self.hold(self.main)
+        proc = self.waiter("A", self.main.parent / "order.txt")
+        wait_line(proc.stderr, "waiting")
+        os.killpg(proc.pid, signal.SIGTERM)
+        deadline = time.monotonic() + 5
+        while self.queued() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.queued(), [])
+
+    def test_a_dead_ticket_is_removed(self) -> None:
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        self.queue_dir().mkdir(parents=True)
+        (self.queue_dir() / f"{1:020d}-{dead.pid}").write_text("x\n")
+        holder = self.hold(self.main)
+        taker = self.spawn(TAKE)
+        self.assertTrue(wait_line(taker.stderr, "waiting").endswith("(queue place 1)"))
+        holder.communicate("\n", timeout=20)
+        out, _ = taker.communicate(timeout=20)
+        self.assertEqual(out, "got\n")
+        self.assertEqual(self.queued(), [])
+
+    def test_a_newcomer_does_not_jump_the_queue(self) -> None:
+        holder = self.hold(self.main)
+        order = self.main.parent / "order.txt"
+        first = self.waiter("A", order)
+        wait_line(first.stderr, "waiting")
+        holder.communicate("\n", timeout=20)
+        second = self.waiter("B", order)
+        for proc in (first, second):
+            proc.communicate(timeout=20)
+            self.assertEqual(proc.returncode, 0)
+        self.assertEqual(order.read_text(), "A\nB\n")
 
     @unittest.skipIf(os.geteuid() == 0, "root ignores file modes")
     def test_a_read_only_common_dir_still_takes_the_lock(self) -> None:
@@ -78,10 +167,8 @@ class SuiteLockTests(unittest.TestCase):
         folder.chmod(0o555)
         self.addCleanup(lambda: (folder.chmod(0o755), lock.chmod(0o644)))
         holder = self.hold(self.main)
-        taker = subprocess.Popen(["bash", "-c", TAKE, LOCK], cwd=self.other, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True, env=env())
-        self.addCleanup(lambda: (taker.kill(), taker.communicate()))
-        self.assertIn("suite lock: waiting", wait_line(taker.stderr, "waiting"))
+        taker = self.spawn(TAKE)
+        self.assertEqual(wait_line(taker.stderr, "waiting"), f"suite lock: waiting for the suite run in {self.other}")
         holder.communicate("\n", timeout=20)
         out, _ = taker.communicate(timeout=20)
         self.assertEqual((out, taker.returncode), ("got\n", 0))
