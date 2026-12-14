@@ -2,7 +2,8 @@
 """Held-out acceptance tests for the test time ratchet, gate side (spec: Test Time Ratchet).
 
 F1 (oracle 1 to 7, 9 to 14, 19, 20): `devloop.py gate --summary` on the `RatchetRepo` scratch repos of
-`time_ratchet_support.py`, one subtest per oracle line. "Base run": a green `gate --summary` in the clean main
+`time_ratchet_support.py`, one subtest per oracle line; oracle 7 as the Time Ratchet Load Noise spec amends it (4 s
+each, 2 s each under the growth floor). "Base run": a green `gate --summary` in the clean main
 checkout at M with ids `a` to `l` at 1 s, `m` at 40 s and `w` at 100 s (sum 152 s).
 
 Fixture choices the spec leaves open:
@@ -135,12 +136,15 @@ class GateRatchetTests(unittest.TestCase):
             self.assertIs(ratchet.get("ok"), True, out)
             self.assertEqual(code, 0, out)
 
-        three = with_times(BASE, n1_slow=2.0, n2_slow=2.0, n3_slow=2.0)
+        with self.subTest(oracle=7, seconds=2):
+            code, out, ratchet = self.run_gate(repo, wt, with_times(BASE, n1_slow=2.0, n2_slow=2.0, n3_slow=2.0))
+            self.assertIs((ratchet.get("growth") or {}).get("ok"), True, out)
+        three = with_times(BASE, n1_slow=4.0, n2_slow=4.0, n3_slow=4.0)
         with self.subTest(oracle=7, waiver=False):
             code, out, ratchet = self.run_gate(repo, wt, three)
             self.assertEqual(ratchet.get("red"), [], out)
             growth = ratchet.get("growth") or {}
-            self.assertEqual(growth.get("share"), 0.039, out)
+            self.assertEqual(growth.get("share"), 0.079, out)
             self.assertIs(growth.get("ok"), False, out)
             self.assertIs(ratchet.get("ok"), False, out)
             self.assertEqual(code, 1, out)
