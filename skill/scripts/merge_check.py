@@ -227,6 +227,9 @@ def merge_check(args: argparse.Namespace) -> int:
 
     reasons.extend({"reason": "test-time-waived", "commit": w["commit"], "waiver": w["reason"]}
                    for w in ratchet.waivers(repo, ref, head))
+    slow = ratchet.slow_marked(repo, head, ref)
+    if slow:
+        reasons.append({"reason": "slow-marked", "ids": slow})
 
     reviewed = reviewed_head(worktree, notes, spec)
     # Only a sha counts, resolved to the full sha in the feature worktree: a ref name would follow later commits.

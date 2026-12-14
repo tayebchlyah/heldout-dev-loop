@@ -79,7 +79,7 @@ One file per subject. A new test file adds its line here.
 - `test_mutation_canary.py`: `scripts/mutation_canary.sh` (pass, fail, no temp folder left) and the shape of `mutation-canary.yml`.
 - `support.py`: shared constants, helpers.
 - `test_issue_branch.py`: a `<issue>-<slug>` branch found as its spec feature by `status`, `merge-check`, `branch_slug`, `audit` `feature_docs`.
-- `test_merge_test_time.py`: `merge-check` `test-time-waived`, `test_time` in `config-changed`.
+- `test_merge_test_time.py`: `merge-check` `test-time-waived`, `slow-marked`, `test_time` in `config-changed`.
 - `test_ratchet_acceptance.py`: `acceptance` `ratchet`: grown, waived, new slow flows, skipped runs.
 - `test_gate_flaky.py`: `gate --summary` `flaky`, `run.json` (`flaky.py`).
 - `test_ratchet_retime.py`: `gate --summary` re-time of red ids (`commands.gate_retime`), the kept time.
