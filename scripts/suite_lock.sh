@@ -3,8 +3,10 @@
 # held until the script exits, and writes the worktree top and the shell PID into it. A busy lock prints one line
 # on stderr, naming the worktree that holds it and its queue place, then waits. It first writes a ticket
 # <git common dir>/dev-loop/suite-queue/<20 digit ns>-<shell pid> (content: the worktree top) and takes the lock when
-# its ticket is the first live ticket in name order (live: the PID exists). A free lock with a live ticket still
-# queues. A waiter that finds a dead ticket removes it, and removes its own once it holds the lock or when it stops.
+# its ticket is the first live ticket in name order (live: the PID exists and its owner holds an exclusive flock on
+# the ticket file, taken on a temp file before the rename). A free lock with a live ticket still queues and names the
+# first live ticket. A waiter that finds a dead ticket removes it, and removes its own once it holds the lock, when it
+# stops, or when its shell is gone.
 # A read-only common dir writes no ticket and waits on the plain flock. Run each suite with 9>&-: a child left running would
 # keep the lock. A nested run takes no lock: one under the holder PID (a test may clear the env), one with
 # DEVLOOP_SUITE_LOCK_HELD set. A folder outside git takes no lock either. A read-only common dir (the Codex hook
@@ -34,7 +36,21 @@ def ancestors() -> set[int]:
     return seen
 
 
-def live(queue: Path) -> list[str]:
+def held(path: Path) -> bool:
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def live(queue: Path, own: str = "") -> list[str]:
     names = []
     for name in sorted(p.name for p in queue.iterdir()):
         if not re.fullmatch(r"\d{20}-\d+", name):
@@ -46,6 +62,9 @@ def live(queue: Path) -> list[str]:
             continue
         except PermissionError:
             pass
+        if name != own and not held(queue / name):
+            (queue / name).unlink(missing_ok=True)
+            continue
         names.append(name)
     return names
 
@@ -60,21 +79,29 @@ try:
         queue.mkdir(parents=True, exist_ok=True)
 except OSError:
     queue = None
+first = []
 try:
     fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    if queue and live(queue):
+    first = live(queue)[:1] if queue else []
+    if first:
         fcntl.flock(9, fcntl.LOCK_UN)
         raise BlockingIOError
 except BlockingIOError:
+    arrived = time.time_ns()
     lines = os.pread(9, 4096, 0).decode(errors="replace").splitlines()
     if len(lines) > 1 and lines[1].isdigit() and int(lines[1]) in ancestors():
         sys.exit(3)
     holder = lines[0] if lines and lines[0] else "an unknown worktree"
-    ticket = None
+    if first:
+        holder = (queue / first[0]).read_text().strip() or holder
+    shell, ticket, mine = os.getppid(), None, None
     if queue:
-        ticket = queue / f"{time.time_ns():020d}-{os.getppid()}"
+        ticket = queue / f"{arrived:020d}-{shell}"
         try:
-            ticket.write_text(sys.argv[1] + "\n")
+            mine = os.open(queue / f".{shell}.tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+            os.write(mine, (sys.argv[1] + "\n").encode())
+            fcntl.flock(mine, fcntl.LOCK_EX)
+            os.rename(queue / f".{shell}.tmp", ticket)
         except OSError:
             ticket = None
     message = f"suite lock: waiting for the suite run in {holder}"
@@ -84,10 +111,17 @@ except BlockingIOError:
     else:
         signal.signal(signal.SIGTERM, stop)
         try:
-            print(f"{message} (queue place {1 + live(queue).index(ticket.name)})", file=sys.stderr, flush=True)
-            while live(queue)[:1] != [ticket.name]:
+            print(f"{message} (queue place {1 + live(queue, ticket.name).index(ticket.name)})", file=sys.stderr, flush=True)
+            while True:
+                if os.getppid() != shell:
+                    sys.exit(1)
+                if live(queue, ticket.name)[:1] == [ticket.name]:
+                    try:
+                        fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        pass
                 time.sleep(0.2)
-            fcntl.flock(9, fcntl.LOCK_EX)
         finally:
             ticket.unlink(missing_ok=True)
 if not sys.argv[2]:
