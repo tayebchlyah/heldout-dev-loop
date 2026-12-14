@@ -23,6 +23,7 @@ LOOKBACK = 200
 MIN_SHARED = 10
 SHARED_FLOOR = 0.1
 GROWTH_RATIO = 1.5
+GROWTH_FLOOR = 10
 SLOW = re.compile(r"(?<![a-z])slow(?![a-z])", re.IGNORECASE)
 
 
@@ -129,6 +130,11 @@ def grown(seconds: float, baseline: float) -> bool:
     return seconds >= GROWTH_RATIO * baseline and seconds >= baseline + 5
 
 
+def leaves(ids: set[str]) -> set[str]:
+    parents = {"/".join(i.split("/")[:n]) for i in ids for n in range(1, i.count("/") + 1)}
+    return ids - parents
+
+
 def check(kind: str, top: Path, report_dir: Path, main_ref: str | None) -> dict:
     """The `ratchet` payload of a `kind` run (`gate` or `acceptance`) whose JUnit files are in `report_dir`."""
     if main_ref is None:
@@ -180,16 +186,23 @@ def check(kind: str, top: Path, report_dir: Path, main_ref: str | None) -> dict:
         hit = ("max", limit["max"]) if t > limit["max"] else new_rule(cid, t, limit) if old is None else None
         if hit:
             payload["attention"].append({"id": cid, "seconds": round(t, 1), "rule": hit[0], "limit": hit[1]})
-    total = sum(t for i, t in base.items() if i not in run_skipped)
-    share = (sum(t for i, t in norm.items() if i not in base_skipped) - total) / total if total else 0.0
+    run_leaves = leaves(set(norm) | set(run_skipped))
+    record_leaves = leaves(set(base) | base_skipped)
+    delta = sum(t for i, t in norm.items() if i in run_leaves and i not in base and i not in base_skipped)
+    delta += sum(t - base[i] for i, t in norm.items() if i in run_leaves and i in base and grown(t, base[i]))
+    delta -= sum(t for i, t in base.items() if i in record_leaves and i not in norm and i not in run_skipped)
+    total = sum(t for i, t in base.items() if i in record_leaves and i not in run_skipped)
+    share = delta / total if total else 0.0
     if kind == "gate":
-        ok = share <= limit["growth"]
+        ok = not (share > limit["growth"] and delta > GROWTH_FLOOR)
         payload["growth"] = {"share": round(share, 3), "limit": limit["growth"], "ok": ok,
                              "waived": waiver if not ok else None}
         payload["ok"] = not payload["red"] and (ok or waiver is not None)
     else:
         payload["growth"] = {"share": round(share, 3), "limit": None, "ok": True, "waived": None}
         payload["ok"] = not payload["red"]
+    if not payload["ok"]:
+        payload["reason"] = "red" if payload["red"] else "growth"
     return payload
 
 

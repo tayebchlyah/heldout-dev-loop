@@ -5,6 +5,8 @@ from __future__ import annotations
 from ratchet_fixtures import BASE, RatchetRepo
 from test_devloop import git
 
+import ratchet
+
 
 def item(id: str, seconds: float, rule: str, limit: float, baseline: float | None = None) -> dict:
     return {"id": id, "seconds": seconds, "baseline": baseline, "rule": rule, "limit": limit}
@@ -21,7 +23,7 @@ class GateRatchetTests(RatchetRepo):
         ratchet = out["ratchet"]
         self.assertEqual((code, out["exit"], ratchet["ok"], ratchet["state"]), (1, 0, False, "checked"))
         self.assertEqual(ratchet["red"], [item("n_new", 3.0, "unmarked", 2)])
-        self.assertEqual((ratchet["growth"]["share"], ratchet["growth"]["ok"]), (0.02, True))
+        self.assertEqual((ratchet["growth"]["share"], ratchet["growth"]["ok"], ratchet["reason"]), (0.02, True, "red"))
         code, out = self.gate({**BASE, "n_slow_new": 3.0})
         self.assertEqual((code, out["ratchet"]["red"], out["ratchet"]["ok"]), (0, [], True))
         code, out = self.gate({**BASE, "n_slow_new": 11.0})
@@ -47,11 +49,12 @@ class GateRatchetTests(RatchetRepo):
 
     def test_growth_and_waiver(self) -> None:
         self.on_branch()
-        new = {**BASE, "n1_slow": 2.0, "n2_slow": 2.0, "n3_slow": 2.0}
+        new = {**BASE, "n1_slow": 4.0, "n2_slow": 4.0, "n3_slow": 4.0}
         code, out = self.gate(new)
         growth = out["ratchet"]["growth"]
-        self.assertEqual((code, out["ratchet"]["red"], out["ratchet"]["ok"]), (1, [], False))
-        self.assertEqual((growth["share"], growth["limit"], growth["ok"], growth["waived"]), (0.039, 0.03, False, None))
+        self.assertEqual((code, out["ratchet"]["red"], out["ratchet"]["ok"], out["ratchet"]["reason"]),
+                         (1, [], False, "growth"))
+        self.assertEqual((growth["share"], growth["limit"], growth["ok"], growth["waived"]), (0.079, 0.03, False, None))
         self.commit("x", trailer="new subsystem")
         code, out = self.gate(new)
         self.assertEqual((code, out["ratchet"]["growth"]["waived"], out["ratchet"]["ok"]), (0, "new subsystem", True))
@@ -137,10 +140,29 @@ class GateRatchetTests(RatchetRepo):
     def test_skipped_in_run_leaves_the_baseline_sum(self) -> None:
         self.seed("gate", {**BASE, "d_one": 40.0}, "main")
         self.branch()
-        run = {**BASE, "n1_slow": 2.0, "n2_slow": 2.0, "n3_slow": 2.0}
+        run = {**BASE, "n1_slow": 4.0, "n2_slow": 4.0, "n3_slow": 4.0}
         code, out = self.gate(run, raw=("<testsuite><testcase name='d_one' time='0'><skipped/></testcase></testsuite>",))
         growth = out["ratchet"]["growth"]
-        self.assertEqual((code, growth["share"], growth["ok"]), (1, 0.039, False))
+        self.assertEqual((code, growth["share"], growth["ok"]), (1, 0.079, False))
+
+    def test_growth_delta_rows(self) -> None:
+        self.branch()
+        rows = [
+            ("noise on known ids", BASE, {**BASE, **{c: 1.5 for c in "abcdef"}}, 0.0, True),
+            ("new ids under the floor", BASE, {**BASE, "n1_slow": 2.0, "n2_slow": 2.0, "n3_slow": 2.0}, 0.039, True),
+            ("new ids over the floor", BASE, {**BASE, "n1_slow": 4.0, "n2_slow": 4.0, "n3_slow": 4.0}, 0.079, False),
+            ("leaf ids only", {**BASE, "p": 4.0, "p/sub": 4.0},
+             {**BASE, "p": 4.0, "p/sub": 4.0, "q": 4.0, "q/sub": 4.0}, 0.026, True),
+            ("deleted id", BASE, {k: v for k, v in BASE.items() if k != "k"}, -0.007, True),
+            ("grown known id", BASE, {**BASE, "w": 160.0}, 0.395, False),
+        ]
+        for name, seed, run, share, ok in rows:
+            with self.subTest(name):
+                self.seed("gate", seed, "main")
+                self.reports(run)
+                out = ratchet.check("gate", self.repo, self.junit, "refs/remotes/origin/main")
+                self.assertEqual((out["growth"]["share"], out["growth"]["ok"]), (share, ok))
+        self.assertEqual((out["reason"], [r["id"] for r in out["red"]]), ("red", ["w"]))
 
     def test_bad_skipped_passes_the_record_over(self) -> None:
         self.branch()
