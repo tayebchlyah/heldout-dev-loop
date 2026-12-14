@@ -255,6 +255,31 @@ class SuperviseTests(BuildSandbox):
                 if kind == "link":
                     self.assertTrue((self.root / "outside" / "keep.txt").exists())
 
+    def test_a_read_only_subfolder_of_the_temp_folder_is_removed(self) -> None:
+        self.plan({"exit": 0})
+        run = self.prepared("G1", no_issue=True)
+        path = child.temp_folder(self.env, run)
+        (path / "ro").mkdir(parents=True)
+        (path / "ro" / "x").write_text("x")
+        (path / "ro").chmod(0o555)
+        try:
+            self.supervise(run)
+        finally:
+            if (path / "ro").exists():
+                (path / "ro").chmod(0o755)
+        self.assertEqual(self.run_json(run)["result"], "stopped")
+        self.assertFalse(path.exists())
+
+    def test_a_missing_caller_temp_folder_is_made(self) -> None:
+        self.plan({"exit": 0})
+        run = self.prepared("G1", no_issue=True)
+        path = child.temp_folder(self.env, run)
+        path.parent.rmdir()
+        self.supervise(run)
+        self.assertEqual(self.invocations()[-1]["tmp_mode"], "0o700")
+        self.assertEqual(self.run_json(run)["result"], "stopped")
+        self.assertFalse(path.exists())
+
     def test_a_child_start_failure_leaves_no_temp_folder(self) -> None:
         run = self.prepared("G1", no_issue=True)
         with mock.patch.object(child, "claude_argv", lambda *a, **k: [str(self.root / "missing-binary")]):
