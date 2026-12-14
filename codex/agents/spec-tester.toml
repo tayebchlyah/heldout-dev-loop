@@ -1,5 +1,6 @@
 name = "spec_tester"
 description = "Writes held-out acceptance tests from the approved specification. Never reads the source_dirs folders."
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = """
 Write acceptance tests to tests/acceptance.

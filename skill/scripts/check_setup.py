@@ -23,6 +23,7 @@ from devloop import AUDITS, BOARD, claude_home, codex_home, old_layout  # noqa: 
 import capabilities  # noqa: E402
 import ci  # noqa: E402
 import merge_check  # noqa: E402
+import models_setup  # noqa: E402
 import second_review  # noqa: E402
 import source_dirs  # noqa: E402
 import stacks  # noqa: E402
@@ -750,10 +751,13 @@ def main() -> int:
     failures += cap_failures
     action_groups += [(line, []) for line in cap_actions]
     failures += stacks.setup(args.repo)
+    model_failures, model_notices = models_setup.setup(args.repo, args.harness)
+    failures += model_failures
 
     notices = [(line, []) for line in setup_lines(args.repo)] if args.harness == "claude" else []
     notices += [(line, []) for line in source_notices] + mutation_notices
     notices += [(line, []) for line in check_gate_junit(args.repo)]
+    notices += [(line, []) for line in model_notices]
     blocked = failures or action_groups
     print(f"{args.harness}: {'FAIL' if blocked else 'PASS'}")
     for failure in failures:
