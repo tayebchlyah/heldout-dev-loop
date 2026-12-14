@@ -67,14 +67,24 @@ def cached_packages(log: Path | None) -> list[str]:
     return sorted(found)
 
 
+def cached_classnames(report_dir: Path, cached: Sequence[str]) -> dict[str, str]:
+    classnames = {case.get("classname") or "" for path in sorted(report_dir.glob("*.xml")) for case in junit_cases(path) or []}
+    found = {}
+    for name in cached:
+        matches = [c for c in classnames if c == name or c.endswith(f"/{name}")]
+        if matches:
+            found[name] = min(matches, key=lambda c: (len(c), c))
+    return found
+
+
 def read_times(top: Path, report_dir: Path, cached: Sequence[str] = ()) -> tuple[dict[str, float], list[str]]:
     times: dict[str, float] = {}
     skips: set[str] = set()
+    dropped = set(cached_classnames(report_dir, cached).values())
     for path in sorted(report_dir.glob("*.xml")):
         for case in junit_cases(path) or []:
             classname = case.get("classname") or ""
-            if case.find("skipped") is not None or any(
-                    classname == name or classname.endswith(f"/{name}") for name in cached):
+            if case.find("skipped") is not None or classname in dropped:
                 skips.add(case_id(case, top))
                 continue
             try:
@@ -120,7 +130,7 @@ def lookup(top: Path, kind: str, main_ref: str, head: str = "HEAD") -> dict | No
     return None
 
 
-def slow_marked(top: Path, head: str, main_ref: str) -> list[str]:
+def slow_marked(top: Path, main_ref: str, head: str) -> list[str]:
     """Slow-marked ids of the gate record of the `head` tree that the baseline record does not hold; [] when either
     record is missing or `test_time` is off or invalid at `main_ref`."""
     try:
@@ -188,7 +198,7 @@ def check(kind: str, top: Path, report_dir: Path, main_ref: str | None, log: Pat
         return skipped(str(exc), ok=False)
     if limit is None:
         return skipped("off")
-    cached = cached_packages(log) if kind == "gate" else []
+    cached = sorted(cached_classnames(report_dir, cached_packages(log))) if kind == "gate" else []
     times, run_skipped = read_times(top, report_dir, cached)
     if not times:
         return skipped("no-junit")
@@ -238,7 +248,7 @@ def check(kind: str, top: Path, report_dir: Path, main_ref: str | None, log: Pat
     record_leaves = leaves(set(base) | base_skipped)
     delta = sum(t for i, t in norm.items() if i in run_leaves and i not in base and i not in base_skipped)
     delta += sum(t - base[i] for i, t in norm.items() if i in run_leaves and i in base and grown(t, base[i]))
-    delta -= sum(t for i, t in base.items() if i in record_leaves and i not in norm and i not in run_skipped)
+    delta -= sum(t for i, t in base.items() if i in record_leaves and i not in run_leaves and i not in run_skipped)
     total = sum(t for i, t in base.items() if i in record_leaves and i not in run_skipped)
     share = delta / total if total else 0.0
     if kind == "gate":

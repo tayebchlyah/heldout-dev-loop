@@ -154,6 +154,8 @@ class GateRatchetTests(RatchetRepo):
             ("leaf ids only", {**BASE, "p": 4.0, "p/sub": 4.0},
              {**BASE, "p": 4.0, "p/sub": 4.0, "q": 4.0, "q/sub": 4.0}, 0.026, True),
             ("deleted id", BASE, {k: v for k, v in BASE.items() if k != "k"}, -0.007, True),
+            ("id split into subtests", {**BASE, "pkg::TestA": 20.0},
+             {**BASE, "pkg::TestA": 20.0, **{f"pkg::TestA/s{n}": 5.0 for n in range(1, 5)}}, 0.0, True),
             ("grown known id", BASE, {**BASE, "w": 160.0}, 0.395, False),
         ]
         for name, seed, run, share, ok in rows:
@@ -163,7 +165,6 @@ class GateRatchetTests(RatchetRepo):
                 out = ratchet.check("gate", self.repo, self.junit, "refs/remotes/origin/main")
                 self.assertEqual((out["growth"]["share"], out["growth"]["ok"]), (share, ok))
         self.assertEqual((out["reason"], [r["id"] for r in out["red"]]), ("red", ["w"]))
-
     def test_bad_skipped_passes_the_record_over(self) -> None:
         self.branch()
         for bad in ("d_one", [1]):
@@ -203,3 +204,13 @@ class GateRatchetTests(RatchetRepo):
                 out = ratchet.check("gate", self.repo, self.junit, "refs/remotes/origin/main",
                                     log if line is not None else None)
                 self.assertEqual((out["cached"], [r["id"] for r in out["red"]]), (cached, red))
+        two = "<testsuite><testcase classname='example.com/mod/util' name='TestU' time='50'/>" \
+              "<testcase classname='example.com/mod/internal/util' name='TestI' time='50'/></testsuite>"
+        rows = [("✓  util (cached)", ["util"], ["example.com/mod/internal/util::TestI"]),
+                ("fetch foo (cached)", [], ["example.com/mod/internal/util::TestI", "example.com/mod/util::TestU"])]
+        for line, cached, red in rows:
+            with self.subTest(line=line):
+                self.reports(BASE, raw=(two,))
+                log.write_text(line + "\n")
+                out = ratchet.check("gate", self.repo, self.junit, "refs/remotes/origin/main", log)
+                self.assertEqual((out["cached"], sorted(r["id"] for r in out["red"])), (cached, red))
