@@ -145,6 +145,66 @@ class SuiteLockTests(unittest.TestCase):
         self.assertEqual(out, "got\n")
         self.assertEqual(self.queued(), [])
 
+    def session(self, *argv: str) -> subprocess.Popen:
+        proc = subprocess.Popen(list(argv), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                start_new_session=True)
+
+        def stop() -> None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            proc.communicate()
+
+        self.addCleanup(stop)
+        return proc
+
+    def test_a_ticket_of_a_live_unrelated_process_without_a_lock_is_dead(self) -> None:
+        other = self.session("sleep", "60")
+        self.queue_dir().mkdir(parents=True)
+        (self.queue_dir() / f"{1:020d}-{other.pid}").write_text("x\n")
+        run = subprocess.run(["bash", "-c", TAKE, LOCK], cwd=self.other, capture_output=True, text=True,
+                             env=env(), timeout=20)
+        self.assertEqual((run.stdout, run.stderr, run.returncode), ("got\n", "", 0))
+        self.assertEqual(self.queued(), [])
+
+    def test_a_newcomer_behind_a_live_ticket_names_the_first_waiter(self) -> None:
+        self.queue_dir().mkdir(parents=True)
+        planted = self.session(
+            sys.executable, "-c",
+            "import fcntl, os, sys, time\n"
+            "q = sys.argv[1] + '/.planting'\n"
+            "f = open(q, 'w')\n"
+            "f.write('/planted/worktree\\n')\n"
+            "f.flush()\n"
+            "fcntl.flock(f, fcntl.LOCK_EX)\n"
+            "os.rename(q, sys.argv[1] + f'/{1:020d}-{os.getpid()}')\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(60)\n",
+            str(self.queue_dir()))
+        self.assertEqual(wait_line(planted.stdout, "ready"), "ready")
+        taker = self.spawn(TAKE)
+        self.assertEqual(wait_line(taker.stderr, "waiting"),
+                         "suite lock: waiting for the suite run in /planted/worktree (queue place 2)")
+
+    def test_a_waiter_whose_shell_is_killed_exits_and_removes_its_ticket(self) -> None:
+        self.hold(self.main)
+        proc = self.waiter("A", self.main.parent / "order.txt")
+        wait_line(proc.stderr, "waiting")
+        helper = int(subprocess.run(["pgrep", "-P", str(proc.pid)], capture_output=True, text=True).stdout.split()[0])
+        os.kill(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=20)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                os.kill(helper, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(helper, 0)
+        self.assertEqual(self.queued(), [])
+
     def test_a_newcomer_does_not_jump_the_queue(self) -> None:
         holder = self.hold(self.main)
         order = self.main.parent / "order.txt"
