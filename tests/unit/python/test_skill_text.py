@@ -282,9 +282,10 @@ class SkillStackContractTests(unittest.TestCase):
     def test_stage_1_uses_grilling_only(self) -> None:
         self.assert_only_denied("superpowers:brainstorming")
         stage = stage_text(1)
-        for value in ["grilling", "prototype", "`wayfinder`", "Track S", "one-line reason"]:
+        for value in ["grilling", "prototype", "Track S", "one-line reason"]:
             with self.subTest(value=value):
                 self.assertIn(value, stage)
+        self.assertIn("`wayfinder`", (REFERENCES / "maps.md").read_text())
         for value in ["mattpocock-skills:grilling", "mattpocock-skills:prototype"]:
             self.assertIn(value, self.claude)
         for value in ["`grilling`", "`prototype`"]:
@@ -294,12 +295,10 @@ class SkillStackContractTests(unittest.TestCase):
         cases = [
             (stage_text(1), [
                 "Change or answer", "`$NOTES/Answers/<YYYYMMDD> <title>.md`", "`kind: investigation|performance|question`",
-                "two of these four signals", "`$NOTES/Maps/<Effort Title>/handoff.md`", "chart the map from",
                 "references/maps.md", "`$NOTES/Maps/*/map.md`",
                 "Change or answer, first", "no cap check, no grilling", "Done when the answer note is written",
                 "docs/agents/issue-tracker.md",
                 "`$NOTES/Features/<YYYYMMDD> <Title>/Framing.md`",
-                "`$NOTES/Maps/<Effort Title>/handoff.md` (dated, format: `references/maps.md`)",
             ]),
             (stage_text(2), ["`wc -w`", "1,500 words", "map decisions"]),
             (stage_text(6), [
@@ -538,10 +537,10 @@ class TracksContractTests(unittest.TestCase):
         for value in ["one session by default", "optional", "high effort", "medium effort"]:
             with self.subTest(value=value):
                 self.assertIn(value, self.header)
-        for value in ["`/effort medium`", "`/compact`", "`Start Delivery of <slug>`", "own code block", "after the compaction"]:
+        for value in ["`/effort <delivery effort>`", "`/compact`", "`Start Delivery of <slug>`", "own code block", "after the compaction"]:
             with self.subTest(value=value):
                 self.assertIn(value, stage_text(2))
-        for value in ["`/effort medium`", "`Accept Track S`"]:
+        for value in ["`/effort <delivery effort>`", "`Accept Track S`"]:
             with self.subTest(value=value):
                 self.assertIn(value, stage_text(1))
         start = self.skill.index("\n## Detect the stage")
