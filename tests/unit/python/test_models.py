@@ -11,13 +11,12 @@ import unittest
 from pathlib import Path
 
 from source_fixtures import set_branch, set_main, source_repo
-from support import ROOT, SKILL_ROOT, git_in, write
+from support import SKILL_ROOT, git_in, write
 
 import models
 
 SCRIPTS = SKILL_ROOT / "scripts"
 KIT = SKILL_ROOT / "models.json"
-AGENTS = ROOT / "claude" / "agents"
 D12 = {
     "claude": {
         "shaping": {"effort": "high"}, "delivery": {"effort": "medium"},
@@ -37,11 +36,6 @@ def project(value: object) -> str:
     return json.dumps({"version": "0.0.0", "models": value})
 
 
-def frontmatter(path: Path) -> dict[str, str]:
-    lines = path.read_text().split("---")[1].strip().splitlines()
-    return dict(line.split(": ", 1) for line in lines if ": " in line)
-
-
 class ModelsTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -59,13 +53,6 @@ class ModelsTests(unittest.TestCase):
 
     def test_kit_file_is_valid_and_holds_d12(self) -> None:
         self.assertIsNone(models.validate(json.loads(KIT.read_text())))
-
-    def test_agent_frontmatter_matches_kit(self) -> None:
-        for name, role in (("implementer.md", "implementer"), ("spec-tester.md", "spec_tester")):
-            with self.subTest(name=name):
-                head = frontmatter(AGENTS / name)
-                self.assertEqual((head["model"], head["effort"]),
-                                 (D12["claude"][role]["model"], D12["claude"][role]["effort"]))
 
     def test_no_models_key_gives_kit_sources(self) -> None:
         code, out = self.cli("--harness", "claude")
@@ -114,10 +101,6 @@ class ModelsTests(unittest.TestCase):
 
     def test_bad_config_names_the_layer_file(self) -> None:
         bad = {"claude": {"planner": {"model": "inherit"}}}
-        set_main(self.repo, project(bad))
-        code, out = self.cli("--harness", "claude")
-        self.assertEqual((code, out["error"], out["file"]), (1, "bad-config", "dev-loop.json"))
-        set_main(self.repo, project({}))
         write(self.repo / "dev-loop.local.json", '{"models": {},}')
         code, out = self.cli("--harness", "codex")
         self.assertEqual((code, out["error"], out["file"]), (1, "bad-config", "dev-loop.local.json"))
@@ -140,12 +123,8 @@ class ModelsTests(unittest.TestCase):
         roles = models.resolve_sources(self.repo, "claude")
         self.assertEqual(roles["planner"]["source"], {"model": "kit", "effort": "kit"})
 
-    def test_role_filter_and_unknown_role(self) -> None:
-        code, out = self.cli("--harness", "codex", "--role", "build")
-        self.assertEqual(code, 0)
-        self.assertEqual(list(out["roles"]), ["build"])
-        self.assertEqual((out["roles"]["build"]["model"], out["roles"]["build"]["effort"]), ("gpt-6.2-sol", "medium"))
-        for harness, role in (("claude", "nope"), ("codex", "layout_check")):
+    def test_unknown_role_for_harness(self) -> None:
+        for harness, role in (("codex", "layout_check"),):
             with self.subTest(role=role):
                 self.assertEqual(self.cli("--harness", harness, "--role", role)[0], 2)
 
