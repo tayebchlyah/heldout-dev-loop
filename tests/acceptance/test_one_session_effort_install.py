@@ -225,17 +225,23 @@ class KitTextTests(unittest.TestCase):
         self.assertRegex(glossary, r"(?m)^\*\*Delivery\*\*:")
 
     def test_o30_hand_off_lines(self) -> None:
-        """O30: Stage 2 names the three hand-off lines, each in its own code block, line 3 after the compaction;
-        Stage 1 names `/effort medium` and `Accept Track S` for Track S."""
+        """O30, as amended by Configurable Models (its oracle 21): Stage 2 names the hand-off lines `/effort
+        <delivery effort>`, `/compact`, `/model <delivery model>`, `Start Delivery of <slug>`, each in its own code
+        block, and the rule for the `/model` line (only when the `delivery` model is set and differs from the
+        `shaping` model); Stage 1 names the Track S lines (effort line, model line, `Accept Track S`) and the
+        Stage 1 start `/model` line."""
         text = SKILL.read_text()
         spec = stage(text, 2)
-        for line in ("/effort medium", "/compact", "Start Delivery of <slug>"):
-            self.assertIn(line, spec)
-        self.assertRegex(spec, r"(?i)\bown code block")
-        self.assertRegex(spec, r"(?i)after[^.\n]{0,80}compaction")
+        for line in ("/effort", "/compact", "/model", "Start Delivery of <slug>"):
+            self.assertTrue(line in spec, f"Stage 2 does not name {line}")
+        self.assertTrue(re.search(r"(?i)\bown code block", spec), "Stage 2 names no own code block")
+        self.assertTrue(re.search(r"(?is)/model.{0,400}\bdiffer|\bdiffer.{0,400}/model", spec),
+                        "Stage 2 names no rule for the /model line")
         frame = stage(text, 1)
-        self.assertIn("/effort medium", frame)
-        self.assertIn("Accept Track S", frame)
+        for line in ("/effort", "/model", "Accept Track S"):
+            self.assertTrue(line in frame, f"Stage 1 does not name {line}")
+        self.assertTrue([b for b in paragraphs(frame) if "/model" in b and re.search(r"(?i)\bshaping\b", b)],
+                        "Stage 1 names no start /model line for the shaping model")
 
     def test_o31_one_session_by_default(self) -> None:
         """O31: SKILL.md says Shaping and Delivery run in one session by default and a new session is optional."""
@@ -254,15 +260,16 @@ class KitTextTests(unittest.TestCase):
                         "no paragraph names the effort key, level, want and the one-line /effort message")
 
     def test_o33_planner_and_reviewer_levels(self) -> None:
-        """O33: claude.md Stage 4 names `general-purpose`, `model: opus`, `effort: high`, `superpowers:writing-plans`,
-        and `effort: high` for task reviewers; codex.md Stage 4 names the `planner` agent and says Codex has no
-        worktree wall."""
+        """O33, its claude.md part as amended by Configurable Models: claude.md Stage 4 names `general-purpose`, the
+        `planner` role of `devloop.py models` and `superpowers:writing-plans`; task reviewers take the `reviewer`
+        role. codex.md Stage 4 names the `planner` agent and says Codex has no worktree wall."""
         claude = CLAUDE_REF.read_text()
         self.assertTrue([s for s in sections(claude) if "Stage 4" in s and all(
-            name in s for name in ("general-purpose", "model: opus", "effort: high", "superpowers:writing-plans"))],
+            name in s for name in ("general-purpose", "planner", "devloop.py models", "superpowers:writing-plans"))],
                         "no claude.md section names the Stage 4 planner call")
-        self.assertTrue([b for b in paragraphs(claude) if re.search(r"(?i)task review", b) and "effort: high" in b],
-                        "claude.md names no effort: high for task reviewers")
+        self.assertTrue([b for b in paragraphs(claude) if re.search(r"(?i)task review", b)
+                         and re.search(r"`reviewer`|\breviewer\b role", b)],
+                        "claude.md gives task reviewers no reviewer role")
         codex = CODEX_REF.read_text()
         self.assertTrue([s for s in sections(codex) if "Stage 4" in s and "planner" in s],
                         "codex.md names no planner agent for Stage 4")
