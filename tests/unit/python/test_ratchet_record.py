@@ -96,3 +96,10 @@ class RatchetRecordTests(RatchetRepo):
         self.assertEqual((code, out["ratchet"]["factor"]), (0, 2.0))
         record = json.loads((self.store("gate") / f"{self.tree('HEAD')}.json").read_text())
         self.assertEqual(record["times"], BASE)
+
+    def test_cached_cases_go_to_skipped(self) -> None:
+        xml = "<testsuite><testcase classname='example.com/m/a' name='TestA' time='50'/></testsuite>"
+        code, out = self.gate(BASE, raw=(xml,), env={"RATCHET_LOG": "ok  \texample.com/m/a\t(cached)"})
+        record = json.loads((self.store("gate") / f"{self.tree('HEAD')}.json").read_text())
+        self.assertEqual((code, record["skipped"], "example.com/m/a::TestA" in record["times"]),
+                         (0, ["example.com/m/a::TestA"], False))

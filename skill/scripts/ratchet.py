@@ -8,6 +8,7 @@ import re
 import statistics
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Sequence
 
 from autonomy import write_atomic
 from devloop import git
@@ -24,12 +25,14 @@ MIN_SHARED = 10
 SHARED_FLOOR = 0.1
 GROWTH_RATIO = 1.5
 GROWTH_FLOOR = 10
+NEAR = 0.75
 SLOW = re.compile(r"(?<![a-z])slow(?![a-z])", re.IGNORECASE)
 
 
 def skipped(reason: str, ok: bool = True) -> dict:
     return {"ok": ok, "state": "skipped" if ok else "error", "reason": reason, "baseline": None, "factor": None,
-            "red": [], "attention": [], "waived": [], "growth": None, "record": None}
+            "red": [], "attention": [], "waived": [], "growth": None, "record": None, "near": [], "cached": [],
+            "retime": {"state": "none", "items": []}}
 
 
 def limits(top: Path, main_ref: str, kind: str) -> dict | None:
@@ -52,12 +55,26 @@ def limits(top: Path, main_ref: str, kind: str) -> dict | None:
     return {**DEFAULTS[kind], **value.get(kind, {})}
 
 
-def read_times(top: Path, report_dir: Path) -> tuple[dict[str, float], list[str]]:
+def cached_packages(log: Path | None) -> list[str]:
+    try:
+        lines = log.read_text(errors="replace").splitlines() if log else []
+    except OSError:
+        return []
+    found = set()
+    for line in lines:
+        words = line.split()
+        found.update(words[n - 1] for n, word in enumerate(words) if word == "(cached)" and n > 0)
+    return sorted(found)
+
+
+def read_times(top: Path, report_dir: Path, cached: Sequence[str] = ()) -> tuple[dict[str, float], list[str]]:
     times: dict[str, float] = {}
     skips: set[str] = set()
     for path in sorted(report_dir.glob("*.xml")):
         for case in junit_cases(path) or []:
-            if case.find("skipped") is not None:
+            classname = case.get("classname") or ""
+            if case.find("skipped") is not None or any(
+                    classname == name or classname.endswith(f"/{name}") for name in cached):
                 skips.add(case_id(case, top))
                 continue
             try:
@@ -135,7 +152,7 @@ def leaves(ids: set[str]) -> set[str]:
     return ids - parents
 
 
-def check(kind: str, top: Path, report_dir: Path, main_ref: str | None) -> dict:
+def check(kind: str, top: Path, report_dir: Path, main_ref: str | None, log: Path | None = None) -> dict:
     """The `ratchet` payload of a `kind` run (`gate` or `acceptance`) whose JUnit files are in `report_dir`."""
     if main_ref is None:
         return skipped("no-main-ref")
@@ -145,10 +162,11 @@ def check(kind: str, top: Path, report_dir: Path, main_ref: str | None) -> dict:
         return skipped(str(exc), ok=False)
     if limit is None:
         return skipped("off")
-    times, run_skipped = read_times(top, report_dir)
+    cached = cached_packages(log) if kind == "gate" else []
+    times, run_skipped = read_times(top, report_dir, cached)
     if not times:
         return skipped("no-junit")
-    payload = {**skipped(""), "reason": None}
+    payload = {**skipped(""), "reason": None, "cached": cached}
     record = lookup(top, kind, main_ref)
     if record is None:
         payload["state"] = "no-baseline"
@@ -176,6 +194,10 @@ def check(kind: str, top: Path, report_dir: Path, main_ref: str | None) -> dict:
                 payload["red"].append({"id": cid, "seconds": round(t, 1),
                                        "baseline": None if old is None else round(old, 1), "rule": hit[0],
                                        "limit": hit[1]})
+            elif old is None:
+                rule = "marked" if SLOW.search(cid) else "unmarked"
+                if t > NEAR * limit[rule]:
+                    payload["near"].append({"id": cid, "seconds": round(t, 1), "rule": rule, "limit": limit[rule]})
             continue
         if old is not None and grown(t, old):
             if waiver:
@@ -211,10 +233,11 @@ def clean(top: Path) -> bool:
     return git(top, "status", "--porcelain") == ""
 
 
-def write_record(kind: str, top: Path, report_dir: Path, factor: float = 1.0) -> str | None:
+def write_record(kind: str, top: Path, report_dir: Path, factor: float = 1.0,
+                 cached: Sequence[str] = ()) -> str | None:
     """Write the times of this run, divided by `factor`, and its skipped ids as the record of the HEAD tree,
     keep the newest 50 of `kind`; its path, or None."""
-    raw, skips = read_times(top, report_dir)
+    raw, skips = read_times(top, report_dir, cached)
     times = {i: t / factor for i, t in raw.items()}
     tree, head = git(top, "rev-parse", "HEAD^{tree}"), git(top, "rev-parse", "HEAD")
     if not times or not tree or not head:
