@@ -87,7 +87,8 @@ class MergeCheckTests(MergeCheckCase):
         self.assertNotEqual(self.head(wt), sha)
         out = self.ok(wt)
         self.assertEqual(out, {"merge": "auto", "reasons": [], "reviewed": sha, "head": self.head(wt),
-                               "branch": "feat/widget", "unreviewed_minor": [], "feature": "widget", "track": "M"})
+                               "branch": "feat/widget", "unreviewed_minor": [], "reviewed_range": True, "feature": "widget",
+                               "track": "M"})
 
     def test_track_s_reads_the_review_done_marker(self) -> None:
         git(self.repo, "switch", "-q", "-c", "fix/tiny")
