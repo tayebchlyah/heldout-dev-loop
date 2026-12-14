@@ -66,6 +66,7 @@ One file per subject. A new test file adds its line here.
 - `test_models.py`: `models.py`: the kit file, the validator, layer merge and sources, `devloop.py models`, the `--install` entry, the session harness.
 - `test_models_setup.py`: `models_setup.py`: the `check_setup.py` `models` lines: bad value per layer, Codex agent drift, local Codex agent role and Fable notices.
 - `test_status_model.py`: `status` `model.want` and `effort.want` from the `shaping` and `delivery` roles, per session harness, rebase, bad configuration.
+- `test_models_text.py`: kit text of `models`: the SKILL.md Stage 1 and 2 hand-off lines, the map trigger in `maps.md`, the harness routes, the configuration guide.
 - `mutation_fixtures.py`, `test_mutation_select.py`: the mutation test repo, adapter script, built-in adapter loader and `devloop.py mutation` runner; `mutation` selection: config at head, globs, ranges, owner entry, off, invalid, `none`.
 - `test_mutation_setup.py`: `mutation/setup.py`: the `mutation` lines of `check_setup.py` (shape, adapter, command, globs, built-in setups, workflows) and the proposal when mutation is off.
 - `test_mutation_heldout.py`: `mutation/heldout.py`: the held-out folder rules of the mutation setup and adapters (relative path, `--ignorePatterns` value, Stryker refusals, report count, mutmut path arguments).

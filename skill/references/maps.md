@@ -17,3 +17,7 @@ Source: Pocock skills v1.3.2 `skills/engineering/setup-matt-pocock-skills/issue-
 - **Frontier**: scan `<notes>/Maps/<Effort Title>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
 - **Claim**: set `Status: claimed` and save before any work.
 - **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+
+## Map trigger
+
+SKILL.md Stage 1. Map trigger: stop the grilling when two of these four signals hold: the open questions still grow after two rounds; two or more questions need research or a prototype; the work splits into more than one feature; the session context is getting full. Write `$NOTES/Maps/<Effort Title>/handoff.md` (dated, format: `references/maps.md`): the grilling state, the open questions, the decisions so far. Ask the user to make it a map. Yes: read [references/maps.md](references/maps.md), then the route's `wayfinder` SKILL.md, and chart the map from the handoff note. `wayfinder` is user-invoked only: the Skill tool refuses it, its file does not. Context full: stop there; the user starts a new session with "chart the map from <handoff path>".
