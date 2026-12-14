@@ -87,6 +87,14 @@ def result_of(main: Path, worktree: Path | None, branch: str | None, exit_code: 
     return {"result": result, "pr": pr.get("url") if pr else None, "reasons": reasons}
 
 
+def open_up(folder: Path) -> None:
+    with contextlib.suppress(OSError):
+        folder.chmod(folder.stat(follow_symlinks=False).st_mode | 0o700)
+        for entry in os.scandir(folder):
+            if entry.is_dir(follow_symlinks=False):
+                open_up(Path(entry.path))
+
+
 def _devloop(*args: str, cwd: Path) -> None:
     subprocess.run([sys.executable, str(DEVLOOP), *args], cwd=cwd, stdin=subprocess.DEVNULL, stdout=sys.stderr)
 
@@ -179,12 +187,13 @@ class _Supervisor:
         if self.temp.is_symlink() or not self.temp.is_dir():
             self.temp.unlink(missing_ok=True)
         else:
+            open_up(self.temp)
             shutil.rmtree(self.temp, ignore_errors=True)
 
     def start_child(self, argv: list[str], worktree: Path, known: list[str | None]) -> tuple[subprocess.Popen, threading.Thread, threading.Event]:
         (self.folder / "last.md").unlink(missing_ok=True)
         self.drop_temp()
-        self.temp.mkdir(mode=0o700)
+        self.temp.mkdir(mode=0o700, parents=True)
         os.chmod(self.temp, 0o700)
         err = os.open(self.folder / "stderr.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
