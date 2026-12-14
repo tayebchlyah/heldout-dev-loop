@@ -28,7 +28,7 @@ Read this file only in Codex. Use Codex names and walls, not Claude paths or sla
 - `$pause`: `interrupt_agent` (v2), else `close_agent` (v1), on each running subagent; Multi-agent V3 (codex-cli 0.174.0 or later, V3): `stop_agent`, which replaces `interrupt_agent` in V3 and waits for the turn to release its slot (a message resumes the worker). Background runs stay alive.
 - No ask tool outside plan mode: no ask wall needed.
 - Waits: run `python3 .agents/skills/dev-loop/scripts/devloop.py gate --summary` directly as a background run and read its JSON: it keeps its own `log`, so no `logged` wrapper, no grep of escaped JSON. Exception to the SKILL.md rule to watch a long command: a background run that notifies when it ends counts as watched. Same for `ci wait --timeout <m>` (default 30): a command timeout of at least `<m>` plus 5 minutes.
-- Hand-off at spec approval (SKILL.md Stage 2), each line in its own code block: 1 `/reasoning` with the medium level, 2 `/compact`, 3 `Start Delivery of <slug>`. Track S (Stage 1): `/reasoning` medium, then `Accept Track S`.
+- Hand-off at spec approval (SKILL.md Stage 2), each line in its own code block: `/reasoning <delivery effort>`, `/compact`, `/model <delivery model>` (only when the `delivery` model is set and differs from the `shaping` model), `Start Delivery of <slug>`; values: role `delivery` of `devloop.py models --harness codex`. Track S (Stage 1): `/reasoning <delivery effort>`, the `/model` line under the same rule, then `Accept Track S`. Stage 1 start: the `shaping` model set: `/model <shaping model>`.
 - Gaps, written down, not closed: no failure event (Codex `Stop` has no error field), so only `$pause` writes a pause note, a usage limit writes none; the wake of an `errored` agent and the `$pause`, `$continue` entries of the `/` menu are unconfirmed until a live check. Confirmed on 0.162.1: a shell command sees `CODEX_THREAD_ID`, the id of the session file `rollout-<time>-<id>.jsonl`.
 
 ## Skill and agent names
@@ -47,7 +47,7 @@ Read this file only in Codex. Use Codex names and walls, not Claude paths or sla
 
 ## Stage 4 plan
 
-Stage 4 planner: custom agent `planner` (`model_reasoning_effort = "high"`), with the spec path. It invokes `superpowers:writing-plans` and returns the plan path. No worktree wall in Codex: the session cwd stays where Codex started it. The main thread reads the plan, applies the SKILL.md Stage 4 checks, then runs Stage 5.
+Stage 4 planner: custom agent `planner` (role `planner`: the agent files carry the configured `model` and `model_reasoning_effort` of `models` in `dev-loop.json` after `upgrade`), with the spec path. It invokes `superpowers:writing-plans` and returns the plan path. No worktree wall in Codex: the session cwd stays where Codex started it. The main thread reads the plan, applies the SKILL.md Stage 4 checks, then runs Stage 5.
 
 ## Feature gate
 
@@ -57,7 +57,7 @@ Six phases, in order. First rebase onto `origin/main`, fresh stack, `GATE_SHA` =
    - Custom read-only agent `final_reviewer`. In the CLI, Codex `/review` is the interactive equivalent.
    - Invoke skill `code-review` with fixed point `origin/main`, on `git diff origin/main...GATE_SHA` from the feature worktree, not the working tree.
    - Custom read-only agent `security_reviewer`.
-   - Both custom reviewers run at `model_reasoning_effort = "high"` (their agent files).
+   - Both custom reviewers run at role `reviewer` (default `model_reasoning_effort = "high"`): their agent files carry the configured values after `upgrade`.
    - The Claude reviewer runs inside `dev-workspace`: the managed proxy allows `api.anthropic.com`, and `second-review` passes the proxy and CA variables to it. It cannot write its config folder and does not need to.
 2. **Triage, controller.** SKILL.md Stage 6. Read `seal`, `size` and `weakened` from the gate JSON: a `seal` or `size` violation is red. Merge: `python3 .agents/skills/dev-loop/scripts/devloop.py review-merge final-reviewer=<file> code-review=<file> security-reviewer=<file> [second-review:claude=<record>/output.md]`. Security verifier: a fresh `security_reviewer` per security finding. Prompt: the candidate-verifier prompt from `~/.agents/skills/security-audit/VALIDATION-AND-REPORTING.md` (Phase 3, "Candidate-verifier prompt"), plus the finding.
 3. **Fix wave.** A new custom agent `implementer` per round, one file cluster at a time, for the Act On list: every defect, plus optional items the lead picks. Each runs `scripts/devloop.py gate --summary --changed` on its uncommitted fix, before the commit of the fix: the process exits 0 (the project gate, `seal` and `size`).
