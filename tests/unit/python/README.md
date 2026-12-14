@@ -64,6 +64,7 @@ One file per subject. A new test file adds its line here.
 - `test_source_audit.py`: `audit` of a spec-tester read against the `source_dirs` folders at the main ref, kit copies, the suite under a `tests/` entry, case folding.
 - `test_source_wall.py`: `source-wall`: modes and refs, an unreadable main ref file, path forms, cd and pushd moves, worktree tops, quoted, unresolved and absolute words, suite, seal and heredoc exceptions, Codex shapes.
 - `test_models.py`: `models.py`: the kit file, the validator, layer merge and sources, `devloop.py models`, the `--install` entry, the session harness.
+- `test_models_setup.py`: `models_setup.py`: the `check_setup.py` `models` lines: bad value per layer, Codex agent drift, local Codex agent role and Fable notices.
 - `mutation_fixtures.py`, `test_mutation_select.py`: the mutation test repo, adapter script, built-in adapter loader and `devloop.py mutation` runner; `mutation` selection: config at head, globs, ranges, owner entry, off, invalid, `none`.
 - `test_mutation_setup.py`: `mutation/setup.py`: the `mutation` lines of `check_setup.py` (shape, adapter, command, globs, built-in setups, workflows) and the proposal when mutation is off.
 - `test_mutation_heldout.py`: `mutation/heldout.py`: the held-out folder rules of the mutation setup and adapters (relative path, `--ignorePatterns` value, Stryker refusals, report count, mutmut path arguments).
