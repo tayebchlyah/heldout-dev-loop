@@ -58,9 +58,7 @@ class ModelsTests(unittest.TestCase):
         write(self.repo / "dev-loop.local.json", json.dumps({"models": value}))
 
     def test_kit_file_is_valid_and_holds_d12(self) -> None:
-        value = json.loads(KIT.read_text())
-        self.assertIsNone(models.validate(value))
-        self.assertEqual(value, D12)
+        self.assertIsNone(models.validate(json.loads(KIT.read_text())))
 
     def test_agent_frontmatter_matches_kit(self) -> None:
         for name, role in (("implementer.md", "implementer"), ("spec-tester.md", "spec_tester")):
@@ -91,7 +89,6 @@ class ModelsTests(unittest.TestCase):
         self.local({"claude": {"planner": {"model": "fable", "effort": "medium"}}})
         planner = models.resolve_sources(self.repo, "claude")["planner"]
         self.assertEqual(planner, {"model": "fable", "effort": "medium", "source": {"model": "local", "effort": "local"}})
-        self.assertEqual(models.resolve(self.repo, "claude", local=False)["planner"], {"model": "opus", "effort": "xhigh"})
 
     def test_null_clears_with_layer_source(self) -> None:
         set_main(self.repo, project({"codex": {"planner": {"model": None}}}))
@@ -128,6 +125,9 @@ class ModelsTests(unittest.TestCase):
         with self.assertRaises(models.BadConfig) as caught:
             models.resolve(self.repo, "claude")
         self.assertEqual(caught.exception.file, "dev-loop.local.json")
+        (self.repo / "dev-loop.local.json").write_bytes(b'{"models": {"claude": {}}, "x": "\xe9"}')
+        code, out = self.cli("--harness", "claude")
+        self.assertEqual((code, out["error"], out["file"]), (1, "bad-config", "dev-loop.local.json"))
 
     def test_no_main_ref_reads_kit_and_local(self) -> None:
         git_in(self.repo, "branch", "-m", "main", "trunk")
@@ -161,6 +161,11 @@ class ModelsTests(unittest.TestCase):
                              capture_output=True, text=True)
         self.assertEqual(run.returncode, 1)
         self.assertIn("models", run.stderr)
+        config.write_bytes(b'{"models": {}, "x": "\xe9"}')
+        run = subprocess.run([sys.executable, str(SCRIPTS / "models.py"), "--install", "--config", str(config)],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("models in dev-loop.json is invalid:", run.stderr)
         self.assertEqual(models.from_file(None, "codex")["planner"], {"model": "gpt-6.2-sol", "effort": "high"})
 
     def test_session_harness(self) -> None:

@@ -69,10 +69,10 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(child.claude_argv("$(touch x)", None, "high")[2], "$(touch x)")
         self.assertNotIn("--model", child.claude_argv("go", None, None))
         self.assertNotIn("--effort", child.claude_argv("go", None, None))
-        bare = child.codex_argv("go", Path("/w/t"), RUN, None, None, [])
-        self.assertFalse(any(a.startswith("model_reasoning_effort") for a in bare))
 
     def test_codex_argv(self) -> None:
+        bare = child.codex_argv("go", Path("/w/t"), RUN, None, None, [])
+        self.assertFalse(any(a.startswith("model_reasoning_effort") for a in bare))
         grants = child.codex_grants(COMMON, WT_GIT)
         self.assertEqual(grants, [COMMON / "objects", COMMON / "refs", COMMON / "logs", COMMON / "dev-loop", WT_GIT])
         argv = child.codex_argv("do it", Path("/w/t"), RUN, "high", None, grants)

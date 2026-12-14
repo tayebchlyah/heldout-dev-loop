@@ -112,7 +112,7 @@ def kit(harness: str) -> dict[str, dict]:
     return _strip(_merge([("kit", _kit_layer())], harness))
 
 
-def resolve_sources(repo: Path, harness: str, local: bool = True) -> dict[str, dict]:
+def resolve_sources(repo: Path, harness: str) -> dict[str, dict]:
     from notes_path import main_ref, worktrees
 
     layers = [("kit", _kit_layer())]
@@ -121,25 +121,24 @@ def resolve_sources(repo: Path, harness: str, local: bool = True) -> dict[str, d
         shown = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:dev-loop.json"], capture_output=True)
         if shown.returncode == 0:
             layers.append(("project", _layer(shown.stdout, "dev-loop.json", f"at {ref}")))
-    if local:
-        file = worktrees(repo)[1] / "dev-loop.local.json"
-        if file.is_file():
-            try:
-                text = file.read_text()
-            except OSError as exc:
-                raise BadConfig("dev-loop.local.json", f"unreadable at {file}: {exc}") from exc
-            layers.append(("local", _layer(text, "dev-loop.local.json", f"at {file}")))
+    file = worktrees(repo)[1] / "dev-loop.local.json"
+    if file.is_file():
+        try:
+            text = file.read_bytes()
+        except OSError as exc:
+            raise BadConfig("dev-loop.local.json", f"unreadable at {file}: {exc}") from exc
+        layers.append(("local", _layer(text, "dev-loop.local.json", f"at {file}")))
     return _merge(layers, harness)
 
 
-def resolve(repo: Path, harness: str, local: bool = True) -> dict[str, dict]:
-    return _strip(resolve_sources(repo, harness, local))
+def resolve(repo: Path, harness: str) -> dict[str, dict]:
+    return _strip(resolve_sources(repo, harness))
 
 
 def from_file(config: Path | None, harness: str) -> dict[str, dict]:
     layers = [("kit", _kit_layer())]
     if config is not None and config.is_file():
-        layers.append(("project", _layer(config.read_text(), "dev-loop.json", f"at {config}")))
+        layers.append(("project", _layer(config.read_bytes(),"dev-loop.json", f"at {config}")))
     return _strip(_merge(layers, harness))
 
 
