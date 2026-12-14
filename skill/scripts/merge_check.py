@@ -227,7 +227,7 @@ def merge_check(args: argparse.Namespace) -> int:
 
     reasons.extend({"reason": "test-time-waived", "commit": w["commit"], "waiver": w["reason"]}
                    for w in ratchet.waivers(repo, ref, head))
-    slow = ratchet.slow_marked(repo, head, ref)
+    slow = ratchet.slow_marked(repo, ref, head)
     if slow:
         reasons.append({"reason": "slow-marked", "ids": slow})
 

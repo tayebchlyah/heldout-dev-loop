@@ -8,6 +8,8 @@ from pathlib import Path
 from test_devloop import git
 from test_merge_check import MergeCheckCase
 
+import ratchet
+
 
 class MergeTestTimeTests(MergeCheckCase):
     def test_waiver_trailer_waits_for_the_user(self) -> None:
@@ -40,16 +42,18 @@ class MergeTestTimeTests(MergeCheckCase):
         out = self.ok(wt)
         self.assertEqual((out["merge"], self.reasons(out, "slow-marked")),
                          ("human", [{"reason": "slow-marked", "ids": ["n_slow_new"]}]))
+        main_ref, head_sha = "refs/remotes/origin/main", self.head(wt)
+        self.assertEqual(ratchet.slow_marked(self.repo, main_ref, head_sha), ["n_slow_new"])
         for name, path in (("no head record", head), ("no main record", main)):
             with self.subTest(name):
                 text = path.read_text()
                 path.unlink()
-                self.assertEqual(self.reasons(self.ok(wt), "slow-marked"), [])
+                self.assertEqual(ratchet.slow_marked(self.repo, main_ref, head_sha), [])
                 path.write_text(text)
         for value in (False, {"gate": {"max": -1}}):
             with self.subTest(test_time=value):
                 self.main_config({"version": "2.0.0", "test_time": value})
-                self.assertEqual(self.reasons(self.ok(wt), "slow-marked"), [])
+                self.assertEqual(ratchet.slow_marked(self.repo, main_ref, head_sha), [])
 
     def test_test_time_change_needs_a_human(self) -> None:
         base = {"version": "0.0.0"}
