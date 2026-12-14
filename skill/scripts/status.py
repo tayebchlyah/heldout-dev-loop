@@ -280,14 +280,24 @@ PAUSED_NEXT = "resume from the pause note"
 LEVELS = ("low", "medium", "high", "xhigh", "max")
 
 
-def effort(stage: int | str, linked: bool, env: Mapping[str, str]) -> dict:
-    """The session effort level in effect, and the level the stage wants (a rebase follows its worktree kind)."""
-    level = env.get("CLAUDE_EFFORT")
+def session_role(stage: int | str, linked: bool) -> str | None:
     if stage == "rebase":
-        want = "medium" if linked else "high"
-    else:
-        want = {1: "high", 2: "high", 3: "medium", 4: "medium", 5: "medium", 6: "medium", 7: "medium"}.get(stage)
-    return {"level": level if level in LEVELS else None, "want": want}
+        return "delivery" if linked else "shaping"
+    return {1: "shaping", 2: "shaping", 3: "delivery", 4: "delivery", 5: "delivery", 6: "delivery", 7: "delivery"}.get(stage)
+
+
+def wants(repo: Path, stage: int | str, linked: bool, env: Mapping[str, str]) -> tuple[dict, dict]:
+    import models
+
+    level = env.get("CLAUDE_EFFORT")
+    role = session_role(stage, linked)
+    harness = models.session_harness(env)
+    try:
+        roles = models.resolve(repo, harness)
+    except models.BadConfig:
+        roles = models.kit(harness)
+    entry = roles[role] if role else {"model": None, "effort": None}
+    return {"level": level if level in LEVELS else None, "want": entry["effort"]}, {"want": entry["model"]}
 
 
 def is_linked(path: Path | str | None) -> bool:
@@ -324,7 +334,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         return emit({"error": str(exc)}, 1)
     except NotesPathError as exc:
         payload = result(0, "no notes path", str(exc))
-        payload["effort"] = effort(0, False, os.environ)
+        payload["effort"], payload["model"] = wants(repo, 0, False, os.environ)
         return emit(payload, 0)
     out = detect(repo, args.feature, notes)
     # Only `status` deletes a note: `board`, `decide` and `pause` run in the same session and must keep it.
@@ -375,7 +385,7 @@ def cmd_status(args: argparse.Namespace) -> int:
                 remote = None
             if isinstance(remote, str) and store.version_key(remote) > store.version_key(have):
                 out["kit_drift"] = {"worktree": have, "main": remote, "direction": "main-newer"}
-    out["effort"] = effort(out["stage"], is_linked(out["worktree"] or top), os.environ)
+    out["effort"], out["model"] = wants(repo, out["stage"], is_linked(out["worktree"] or top), os.environ)
     if out["stage"] == 1 and out["feature"]:
-        out["effort"]["want"] = None
+        out["effort"]["want"] = out["model"]["want"] = None
     return emit(out, 0)
