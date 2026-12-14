@@ -21,6 +21,11 @@ BUILD_PHRASES = [
     "require_escalated",
     "## Child",
     "opens no issue, makes no worktree and claims nothing",
+    "never end a turn while a subagent or background run is live",
+    "`Agent` call with `run_in_background: false`",
+    "a `Monitor` until-loop",
+    "The kit comes from `main`",
+    "loads the kit installed on `main`, never a user-level or caller copy",
 ]
 
 
@@ -38,6 +43,10 @@ class BuildTextTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn("Build run:", lines[0])
         self.assertLessEqual(len(lines[0].encode()), 170)
+
+    def test_release_md_names_the_build_kit_rule(self) -> None:
+        text = (REPO_ROOT / "reference" / "release.md").read_text()
+        self.assertIn("a planned `devloop build` that needs kit source after the last tag gives `rc: now`", text)
 
     def test_building_md_has_the_temp_file_rule(self) -> None:
         lines = (SKILL_ROOT / "references" / "building.md").read_text().splitlines()

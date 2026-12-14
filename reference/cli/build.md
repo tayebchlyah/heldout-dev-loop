@@ -19,6 +19,8 @@ Run ids and branches: a spec target uses branch `feat/<issue>-<slug>` and run id
 
 Queue: a queued run whose `depends_on` run has no run folder ends `cancelled`, `report` `dependency <run> missing`.
 
+Child prompt (a fresh child), one item per line: `/garden <target>` (Codex `$garden <target>`) for a slice, `Start Delivery of <target>` for a spec; `Build run: <run>`; `Issue: #<n>` or `Issue: none`; `Worktree: <path>`; `Build child: never end a turn while a subagent or background run is live (references/build.md section Child).`; for a slice `Track S accepted by the build caller.` A `/continue` prompt and a same-session resume or nudge prompt carry no such line.
+
 Results (D12): `merged` (`gh pr view <branch> --json state,url` gives `MERGED`), else `cancelled` (stop), else `timeout`, else `pr-waiting` (`OPEN`, `reasons` from `merge-check --repo <worktree>`), else `stopped` (child exit 0) or `failed`. `CLOSED` counts as no PR. `gh` failure other than "no pull requests found": no PR, `reasons` `[{"reason": "gh-failed", "line"}]`. `report`: Codex `last.md` (removed before each child starts, mode `0600` after it ends), else the Claude `result` event text, else the last message text.
 
 After the end: results other than `merged` and `pr-waiting` with a worktree: `devloop.py pause --repo <wt> --feature <feature slug of the branch last segment> --harness <h> [--session <id>] [--transcript <path>] --intent "build run <run> ended: <result>" --next "devloop build resume <run>"`. `merged`: `devloop.py cleanup --branch <branch> --repo <main>`, cwd the main checkout. Then the queue promotes.
