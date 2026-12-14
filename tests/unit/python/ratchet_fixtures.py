@@ -14,7 +14,8 @@ from test_devloop import git, put, run_cli
 
 BASE = {**{c: 1.0 for c in "abcdefghijkl"}, "m": 40.0, "w": 100.0}
 ACCEPTANCE_BASE = {**{c: 1.0 for c in "abcdefghijkl"}, "m": 40.0}
-RUN = 'cp "$RATCHET_JUNIT"/*.xml "$DEVLOOP_REPORT_DIR"/ 2>/dev/null\nexit "${RATCHET_EXIT:-0}"\n'
+RUN = ('cp "$RATCHET_JUNIT"/*.xml "$DEVLOOP_REPORT_DIR"/ 2>/dev/null\n'
+       '[ -n "$RATCHET_LOG" ] && printf \'%s\\n\' "$RATCHET_LOG"\nexit "${RATCHET_EXIT:-0}"\n')
 
 
 def junit(times: dict, failing: tuple = ()) -> str:

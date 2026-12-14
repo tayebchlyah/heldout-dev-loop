@@ -171,3 +171,35 @@ class GateRatchetTests(RatchetRepo):
                 self.seed("gate", BASE, "main", skipped=bad)
                 code, out = self.gate({**BASE, "d_one": 23.7})
                 self.assertEqual(out["ratchet"]["state"], "no-baseline")
+
+    def test_near_rows(self) -> None:
+        self.on_branch()
+        rows = [({"n_new": 1.8}, [{"id": "n_new", "seconds": 1.8, "rule": "unmarked", "limit": 2}]),
+                ({"n_new": 1.4}, []),
+                ({"n_slow_new": 8.0}, [{"id": "n_slow_new", "seconds": 8.0, "rule": "marked", "limit": 10}]),
+                ({"n_new": 3.0}, [])]
+        for row, near in rows:
+            with self.subTest(row=row):
+                self.reports({**BASE, **row})
+                out = ratchet.check("gate", self.repo, self.junit, "refs/remotes/origin/main")
+                self.assertEqual(out["near"], near)
+
+    def test_go_cached_package(self) -> None:
+        self.on_branch()
+        xml = "<testsuite><testcase classname='example.com/m/a' name='TestA' time='50'/></testsuite>"
+        code, out = self.gate(BASE, raw=(xml,), env={"RATCHET_LOG": "ok  \texample.com/m/a\t(cached)"})
+        ratchet_out = out["ratchet"]
+        self.assertEqual((code, ratchet_out["red"], ratchet_out["cached"], ratchet_out["near"]),
+                         (0, [], ["example.com/m/a"], []))
+        self.assertNotIn("example.com/m/a::TestA", [a["id"] for a in ratchet_out["attention"]])
+        log = self.root / "gate.log"
+        rows = [("\u2713  a (cached)", ["a"], []), ("PASS a (cached)", ["a"], []),
+                ("(cached) a", [], ["example.com/m/a::TestA"]), (None, [], ["example.com/m/a::TestA"])]
+        for line, cached, red in rows:
+            with self.subTest(line=line):
+                self.reports(BASE, raw=(xml,))
+                if line is not None:
+                    log.write_text(line + "\n")
+                out = ratchet.check("gate", self.repo, self.junit, "refs/remotes/origin/main",
+                                    log if line is not None else None)
+                self.assertEqual((out["cached"], [r["id"] for r in out["red"]]), (cached, red))
