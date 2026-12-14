@@ -49,21 +49,26 @@ def rebasing(worktree: Path) -> str | None:
     return None
 
 
-def slug_names(repo: Path, slug: str) -> re.Pattern[str]:
-    """The last branch segment of feature `slug`, case ignored: the slug, `<issue>-<slug>` for the spec `issue:`, and
-    for a spec with no issue `<n>-<slug>` with any number n that is no spec slug, as `feature_slug` maps it back."""
+def branch_pattern(repo: Path, slug: str) -> re.Pattern[str]:
+    """The last branch segment of feature `slug`, case ignored, as `feature_slug` maps it back: the slug; with a spec
+    `issue:` `<issue>-<slug>` (an all-digit issue with any leading zeros); with a spec and no issue `<n>-<slug>` for
+    any number n, unless a local branch ends in `/<slug>`. A `<n>-<slug>` that is a spec slug never matches."""
     try:
         found = specs(resolve(repo, os.environ, Path.home()))
     except NotesPathError:
         found = []
     matches = [path for name, path in found if name == slug]
     issue = frontmatter(matches[-1]).get("issue", "").lstrip("#") if matches else None
-    names = [re.escape(slug)]
+    taken = "|".join(re.escape(name) for name, _ in found)
+    tail = re.escape(slug)
+    names = [tail]
     if issue:
-        names.append(re.escape(f"{issue}-{slug}"))
+        number = rf"0*{int(issue)}" if issue.isdecimal() else re.escape(issue)
+        names.append(rf"(?!(?:{taken})$){number}-{tail}")
     elif issue == "":
-        taken = "|".join(re.escape(name) for name, _ in found)
-        names.append(rf"(?!(?:{taken})$)\d+-{re.escape(slug)}")
+        local = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads") or ""
+        if not any(branch.lower().endswith(f"/{slug}") for branch in local.splitlines()):
+            names.append(rf"(?!(?:{taken})$)\d+-{tail}")
     return re.compile(rf"/(?:{'|'.join(names)})$", re.IGNORECASE)
 
 
@@ -93,9 +98,11 @@ def feature_slug(repo: Path, segment: str) -> str:
 
 
 def feature_checkout(repo: Path, slug: str) -> tuple[Path | None, str | None]:
-    """The worktree and the branch `<prefix>/<slug>` (`<prefix>/<issue>-<slug>` too). A branch with no worktree gives
-    (None, branch). A worktree mid-rebase is detached: its branch comes from the rebase state. Branch case is ignored."""
-    names = slug_names(repo, slug)
+    """The worktree and the branch `<prefix>/<slug>`, or `<prefix>/<n>-<slug>` when the spec `issue:` is n (leading
+    zeros ignored) or empty, the empty case only with no local `<prefix>/<slug>` and no spec `<n>-<slug>` (`branch_pattern`).
+    A branch with no worktree gives (None, branch). A worktree mid-rebase is detached: its branch comes from the
+    rebase state. Branch case is ignored."""
+    names = branch_pattern(repo, slug)
     worktree: Path | None = None
     for line in (git(repo, "worktree", "list", "--porcelain") or "").splitlines():
         if line.startswith("worktree "):
@@ -141,8 +148,9 @@ def has_acceptance(worktree: Path, slug: str) -> bool:
 
 def remote_branch(repo: Path, slug: str) -> str | None:
     """`origin/<prefix>/<slug>`, or None."""
+    pattern = branch_pattern(repo, slug)
     remotes = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin") or ""
-    return next((ref for ref in remotes.splitlines() if ref.lower().endswith(f"/{slug}") and ref.count("/") >= 2), None)
+    return next((ref for ref in remotes.splitlines() if names_branch(ref, pattern) and ref.count("/") >= 2), None)
 
 
 def shipped_without_branch(repo: Path, slug: str) -> bool:

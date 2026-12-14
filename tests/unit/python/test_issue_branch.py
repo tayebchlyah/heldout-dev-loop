@@ -106,6 +106,29 @@ class IssueBranchTests(Sandbox):
         self.worktree("feat/7-widget")
         self.assertIsNone(self.status("--feature", "widget")["worktree"])
 
+    def test_merge_check_feature_prefers_the_plain_branch_over_a_numbered_one(self) -> None:
+        self.spec(issue=None)
+        self.worktree("feat/widget")
+        git(self.repo, "branch", "feat/7-widget", "origin/main")
+        code, out = run_cli("merge-check", "--feature", "widget", cwd=self.repo, env=self.env)
+        self.assertEqual((out["feature"], out["branch"]), ("widget", "feat/widget"), (code, out))
+
+    def test_status_feature_matches_the_issue_number_with_leading_zeros(self) -> None:
+        self.spec(issue="007")
+        wt = self.worktree("feat/7-widget")
+        self.assertEqual(self.status("--feature", "widget")["worktree"], str(wt))
+
+    def test_status_feature_skips_an_issue_branch_another_spec_names(self) -> None:
+        self.spec(issue="7")
+        self.spec("7-widget", issue=None)
+        self.worktree("feat/7-widget")
+        self.assertIsNone(self.status("--feature", "widget")["worktree"])
+
+    def test_main_lists_a_spec_whose_only_branch_is_a_numbered_origin_branch(self) -> None:
+        self.spec(issue=None)
+        git(self.repo, "update-ref", "refs/remotes/origin/feat/7-widget", "HEAD")
+        self.assertEqual([f["feature"] for f in self.status()["features"]], ["widget"])
+
     def test_status_feature_skips_a_branch_of_another_issue(self) -> None:
         self.spec(issue="8")
         self.worktree("feat/7-widget")

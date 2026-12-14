@@ -16,7 +16,7 @@ import devloop
 from devloop import emit, find_plan, frontmatter, git, specs
 from notes_path import NotesPathError, main_ref, resolve
 from seal.skills import listed_names, skill_roots
-from status import feature_slug, names_branch, rebasing, slug_names
+from status import branch_pattern, feature_slug, names_branch, rebasing
 import source_dirs
 
 
@@ -44,8 +44,8 @@ def is_ci_config(path: str) -> bool:
 
 def slug_branches(repo: Path, slug: str) -> list[str]:
     names = (git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").splitlines()
-    wanted = slug_names(repo, slug)
-    return sorted(n for n in names if names_branch(n, wanted))
+    pattern = branch_pattern(repo, slug)
+    return sorted(n for n in names if names_branch(n, pattern))
 
 
 def branch_worktree(repo: Path, branch: str) -> Path | None:
