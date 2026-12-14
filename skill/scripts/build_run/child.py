@@ -1,6 +1,6 @@
 """Child session of `devloop build`: environment, prompts and argv of a headless Claude Code or Codex run, kit setup check.
 
-Public API: `STRIP`, `STRIP_PREFIXES`, `caller_harness`, `child_env`, `account`, `prompt`, `continue_prompt`,
+Public API: `STRIP`, `STRIP_PREFIXES`, `TURN_RULE`, `caller_harness`, `child_env`, `account`, `prompt`, `continue_prompt`,
 `claude_argv`, `codex_grants`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
 """
 
@@ -25,6 +25,7 @@ STRIP = (
     "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
 )
 STRIP_PREFIXES = ("CLAUDE_CODE_MESSAGING_", "CODEX_COMPANION_")
+TURN_RULE = "Build child: never end a turn while a subagent or background run is live (references/build.md section Child)."
 
 
 def caller_harness(env: Mapping[str, str]) -> str | None:
@@ -52,7 +53,7 @@ def _command(harness: str, name: str) -> str:
 
 def prompt(kind: str, target: str, harness: str, run: str, issue: int | None, worktree: Path) -> str:
     first = f"{_command(harness, 'garden')} {target}" if kind == "slice" else f"Start Delivery of {target}"
-    lines = [first, f"Build run: {run}", f"Issue: #{issue}" if issue is not None else "Issue: none", f"Worktree: {worktree}"]
+    lines = [first, f"Build run: {run}", f"Issue: #{issue}" if issue is not None else "Issue: none", f"Worktree: {worktree}", TURN_RULE]
     if kind == "slice":
         lines.append("Track S accepted by the build caller.")
     return "\n".join(lines)

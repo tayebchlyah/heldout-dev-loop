@@ -58,6 +58,13 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(slug.split("\n")[0], "Start Delivery of widget")
         self.assertNotIn("Track S", slug)
         self.assertIn("\nIssue: none\n", slug)
+        line = "Build child: never end a turn while a subagent or background run is live (references/build.md section Child)."
+        for kind, target, harness in (("slice", "G1", "claude"), ("slice", "G1", "codex"), ("slug", "widget", "claude"), ("slug", "widget", "codex")):
+            lines = child.prompt(kind, target, harness, "r", 1, wt).split("\n")
+            self.assertEqual(lines[3], f"Worktree: {wt}")
+            self.assertEqual(lines[4], line)
+        self.assertEqual(child.TURN_RULE, line)
+        self.assertNotIn("Build child:", child.continue_prompt("claude", "x"))
         self.assertEqual(child.continue_prompt("codex", "fix it"), "$continue\n\nfix it")
         self.assertEqual(child.continue_prompt("claude", None), "/continue")
 
