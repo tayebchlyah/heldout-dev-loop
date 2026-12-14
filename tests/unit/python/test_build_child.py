@@ -63,10 +63,14 @@ class ChildTests(unittest.TestCase):
 
     def test_claude_argv(self) -> None:
         base = ["claude", "-p", "go", "--permission-mode", "auto", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose", "--model", "opus", "--effort", "high"]
-        self.assertEqual(child.claude_argv("go", None, "high"), base)
+        self.assertEqual(child.claude_argv("go", "opus", "high"), base)
         self.assertEqual(child.claude_argv("go", "sonnet", "low")[11], "sonnet")
-        self.assertEqual(child.claude_argv("go", None, "high", "s1"), base + ["--resume", "s1"])
+        self.assertEqual(child.claude_argv("go", "opus", "high", "s1"), base + ["--resume", "s1"])
         self.assertEqual(child.claude_argv("$(touch x)", None, "high")[2], "$(touch x)")
+        self.assertNotIn("--model", child.claude_argv("go", None, None))
+        self.assertNotIn("--effort", child.claude_argv("go", None, None))
+        bare = child.codex_argv("go", Path("/w/t"), RUN, None, None, [])
+        self.assertFalse(any(a.startswith("model_reasoning_effort") for a in bare))
 
     def test_codex_argv(self) -> None:
         grants = child.codex_grants(COMMON, WT_GIT)

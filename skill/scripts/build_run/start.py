@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import autonomy
+import models
 import notes_path
 from build_run import child, prepare, queue, runs, targets
 from devloop import emit
@@ -35,12 +36,14 @@ def _usage(args: argparse.Namespace, named: list[tuple[str, str | None]]) -> tup
     return None, issues
 
 
-def _record(args: argparse.Namespace, unit: dict, issue: int | None) -> dict:
+def _record(args: argparse.Namespace, unit: dict, issue: int | None, role: dict) -> dict:
+    model = args.model if args.model is not None else role["model"]
+    effort = args.effort if args.effort is not None else role["effort"]
     return {
         "state": "queued", "child_started": None, "jobs": args.jobs, "timeout": args.timeout, "stall": args.stall,
         "no_issue": args.no_issue, "depends_on": [], "resume": None, "target": unit["target"], "kind": unit["kind"],
         "slug": unit["slug"], "harness": unit["harness"], "issue": issue, "branch": None, "worktree": None,
-        "model": args.model, "effort": args.effort, "account": child.account(unit["harness"], os.environ),
+        "model": model, "effort": effort, "account": child.account(unit["harness"], os.environ),
         "caller_session": autonomy.session_id(os.environ)[0], "supervisor_pid": None, "child_pid": None, "session": None,
         "title": unit["title"],
     }
@@ -74,12 +77,13 @@ def _ready(main: Path, folder: Path, data: dict, jobs: int) -> str | None:
     return None
 
 
-def _launch(main: Path, common: Path, args: argparse.Namespace, unit: dict, live: int, ids: dict[str, str]) -> dict:
+def _launch(main: Path, common: Path, args: argparse.Namespace, unit: dict, live: int, ids: dict[str, str],
+            role: dict) -> dict:
     queued = bool(unit["depends_on"]) or live >= args.jobs
     issue, error = unit["issue"], None
     if not queued and unit["kind"] == "slice" and issue is None and not args.no_issue:
         issue, error = _issue(main, unit["target"])
-    data = _record(args, unit, issue)
+    data = _record(args, unit, issue, role)
     run = runs.allocate(common, main, prepare.run_base(issue, unit["slug"]))
     folder = runs.create(common, run, data)
     ids[unit["target"]] = run
@@ -131,6 +135,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         lines = child.setup_failures(main, harness)
         if lines is not None:
             return emit({"error": "check-setup-failed", "harness": harness, "lines": lines}, 1)
+    try:
+        roles = {h: models.resolve(main, h)["build"] for h in dict.fromkeys(unit["harness"] for unit in units)}
+    except models.BadConfig as exc:
+        return emit({"error": "bad-config", "file": exc.file, "detail": exc.detail}, 1)
     with runs.locked(common):
         taken = targets.busy(main, common, units)
         if taken:
@@ -139,7 +147,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         made = []
         for unit in units:
             live = sum(1 for _, data in runs.all_runs(common) if runs.effective(data).get("state") == "running")
-            made.append(_launch(main, common, args, unit, live, ids))
+            made.append(_launch(main, common, args, unit, live, ids, roles[unit["harness"]]))
         for unit, entry in zip(units, made):
             if unit["depends_on"]:
                 runs.update(runs.folder(common, entry["run"]), depends_on=[ids[dep] for dep in unit["depends_on"]])

@@ -103,8 +103,24 @@ class StartTests(BuildSandbox):
         configs = [argv[n + 1] for n, a in enumerate(argv) if a == "-c"]
         self.assertEqual(configs, ['approval_policy="never"', 'default_permissions="dev-workspace"',
                                    "model_reasoning_effort=medium"])
-        self.assertNotIn("--model", argv)
+        self.assertEqual(self.after(argv, "--model"), "gpt-6.2-sol")
         self.assertTrue(argv[-1].startswith("$garden G1"), argv[-1])
+
+    def child_flags(self, target: str, *args: str) -> tuple[str, str]:
+        run = self.start("--no-issue", *args, target)["runs"][0]["run"]
+        self.wait_ended(run)
+        argv = self.invocations()[-1]["argv"]
+        return self.after(argv, "--model"), self.after(argv, "--effort")
+
+    def test_build_role_and_flags(self) -> None:
+        (self.repo / "dev-loop.local.json").write_text(json.dumps({"models": {"claude": {"build": {"model": "sonnet", "effort": "high"}}}}))
+        self.assertEqual(self.child_flags("G1", "--effort", "low"), ("sonnet", "low"))
+        self.assertEqual(self.child_flags("G2", "--model", "haiku"), ("haiku", "high"))
+
+    def test_bad_models_value_refuses(self) -> None:
+        (self.repo / "dev-loop.local.json").write_text(json.dumps({"models": {"claude": {"build": {"model": "x"}}}}))
+        code, out = self.build("start", "--no-issue", "G1")
+        self.assertEqual((code, out["error"], out["file"]), (1, "bad-config", "dev-loop.local.json"))
 
     def test_child_environment_and_account(self) -> None:
         env = {**self.env, "CLAUDE_CONFIG_DIR": "/acc/a", "CODEX_HOME": "/acc/c",
