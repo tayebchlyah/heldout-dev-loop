@@ -13,8 +13,7 @@ import stat
 import time
 import unittest
 
-from build_driver_support import (CALLER_SESSION, SECRET, STRIP, BuildCase, pair, same_path, slug_of, under,
-                                  values_of)
+from build_driver_support import CALLER_SESSION, SECRET, STRIP, BuildCase, pair, same_path, slug_of, values_of
 
 CLAUDE_FLAGS = (("--permission-mode", "auto"), ("--permission-prompts", "none"), ("--output-format", "stream-json"),
                 ("--model", "opus"), ("--effort", "medium"))
@@ -89,7 +88,8 @@ class ParallelSlicesTest(BuildCase):
             with self.subTest(oracle=5, target=sid):
                 self.assertEqual(env.get("CLAUDE_CONFIG_DIR"), p.env["CLAUDE_CONFIG_DIR"], msg="CLAUDE_CONFIG_DIR")
                 self.assertEqual(env.get("CODEX_HOME"), p.env["CODEX_HOME"], msg="CODEX_HOME")
-                self.assertTrue(under(env.get("TMPDIR"), p.run_dir(run)), msg="TMPDIR not under the run folder")
+                self.assertTrue(same_path(env.get("TMPDIR"), p.tmp / f"devloop-build-{run}"),
+                                msg="TMPDIR not <caller TMPDIR>/devloop-build-<run>")
                 jobs = str(env.get("DEVLOOP_TEST_JOBS", ""))
                 self.assertTrue(jobs.isdigit() and int(jobs) >= 2, msg="DEVLOOP_TEST_JOBS below 2")
                 leaked = sorted(k for k in env if k in STRIP or k == "CODEX_THREAD_ID"
