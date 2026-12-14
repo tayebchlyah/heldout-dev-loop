@@ -35,7 +35,6 @@ def setup(repo: Path, harness: str) -> tuple[list[str], list[str]]:
     worktree, main = worktrees(repo)
     try:
         from_file(worktree / "dev-loop.json", "codex")
-        resolve(repo, "claude", local=False)
         claude = resolve(repo, "claude")
     except BadConfig as exc:
         return [f"models in {exc.file} is invalid: {exc.detail}"], []
