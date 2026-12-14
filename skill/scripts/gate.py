@@ -170,6 +170,9 @@ def cmd_gate(args: argparse.Namespace) -> int:
     scope = "changed" if env.get("GATE_SCOPE") == "changed" else "full"
     if scope == "changed":
         (reports / SCOPED_MARK).touch()
+    import flaky
+
+    tree = flaky.tree_hash(top)
     payload = run_logged(cmd, log, top, env)
     payload["scope"] = scope
     parsed = [(p, junit_cases(p)) for p in sorted(reports.glob("*.xml"))]
@@ -198,6 +201,8 @@ def cmd_gate(args: argparse.Namespace) -> int:
     payload["weakened"] = weakened(top)
     payload["size"] = size.check(top, "uncommitted")
     payload["ratchet"], retimed = retime.gate_ratchet(top, reports, main_ref(top), log, env)
+    executed = {case_id(c, top) for _, found in parsed for c in found or [] if c.find("skipped") is None}
+    payload["flaky"] = flaky.check(reports, tree, ids + [r["id"] for r in payload["ratchet"]["red"]], executed)
     ok = payload["exit"] == 0 and payload["seal"]["ok"] and payload["size"]["ok"] and payload["ratchet"]["ok"]
     if (ok and payload["scope"] != "changed" and payload["ratchet"]["state"] in ("checked", "no-baseline")
             and ratchet.clean(top)):
