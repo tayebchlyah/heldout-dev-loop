@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +15,12 @@ from pathlib import Path
 from support import ROOT
 
 CANARY = ROOT / "scripts" / "canary.sh"
+STUB = r"""
+import json, os
+hooks = json.load(open(".codex/hooks.json"))["hooks"]["PreToolUse"]
+with open(os.environ["STUB_RECORD"], "a") as f:
+    f.write(json.dumps({"cwd": os.getcwd(), "hook": hooks[0]["hooks"][0]["command"]}) + "\n")
+"""
 SCRIPTS = sorted((ROOT / "scripts").glob("canary*.sh"))
 
 
@@ -30,17 +39,6 @@ class CanaryScratchTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((self.work / "repo" / "dev-loop.json").exists())
                 shutil.rmtree(base)
-
-    def test_probe_dir_gives_a_new_folder_each_call(self) -> None:
-        script = f'scratch="$1"; eval "$(grep "^probe_dir() {{" "{CANARY}")"; probe_dir x; probe_dir x'
-        result = subprocess.run(["bash", "-c", script, "x", str(self.work)], capture_output=True, text=True, check=True)
-        first, second = result.stdout.split()
-        self.assertNotEqual(first, second)
-        for path in (first, second):
-            self.assertEqual(Path(path).name, "repo")
-            self.assertFalse(Path(path).exists())
-            self.assertEqual(Path(path).parent.parent, self.work)
-            self.assertRegex(Path(path).parent.name, r"^x\.")
 
     def test_build_stop_runs_the_source_kit_not_the_scratch_copy(self) -> None:
         repo = self.work / "repo"
@@ -74,11 +72,29 @@ class CanaryScratchTests(unittest.TestCase):
                 if not line.lstrip().startswith("#"):
                     self.assertNotRegex(line, r"\bgit\b[^|;&]*\bdiff\b", f"{path.name}:{n}")
 
-    def test_the_fail_closed_modes_run_in_two_new_repos(self) -> None:
-        body = CANARY.parent.joinpath("canary_codex.sh").read_text().split("fail_closed_canary() {", 1)[1].split("\n}\n", 1)[0]
-        loop = body.split("for mode in block open; do", 1)[1]
-        self.assertIn('probe_dir "fail-closed-$mode"', loop)
-        self.assertIn("init_repo codex", loop)
+    def test_the_fail_closed_modes_run_in_two_new_repos_with_an_inline_hook(self) -> None:
+        (self.work / "bin").mkdir()
+        (self.work / "codex-home").mkdir()
+        (self.work / "tmp").mkdir()
+        stub = self.work / "bin" / "codex"
+        stub.write_text(f"#!{sys.executable}\n{STUB}")
+        stub.chmod(0o755)
+        record = self.work / "calls.jsonl"
+        env = {**os.environ, "PATH": f"{self.work / 'bin'}:{os.environ['PATH']}", "CODEX_HOME": str(self.work / "codex-home"),
+               "TMPDIR": str(self.work / "tmp"), "STUB_RECORD": str(record)}
+        subprocess.run(["/bin/bash", str(CANARY), "--self-test-fail-closed"], cwd=ROOT, capture_output=True, text=True,
+                       env=env, stdin=subprocess.DEVNULL, timeout=120)
+        calls = [json.loads(line) for line in record.read_text().splitlines()]
+        self.assertEqual(len(calls), 2)
+        first, second = (Path(call["cwd"]).resolve() for call in calls)
+        self.assertNotEqual(first, second)
+        for one, other in ((first, second), (second, first)):
+            self.assertNotIn(one, other.parents)
+        self.assertEqual(len({p.parent.parent for p in (first, second)}), 1)
+        for call in calls:
+            self.assertNotIn("crash-hook.sh", call["hook"])
+            self.assertNotIn(call["cwd"], call["hook"])
+            self.assertNotIn(str(Path(call["cwd"]).resolve()), call["hook"])
 
 
 if __name__ == "__main__":
