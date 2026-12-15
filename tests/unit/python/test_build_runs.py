@@ -77,6 +77,19 @@ class RunsTests(Sandbox):
         self.assertFalse(runs.check([good], name, self.main))
         self.assertFalse(runs.check({k: v for k, v in good.items() if k != "harness"}, name, self.main))
 
+    def test_option_free_refuses_a_dash_lead_whitespace_and_a_non_string(self) -> None:
+        for value, want in [("opus", True), ("gpt-6.2-sol", True), ("-x", False), ("a b", False), ("a\tb", False),
+                            ("", True), (5, False), (None, False)]:
+            with self.subTest(value=value):
+                self.assertEqual(runs.option_free(value), want)
+
+    def test_main_of_does_not_keep_a_failed_lookup(self) -> None:
+        common = Path("/no/such/common-dir")
+        with mock.patch.object(runs, "_git", side_effect=[None, "worktree /p/main\n"]):
+            self.assertIsNone(runs.main_of(common))
+            self.assertEqual(runs.main_of(common), Path("/p/main"))
+        self.assertEqual(runs.main_of(common), Path("/p/main"))
+
     def test_read_hides_a_bad_record_and_update_refuses_it(self) -> None:
         folder = runs.create(self.common, "r1", record(harness="bash"))
         self.assertIsNone(runs.read(folder))

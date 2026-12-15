@@ -33,6 +33,9 @@ def _usage(args: argparse.Namespace, named: list[tuple[str, str | None]]) -> tup
         issues[match[1]] = int(match[2])
     if issues and args.no_issue:
         return "--issue and --no-issue exclude each other", {}
+    for option in ("model", "effort"):
+        if getattr(args, option) is not None and not runs.option_free(getattr(args, option)):
+            return f"--{option} {getattr(args, option)!r}: no whitespace, no leading dash", {}
     return None, issues
 
 
