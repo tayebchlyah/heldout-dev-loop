@@ -57,18 +57,22 @@ def _pointer(file: Path, prefix: str = "") -> Path | None:
         fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
-    with os.fdopen(fd, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        text = handle.read().decode(errors="replace").strip()
-    if "\0" in text or not text.startswith(prefix):
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
         return None
-    return (file.parent / text[len(prefix):].strip()).resolve()
+    with os.fdopen(fd, "rb") as handle:
+        text = handle.read(1 << 20).decode(errors="replace").rstrip("\r\n")
+    if not text.startswith(prefix):
+        return None
+    target = text[len(prefix):]
+    if not target or "\0" in target or target != target.strip():
+        return None
+    return (file.parent / target).resolve()
 
 
 def own_git_dir(main: str, path: str) -> Path | None:
     common = Path(run(main, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()).resolve()
-    git_dir = _pointer(Path(path) / ".git", "gitdir:")
+    git_dir = _pointer(Path(path) / ".git", "gitdir: ")
     if git_dir is None or git_dir.parent != common / "worktrees":
         return None
     if _pointer(git_dir / "gitdir") != Path(path).resolve() / ".git" or _pointer(git_dir / "commondir") != common:

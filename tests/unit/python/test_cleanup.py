@@ -180,10 +180,19 @@ class CleanupTests(Sandbox):
             (path / ".git").unlink()
             os.mkfifo(path / ".git")
 
+        def spaced(path: Path) -> None:
+            put(common / "worktrees" / path.name / "commondir", "../.. \n")
+            (common / " ").mkdir()
+            arm(path, common / " " / "config")
+
+        def directory(path: Path) -> None:
+            (path / ".git").unlink()
+            (path / ".git").mkdir()
+
         def nul(path: Path) -> None:
             put(path / ".git", "gitdir: a\0b\n")
 
-        cases = (("gitdir", gitdir), ("commondir", commondir), ("sibling", sibling), ("fifo", fifo), ("nul", nul), ("config.worktree", worktree_config))
+        cases = (("gitdir", gitdir), ("commondir", commondir), ("sibling", sibling), ("fifo", fifo), ("nul", nul), ("spaced", spaced), ("directory", directory), ("config.worktree", worktree_config))
         for name, setup in cases:
             with self.subTest(redirect=name):
                 branch = f"feat/redirect-{name}"
