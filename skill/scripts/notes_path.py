@@ -53,10 +53,13 @@ def git_path(repo: Path, *args: str) -> Path | None:
 def git_dirs(repo: Path) -> tuple[str, str, str] | None:
     result = run_git(repo, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir",
                      "--show-toplevel")
-    lines = result.stdout.decode(errors="replace").splitlines() if result is not None else []
-    if result is None or result.returncode != 0 or len(lines) != 3:
+    if result is None or result.returncode != 0:
         return None
-    git_dir, common, top = (os.path.realpath(line) for line in lines)
+    parts = result.stdout.decode(errors="replace").rstrip("\n").split("\n")
+    if len(parts) != 3:
+        common = "\n".join(parts[1:])
+        raise NotesPathError(f"worktree redirect: {os.path.realpath(repo)} (git dir {parts[0]}, common {common})")
+    git_dir, common, top = (os.path.realpath(line) for line in parts)
     return git_dir, common, top
 
 
@@ -87,8 +90,13 @@ def writable_by_child(path: Path, dirs: tuple[str, str, str] | None) -> bool:
     if dirs is None:
         return False
     real = Path(os.path.realpath(path))
-    common = dirs[1]
-    return any(real.is_relative_to(folder) for folder in [common, *linked_tops(Path(common))])
+    git_dir, common, top = dirs
+    folders = [common, *linked_tops(Path(common))]
+    if git_dir != common:
+        folders.append(top)
+    if any(real.is_relative_to(folder) for folder in folders):
+        return True
+    return any((folder / ".git").is_file() for folder in [real, *real.parents])
 
 
 def expand(value: str, base: Path, home: Path) -> Path:
