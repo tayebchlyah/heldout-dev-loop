@@ -27,8 +27,7 @@ if not any(
         f"GIT_CONFIG_VALUE_{_GIT_CONFIG_COUNT}": "false",
         "GIT_CONFIG_COUNT": str(_GIT_CONFIG_COUNT + 1),
     })
-# A Codex hook command exports KIT_ROOT and KIT_MAIN, and its Stop gate runs this suite (#227); a build child has
-# DEVLOOP_BUILD_CHILD (#437): no test hook sees them.
+# Codex hook vars (#227) and the build child mark (#437): no test hook sees them.
 for _name in ("KIT_ROOT", "KIT_MAIN", "DEVLOOP_BUILD_CHILD"):
     os.environ.pop(_name, None)
 
