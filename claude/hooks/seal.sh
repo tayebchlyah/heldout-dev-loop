@@ -1,7 +1,7 @@
 #!/bin/bash
 # Held-out seal. Usage: seal.sh stop|turn, hook JSON on stdin. gate-snapshot.sh writes the SubagentStart .head file.
-# stop (SubagentStop): run `devloop.py audit`, then `seal-check`; block on a seal violation only.
-# turn (Stop): run `seal-check`; block on a seal violation or an open taint record.
+# stop (SubagentStop): run `devloop.py audit`, then `seal-check`; block on a seal violation or a seal-check error.
+# turn (Stop): run `seal-check`; block on a seal violation, a seal-check error or an open taint record.
 # stop_hook_active true: no block. Input that is not JSON, no dev-loop.json, or no CLI: exit 0, silent.
 # The CLI is the one of the worktree that holds the hook cwd (CLAUDE_PROJECT_DIR when the input has none).
 # Never starts the board.
@@ -25,6 +25,11 @@ esac
 [ "$(printf '%s' "$input" | jq -r '.stop_hook_active // false')" = true ] && exit 0
 check=$(python3 "$cli" seal-check 2>/dev/null)
 printf '%s' "$check" | jq -e 'type == "object"' >/dev/null 2>&1 || exit 0
+err=$(printf '%s' "$check" | jq -r '.error // empty | tostring')
+if [ -n "$err" ]; then
+  jq -n --arg reason "Held-out seal check failed: seal-check error: $err. Stop and report it to the user." '{decision: "block", reason: $reason}'
+  exit 0
+fi
 # A path violation names the commits seal-check lists for it (valid seal commits left out, D6).
 found=$(printf '%s' "$check" | jq -j '.violations[]? | "\n- \(.reason) \((.commits // [.commit // empty])
   | join(" ") | if . == "" then "-" else . end) \(.path // "-")"')

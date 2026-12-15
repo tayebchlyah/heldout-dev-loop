@@ -2,9 +2,10 @@
 # Held-out seal. Usage: seal.sh start|stop|turn, hook JSON on stdin.
 # start (SubagentStart): write <git-dir>/dev-loop-subagents/<agent_id>.head, the HEAD the audit starts from,
 # only once: a wake fires SubagentStart again with the same agent id (#281).
-# stop (SubagentStop): run `devloop.py audit`, then `seal-check`; block on a seal violation only.
-# turn (Stop): run `seal-check`; block on a seal violation or an open taint record.
+# stop (SubagentStop): run `devloop.py audit`, then `seal-check`; block on a seal violation or a seal-check error.
+# turn (Stop): run `seal-check`; block on a seal violation, a seal-check error or an open taint record.
 # stop_hook_active true: no block. Input that is not JSON, no dev-loop.json, or no CLI: exit 0, silent.
+# A redirected linked worktree (D1 layout rule of devloop.py) blocks stop and turn before the CLI lookup.
 # The CLI comes from KIT_ROOT (the trusted kit copy), else from KIT_MAIN, else from the first worktree of the hook
 # cwd (a direct run). Never starts the board.
 . "${0%/*}/git-pin.sh"
@@ -14,6 +15,15 @@ printf '%s' "$input" | jq -e 'type == "object"' >/dev/null 2>&1 || exit 0
 dir=$(printf '%s' "$input" | jq -r '.cwd // empty')
 [ -n "$dir" ] || exit 0
 top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
+gd=$(cd "$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null && pwd -P) || exit 0
+common=$(cd "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || exit 0
+real_top=$(cd "$top" && pwd -P) || exit 0
+if [ "$gd" != "$common" ] && { [ "$(dirname "$(dirname "$gd")")" != "$common" ] || case "$common/" in "$real_top"/*) true ;; *) false ;; esac; }; then
+  [ "$mode" = start ] && exit 0
+  [ "$(printf '%s' "$input" | jq -r '.stop_hook_active // false')" = true ] && exit 0
+  jq -n --arg reason "Held-out seal check failed: seal-check error: worktree-redirect. Stop and report it to the user." '{decision: "block", reason: $reason}'
+  exit 0
+fi
 main=$KIT_MAIN
 [ -n "$main" ] || main=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk 'NR==1{w=substr($0,10)} /^bare$/{w=""} /^$/{exit} END{print w}')
 cli="${KIT_ROOT:-$main}/.agents/skills/dev-loop/scripts/devloop.py"
@@ -37,6 +47,11 @@ esac
 [ "$(printf '%s' "$input" | jq -r '.stop_hook_active // false')" = true ] && exit 0
 check=$(python3 -I "$cli" seal-check 2>/dev/null)
 printf '%s' "$check" | jq -e 'type == "object"' >/dev/null 2>&1 || exit 0
+err=$(printf '%s' "$check" | jq -r '.error // empty | tostring')
+if [ -n "$err" ]; then
+  jq -n --arg reason "Held-out seal check failed: seal-check error: $err. Stop and report it to the user." '{decision: "block", reason: $reason}'
+  exit 0
+fi
 # A path violation names the commits seal-check lists for it (valid seal commits left out, D6).
 found=$(printf '%s' "$check" | jq -j '.violations[]? | "\n- \(.reason) \((.commits // [.commit // empty])
   | join(" ") | if . == "" then "-" else . end) \(.path // "-")"')
