@@ -1,7 +1,7 @@
 """Run folders and run state of `devloop build`: one folder per run under `<common git dir>/dev-loop-host/builds/<run>/`.
 
-Public API: `RUN_RE`, `WINDOW_SECONDS`, `repo_paths`, `host`, `root`, `folder`, `locked`, `allocate`, `create`, `read`, `write`,
-`update`, `all_runs`, `now_iso`, `parse_iso`, `alive`, `is_supervisor`, `effective`, `idle_minutes`, `state_at`,
+Public API: `RUN_RE`, `SESSION_RE`, `BRANCH_RE`, `WINDOW_SECONDS`, `BadRecord`, `repo_paths`, `main_of`, `check`, `host`,
+`root`, `folder`, `locked`, `allocate`, `create`, `read`, `write`, `update`, `all_runs`, `now_iso`, `parse_iso`, `alive`, `is_supervisor`, `effective`, `idle_minutes`, `state_at`,
 `shown_state`, `in_window`.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import calendar
 import contextlib
 import fcntl
+import functools
 import json
 import os
 import re
@@ -21,8 +22,17 @@ from typing import Iterator
 from build_run import events
 
 RUN_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
+BRANCH_RE = re.compile(r"(feat|fix)/[a-z0-9][a-z0-9-]*")
 WINDOW_SECONDS = 24 * 3600
 ISO = "%Y-%m-%dT%H:%M:%SZ"
+HARNESSES = ("claude", "codex")
+KINDS = ("slice", "spec")
+STATES = ("queued", "running", "ended")
+
+
+class BadRecord(Exception):
+    pass
 
 
 def _git(cwd: Path, *args: str) -> str | None:
@@ -39,6 +49,56 @@ def repo_paths(repo: Path) -> tuple[Path, Path] | None:
     if not listing or not common or not listing.startswith("worktree "):
         return None
     return Path(listing.splitlines()[0][len("worktree "):]), Path(common)
+
+
+@functools.lru_cache(maxsize=None)
+def main_of(common: Path) -> Path | None:
+    listing = _git(common, "worktree", "list", "--porcelain")
+    if not listing or not listing.startswith("worktree "):
+        return None
+    return Path(listing.splitlines()[0][len("worktree "):])
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def _option_free(value: object) -> bool:
+    return isinstance(value, str) and not value.startswith("-") and not any(c.isspace() for c in value)
+
+
+def _iso(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        parse_iso(value)
+    except ValueError:
+        return False
+    return True
+
+
+def check(data: object, name: str, main: Path) -> bool:
+    if not isinstance(data, dict):
+        return False
+    get = data.get
+    resume, depends = get("resume"), get("depends_on")
+    return all((
+        get("run") == name,
+        get("harness") in HARNESSES,
+        get("kind") in KINDS,
+        get("state") in STATES,
+        isinstance(get("jobs"), int) and not isinstance(get("jobs"), bool) and get("jobs") > 0,
+        isinstance(depends, list) and all(isinstance(d, str) and RUN_RE.fullmatch(d) for d in depends),
+        get("worktree") is None or get("worktree") == str(main / ".claude" / "worktrees" / name),
+        get("session") is None or isinstance(get("session"), str) and SESSION_RE.fullmatch(get("session")),
+        get("branch") is None or isinstance(get("branch"), str) and BRANCH_RE.fullmatch(get("branch")),
+        get("model") is None or _option_free(get("model")),
+        get("effort") is None or _option_free(get("effort")),
+        get("timeout") is None or _number(get("timeout")),
+        get("stall") is None or _number(get("stall")),
+        get("ended") is None or _iso(get("ended")),
+        resume is None or isinstance(resume, dict) and resume.get("harness") in HARNESSES,
+    ))
 
 
 def host(common: Path) -> Path:
@@ -102,11 +162,15 @@ def read(path: Path) -> dict | None:
         data = json.loads((path / "run.json").read_text())
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    main = main_of(path.parent.parent.parent)
+    return data if main is not None and check(data, path.name, main) else None
 
 
 def update(path: Path, **fields: object) -> dict:
-    data = {**(read(path) or {}), **fields}
+    current = read(path)
+    if current is None:
+        raise BadRecord(path.name)
+    data = {**current, **fields}
     write(path, data)
     return data
 

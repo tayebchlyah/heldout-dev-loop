@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import signal
 import sys
@@ -11,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401
-from build_fixtures import BuildSandbox
+from build_fixtures import BuildSandbox, record
 from build_run import queue, runs
 
 
@@ -34,8 +35,15 @@ class QueueTests(BuildSandbox):
             os.killpg(pid, signal.SIGKILL)
 
     def make(self, run: str, **fields: object) -> Path:
-        data = {"state": "queued", "jobs": 1, "depends_on": [], "worktree": None, **fields}
-        return runs.create(self.common, run, data)
+        return runs.create(self.common, run, record(**{"jobs": 1, **fields}))
+
+    def test_promote_never_starts_a_bad_or_old_root_record(self) -> None:
+        self.make("bad", harness="bash")
+        old = self.common / "dev-loop" / "builds" / "old"
+        old.mkdir(parents=True)
+        (old / "run.json").write_text(json.dumps({**record(), "run": "old"}))
+        self.assertEqual(queue.promote(self.main, self.common, self.env), [])
+        self.assertEqual(json.loads((runs.folder(self.common, "bad") / "run.json").read_text())["state"], "queued")
 
     def state(self, run: str) -> dict:
         return runs.read(runs.folder(self.common, run)) or {}

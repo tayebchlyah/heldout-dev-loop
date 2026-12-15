@@ -1,7 +1,7 @@
 """Fixtures of the `build` tests: a fake `claude` and `codex` harness, a stub `gh`, a stub `check_setup.py` and `BuildSandbox`.
 
 Public API: `BuildSandbox` (`spec`, `plan`, `build`, `run_json`, `run_folder`, `wait_ended`, `invocations`, `gh_calls`, `fail_gh`,
-`fail_issue_once`).
+`fail_issue_once`), `record`.
 """
 
 from __future__ import annotations
@@ -172,6 +172,12 @@ print(harness + ": PASS")
 """
 
 _STUBS: list[Path] = []
+
+
+def record(**fields: object) -> dict:
+    return {"state": "queued", "harness": "claude", "kind": "slice", "target": "G1", "jobs": 3, "depends_on": [],
+            "worktree": None, "branch": None, "session": None, "model": None, "effort": None, "timeout": None, "stall": 20,
+            "ended": None, "resume": None, **fields}
 
 
 def stub_bins() -> Path:
