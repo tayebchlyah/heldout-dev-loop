@@ -211,8 +211,10 @@ class GitPinTests(Sandbox):
                 self.assertEqual(env, want)
 
     def test_logged_programs_see_the_pins(self) -> None:
-        env = {**without_git_config(self.env), "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name",
-               "GIT_CONFIG_VALUE_0": "x"}
+        empty = self.root / "gitconfig"
+        empty.write_text("")
+        env = {**without_git_config(self.env), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(empty),
+               "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "x"}
         marker, script = self.root / "fsmon.marker", self.root / "fsmon.sh"
         put(script, f"#!/bin/sh\ntouch '{marker}'\n")
         script.chmod(0o755)
