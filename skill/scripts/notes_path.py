@@ -16,6 +16,12 @@ class NotesPathError(Exception):
     pass
 
 
+class NotesInRepo(NotesPathError):
+    def __init__(self, message: str, path: Path) -> None:
+        super().__init__(message)
+        self.path = path
+
+
 class TrackedLocalFile(NotesPathError):
     """The main worktree `dev-loop.local.json` is tracked by git: a branch could change it."""
 
@@ -193,7 +199,7 @@ def resolve(repo: Path, env: Mapping[str, str], home: Path) -> Path:
             fix = f"Create it or change {'DEV_LOOP_NOTES' if source == 'DEV_LOOP_NOTES' else f'the path in {source}'}"
         raise NotesPathError(f"notes folder does not exist: {path} (from {source}). {fix}")
     if writable_by_child(path, dirs):
-        raise NotesPathError(f"notes folder is inside a git folder or a linked worktree: {path} (from {source})")
+        raise NotesInRepo(f"notes folder is inside a git folder or a linked worktree: {path} (from {source})", path)
     return path
 
 

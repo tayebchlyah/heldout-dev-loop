@@ -124,6 +124,17 @@ class BoardLayoutTests(Board):
         _, payload = self.board()
         self.assertFalse(self.skipped(payload, "stage-0"), payload)
 
+    def test_notes_folder_in_a_git_folder_or_worktree_is_skipped(self) -> None:
+        self.worktree("tiny", prefix="fix")
+        linked = self.worktree("other")
+        for folder in (self.repo / ".git" / "vault-notes", linked / "vault-notes"):
+            with self.subTest(folder=str(folder.relative_to(self.root))):
+                folder.mkdir(parents=True)
+                code, payload = self.board(env={**self.env, "DEV_LOOP_NOTES": str(folder)})
+                self.assertEqual(code, 0, payload)
+                self.assertTrue(self.skipped(payload, "notes-in-repo"), payload)
+                self.assertEqual(list(folder.iterdir()), [])
+
 
 class VaultCheckNamesTests(unittest.TestCase):
     def test_vault_check_new_names(self) -> None:
