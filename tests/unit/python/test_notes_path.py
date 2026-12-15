@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -171,6 +172,18 @@ class NotesPathTests(unittest.TestCase):
         self.set_local(self.repo, "n")
         with self.subTest("inside the main checkout"):
             self.assertEqual(self.resolve(), self.repo / "n")
+        self.set_local(self.repo, linked / "n")
+        gitdir = self.repo / ".git" / "worktrees" / "linked" / "gitdir"
+        decoy = self.root / "decoy" / ".git"
+        write(decoy, "gitdir: x\n")
+        for name, change in (("gitdir rewritten to a decoy", lambda: gitdir.write_text(f"{decoy}\n")),
+                             ("gitdir deleted", gitdir.unlink)):
+            change()
+            for start in (self.repo, linked):
+                with self.subTest(name, start=start.name):
+                    with self.assertRaises(notes_path.NotesPathError) as ctx:
+                        self.resolve(start)
+                    self.assertEqual(str(ctx.exception), message.format(linked / "n", self.repo / "dev-loop.local.json"))
 
     def test_a_redirected_worktree_raises(self) -> None:
         real = os.path.realpath
@@ -181,6 +194,24 @@ class NotesPathTests(unittest.TestCase):
             git_dir = self.repo / ".git" / "worktrees" / "wt"
             self.assertEqual(str(ctx.exception),
                              f"worktree redirect: {real(wt)} (git dir {real(git_dir)}, common {real(copy)})")
+        fake = self.root / "fake\frepo"
+        git_in(self.repo, "worktree", "add", "-q", "-b", "ff", str(self.root / "ff"))
+        git_in(self.root, "init", "-q", str(fake))
+        (self.repo / ".git" / "worktrees" / "ff" / "commondir").write_text(f"{fake / '.git'}\n")
+        with self.subTest("form feed in commondir"):
+            with self.assertRaises(notes_path.NotesPathError) as ctx:
+                self.resolve(self.root / "ff")
+            self.assertTrue(str(ctx.exception).startswith("worktree redirect: "), str(ctx.exception))
+        shim = self.root / "shim"
+        shim.mkdir()
+        write(shim / "git", f'#!/bin/sh\ncase " $* " in *" --absolute-git-dir "*) printf "a\\nb\\nc\\nd\\n"; exit 0;; esac\n'
+                            f'exec {shutil.which("git")} "$@"\n')
+        (shim / "git").chmod(0o755)
+        with self.subTest("unexpected output shape"):
+            with mock.patch.dict(os.environ, {"PATH": f"{shim}{os.pathsep}{os.environ['PATH']}"}):
+                with self.assertRaises(notes_path.NotesPathError) as ctx:
+                    self.resolve()
+            self.assertTrue(str(ctx.exception).startswith("worktree redirect: "), str(ctx.exception))
         other = make_git_repo(self.root / "o", {"README.md": "y\n"})
         self.env["DEVLOOP_EXPECT_COMMON"] = str(other / ".git")
         with self.subTest("expect other common"):
