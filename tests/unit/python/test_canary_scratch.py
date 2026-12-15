@@ -68,6 +68,12 @@ class CanaryScratchTests(unittest.TestCase):
                 self.assertNotRegex(line, r'"\$scratch/[^"]', f"{path.name}:{n}")
                 self.assertNotRegex(line, r'"\$1/build-', f"{path.name}:{n}")
 
+    def test_no_host_git_diff_runs_in_a_session_written_repo(self) -> None:
+        for path in SCRIPTS:
+            for n, line in enumerate(path.read_text().splitlines(), 1):
+                if not line.lstrip().startswith("#"):
+                    self.assertNotRegex(line, r"\bgit\b[^|;&]*\bdiff\b", f"{path.name}:{n}")
+
     def test_the_fail_closed_modes_run_in_two_new_repos(self) -> None:
         body = CANARY.parent.joinpath("canary_codex.sh").read_text().split("fail_closed_canary() {", 1)[1].split("\n}\n", 1)[0]
         loop = body.split("for mode in block open; do", 1)[1]
