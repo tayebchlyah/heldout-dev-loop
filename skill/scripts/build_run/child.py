@@ -40,6 +40,7 @@ def caller_harness(env: Mapping[str, str]) -> str | None:
 def child_env(env: Mapping[str, str], run_folder: Path, jobs: int, cpus: int | None = None) -> dict[str, str]:
     out = {k: v for k, v in env.items() if k not in STRIP and not k.startswith(STRIP_PREFIXES)}
     out["DEVLOOP_TEST_JOBS"] = str(max(2, (cpus or os.cpu_count() or 2) // jobs))
+    out["DEVLOOP_BUILD_CHILD"] = "1"
     return out
 
 

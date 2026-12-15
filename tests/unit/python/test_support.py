@@ -49,6 +49,13 @@ print(json.dumps([str(a), str(b), (a / "repo" / ".git").is_dir(), (a / "origin.g
 """
 
 
+class BuildChildMarkTests(unittest.TestCase):
+    def test_support_drops_the_build_child_mark(self) -> None:
+        done = subprocess.run([sys.executable, "-c", "import os, support; print('DEVLOOP_BUILD_CHILD' in os.environ)"],
+                              cwd=HERE, env={**os.environ, "DEVLOOP_BUILD_CHILD": "1"}, capture_output=True, text=True)
+        self.assertEqual(done.stdout.strip(), "False", done.stderr)
+
+
 class SandboxTemplateTests(unittest.TestCase):
     def test_a_copy_matches_a_fresh_build_and_leaves_the_template_alone(self) -> None:
         import support

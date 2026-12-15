@@ -44,7 +44,7 @@ Run `build start`, `nudge`, `resume` and `stop` with `sandbox_permissions: "requ
 
 ## Child
 
-A prompt with a `Build run:` line is a build child. It opens no issue, makes no worktree and claims nothing: the issue, branch, upstream, worktree and claim exist. The session cwd is the worktree (Claude: no `EnterWorktree`). A slice: Track S is accepted, go to Stage 5. Stage 7 push as `SKILL.md` Stage 7 says (Codex: `devloop push`). Temp files under `$TMPDIR`.
+A prompt with a `Build run:` line is a build child. It opens no issue, makes no worktree and claims nothing: the issue, branch, upstream, worktree and claim exist. The session cwd is the worktree (Claude: no `EnterWorktree`). A slice: Track S is accepted, go to Stage 5. Stage 7 push as `SKILL.md` Stage 7 says (Codex: `devloop push`). Temp files under `$TMPDIR`. The child has `DEVLOOP_BUILD_CHILD=1`: a git guard rule that asks in a main session denies in a build child; stop and report it.
 
 A build child must never end a turn while a subagent or background run is live (one it started): a headless child ends with its turn. Claude: every `Agent` call with `run_in_background: false`; a command that can pass the 10 min foreground limit runs with `run_in_background`, then a `Monitor` until-loop waits for it in the same turn. Codex: wait for each agent and each background shell before the turn ends. The `references/claude.md` Waits rule (end the turn, the notification counts as watched) does not apply in a build child.
 
