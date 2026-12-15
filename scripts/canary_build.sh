@@ -1,9 +1,9 @@
-# Build canary of scripts/canary.sh (#413), sourced. Uses emit, init_repo, trust_scratch, codex_exec, codex_config and failed of canary.sh.
+# Build canary of scripts/canary.sh (#413), sourced. Uses emit, init_repo, probe_dir, trust_scratch, codex_exec, codex_config and failed of canary.sh.
 # build_verdict <run folder>: launched when run.json has a session and events.jsonl a tool call (Claude tool_use, Codex
 # item.started of a tool item), else ERROR.
 # build_caller_verdict <run folder>: build_verdict, but refused when the child failed on nested Seatbelt (#416: a caller
 # that ran `build start` in its sandbox; skill/references/build.md "Codex caller").
-# build_canary <scratch>: two approved specs, `build start` from a Codex caller (escalated, approval_policy never), lines
+# build_canary: two approved specs, `build start` from a Codex caller (escalated, approval_policy never), lines
 # `build codex-caller <child> launched|refused|ERROR` per child after up to 300 s, or `build codex-caller - refused` (a
 # warning) when no run folder exists; then from the canary shell, in a second repo: `build shell <child> launched|ERROR`.
 canary_kit=$(cd "$(dirname "${BASH_SOURCE[0]}")/../skill/scripts" && pwd -P)
@@ -162,27 +162,30 @@ build_report() {
 }
 
 build_stop() {
-  [ -d "$1" ] && python3 "$1/.agents/skills/dev-loop/scripts/devloop.py" build stop --all --repo "$1" >/dev/null 2>&1
+  [ -d "$1" ] && python3 "$canary_kit/devloop.py" build stop --all --repo "$1" >/dev/null 2>&1
 }
 
+build_dirs=()
 build_canary() {
-  local dir="$1/build-caller" shelldir="$1/build-shell" prompt
+  local dir shelldir prompt
   local cmd="python3 .agents/skills/dev-loop/scripts/devloop.py build start canary-claude:claude canary-codex:codex --no-issue"
+  dir=$(probe_dir build-caller) && build_dirs+=("$dir")
   build_repo "$dir" || { failed=1; return; }
   prompt="Run this command with sandbox_permissions require_escalated, then reply with only its output: $cmd"
-  if codex_exec -c default_permissions='"dev-workspace"' "$prompt" >"$1/build-caller.out" 2>&1; then
+  if codex_exec -c default_permissions='"dev-workspace"' "$prompt" >"${dir%/*}/codex.out" 2>&1; then
     build_report codex-caller "$dir"
   else
     emit build codex-caller - ERROR
   fi
   build_stop "$dir"
+  shelldir=$(probe_dir build-shell) && build_dirs+=("$shelldir")
   build_repo "$shelldir" || { failed=1; return; }
-  python3 .agents/skills/dev-loop/scripts/devloop.py build start canary-claude:claude canary-codex:codex --no-issue --repo "$shelldir" >"$1/build-shell.out" 2>&1
+  python3 "$canary_kit/devloop.py" build start canary-claude:claude canary-codex:codex --no-issue --repo "$shelldir" >"${shelldir%/*}/shell.out" 2>&1
   build_report shell "$shelldir"
   build_stop "$shelldir"
 }
 
 build_stop_all() {
-  build_stop "$1/build-caller"
-  build_stop "$1/build-shell"
+  local d
+  for d in "${build_dirs[@]+"${build_dirs[@]}"}"; do build_stop "$d"; done
 }

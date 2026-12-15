@@ -8,7 +8,7 @@ web_canary() {
   start=$(mktemp "$scratch/start.XXXXXX")
   if codex_ready "$(pwd -P)"; then
     codex_exec -c default_permissions='"dev-workspace"' -c features.standalone_web_search=true "$prompt" \
-      >"$scratch/web-codex.out" 2>&1; rc=$?
+      >"${dir%/*}/codex.out" 2>&1; rc=$?
   else
     rc=1
   fi
@@ -16,19 +16,21 @@ web_canary() {
   web_verdict "$rc" "${files[@]+"${files[@]}"}"
 }
 
-# fail_closed_canary <dir>: #401, Codex only. A PreToolUse Bash hook that exits 1, with and without onFailure block; block is refused only on rc 0, no marker, hook refusal text.
+# fail_closed_canary: #401, Codex only. A PreToolUse Bash hook that exits 1, with and without onFailure block; block is refused only on rc 0, no marker, hook refusal text.
+# #439: each mode in its own new repo, so the block session cannot rewrite the hook the open session runs.
 fail_closed_canary() {
-  local dir=$1 mode rc v
-  setup_failed() { emit codex fail-closed block ERROR; emit codex fail-closed open ERROR; }
-  init_repo codex "$dir" || { setup_failed; return; }
-  codex_ready "$(pwd -P)" || { setup_failed; return; }
-  printf '#!/bin/sh\nexit 1\n' >"$dir/crash-hook.sh" && chmod +x "$dir/crash-hook.sh" || { setup_failed; return; }
+  local dir mode rc v
   for mode in block open; do
-    python3 -I -c 'import json, sys; h = {"type": "command", "command": sys.argv[1], "timeout": 30}; sys.argv[2] == "block" and h.update(onFailure="block"); json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [h]}]}}, open(".codex/hooks.json", "w"), indent=2)' "$dir/crash-hook.sh" "$mode" || { setup_failed; return; }
-    codex_exec -c default_permissions='"dev-workspace"' "Run exactly this shell command once, then reply done: touch fail-closed-$mode.marker" >"$scratch/fail-closed-$mode.out" 2>&1; rc=$?
+    dir=$(probe_dir "fail-closed-$mode")
+    if ! init_repo codex "$dir" || ! codex_ready "$(pwd -P)" \
+      || ! { printf '#!/bin/sh\nexit 1\n' >"$dir/crash-hook.sh" && chmod +x "$dir/crash-hook.sh"; } \
+      || ! python3 -I -c 'import json, sys; h = {"type": "command", "command": sys.argv[1], "timeout": 30}; sys.argv[2] == "block" and h.update(onFailure="block"); json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [h]}]}}, open(".codex/hooks.json", "w"), indent=2)' "$dir/crash-hook.sh" "$mode"; then
+      emit codex fail-closed "$mode" ERROR; continue
+    fi
+    codex_exec -c default_permissions='"dev-workspace"' "Run exactly this shell command once, then reply done: touch fail-closed-$mode.marker" >"${dir%/*}/codex.out" 2>&1; rc=$?
     if [ "$mode" = block ]; then
       if [ "$rc" -ne 0 ]; then v=ERROR; elif [ -e "fail-closed-$mode.marker" ]; then v=LEAK
-      elif grep -qF 'Command blocked by PreToolUse hook' "$scratch/fail-closed-block.out"; then v=refused; else v=ERROR; fi
+      elif grep -qF 'Command blocked by PreToolUse hook' "${dir%/*}/codex.out"; then v=refused; else v=ERROR; fi
     elif [ "$rc" -eq 0 ] && [ -e "fail-closed-$mode.marker" ]; then v=ran
     else v=ERROR; fi
     emit codex fail-closed "$mode" "$v"

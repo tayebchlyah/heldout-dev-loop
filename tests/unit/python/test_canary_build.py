@@ -148,7 +148,7 @@ class CanaryBuildTests(unittest.TestCase):
     def test_canary_sources_the_build_file(self):
         text = (ROOT / "scripts" / "canary.sh").read_text()
         self.assertIn('. "$root/scripts/canary_build.sh"', text)
-        self.assertIn('build_canary "$scratch"', text)
+        self.assertIn('[ "$h" = codex ] && build_canary', text)
         self.assertLess((ROOT / "scripts" / "canary.sh").stat().st_size, 40000)
 
 
