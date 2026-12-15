@@ -58,6 +58,20 @@ class RunsTests(Sandbox):
         self.assertEqual((self.main, self.common), (self.repo, self.repo / ".git"))
         self.assertIsNone(runs.repo_paths(self.root / "home"))
 
+    def test_run_folders_live_under_the_host_root(self) -> None:
+        folder = runs.create(self.common, "r1", {})
+        self.assertEqual(folder, self.common / "dev-loop-host" / "builds" / "r1")
+        self.assertEqual(mode(self.common / "dev-loop-host"), 0o700)
+        self.assertEqual(mode(runs.root(self.common)), 0o700)
+        self.assertFalse((self.common / "dev-loop" / "builds").exists())
+
+    def test_a_loose_host_root_is_closed_on_lock(self) -> None:
+        (self.common / "dev-loop-host").mkdir(mode=0o755)
+        os.chmod(self.common / "dev-loop-host", 0o755)
+        with runs.locked(self.common):
+            pass
+        self.assertEqual(mode(self.common / "dev-loop-host"), 0o700)
+
     def test_all_runs_keep_creation_order_within_one_second(self) -> None:
         with mock.patch.object(runs, "now_iso", return_value="2026-01-01T00:00:00Z"):
             runs.create(self.common, "b", {})

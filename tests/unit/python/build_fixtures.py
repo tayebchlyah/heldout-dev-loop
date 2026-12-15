@@ -230,7 +230,7 @@ class BuildSandbox(Sandbox):
 
     def kill_runs(self) -> None:
         pids = []
-        for path in (self.repo / ".git" / "dev-loop" / "builds").glob("*/run.json"):
+        for path in (self.repo / ".git" / "dev-loop-host" / "builds").glob("*/run.json"):
             try:
                 data = json.loads(path.read_text())
             except ValueError:
@@ -277,7 +277,7 @@ class BuildSandbox(Sandbox):
         return run_cli("build", *args, "--repo", str(self.repo), cwd=self.repo, env=env or self.env)
 
     def run_folder(self, run: str) -> Path:
-        return self.repo / ".git" / "dev-loop" / "builds" / run
+        return self.repo / ".git" / "dev-loop-host" / "builds" / run
 
     def run_json(self, run: str) -> dict:
         return json.loads((self.run_folder(run) / "run.json").read_text())

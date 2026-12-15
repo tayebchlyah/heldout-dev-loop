@@ -159,4 +159,5 @@ class ViewTests(BuildSandbox):
                                       env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(done.returncode, 2)
         self.assertEqual(list(self.repo.glob("../x")), [])
+        self.assertFalse(runs.root(self.repo / ".git").exists())
         self.assertFalse((self.repo / ".git" / "dev-loop" / "builds").exists())
