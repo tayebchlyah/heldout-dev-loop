@@ -134,8 +134,19 @@ class KitReferenceTests(KitFixture):
             finally:
                 tempfile.tempdir = None
 
+    def test_the_source_is_extracted_under_the_host_root(self) -> None:
+        seen, real, old = [], subprocess.run, self.repo / ".git" / "dev-loop"
+
+        def spy(cmd, *args, **kwargs):
+            if cmd[0] == "node":
+                seen.append((Path(cmd[4]).parent, list(old.glob("kit-reference-*"))))
+            return real(cmd, *args, **kwargs)
+        self.assertIsNotNone(self.reference_in(self.tmp / "scratch", spy))
+        self.assertEqual([(p.resolve(), left) for p, left in seen], [((self.repo / ".git" / "dev-loop-host").resolve(), [])])
+        self.assertEqual(list(old.glob("kit-reference-*")), [])
+
     def test_no_temp_left(self) -> None:
-        private = self.repo / ".git" / "dev-loop"
+        private = self.repo / ".git" / "dev-loop-host"
         self.addCleanup(lambda: private.chmod(0o700) if private.is_dir() else None)
         for name, mode in [("private folder", 0o700), ("git dir not writable", 0o500)]:
             with self.subTest(name):
