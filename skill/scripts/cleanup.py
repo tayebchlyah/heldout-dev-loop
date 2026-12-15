@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import stat
 import subprocess
 from pathlib import Path
 
@@ -52,10 +54,14 @@ def dirty(cwd: str, *options: str) -> bool:
 
 def _pointer(file: Path, prefix: str = "") -> Path | None:
     try:
-        text = file.read_text().strip()
-    except (OSError, UnicodeDecodeError):
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
         return None
-    if file.is_symlink() or not text.startswith(prefix):
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        text = handle.read().decode(errors="replace").strip()
+    if "\0" in text or not text.startswith(prefix):
         return None
     return (file.parent / text[len(prefix):].strip()).resolve()
 
@@ -66,6 +72,8 @@ def own_git_dir(main: str, path: str) -> Path | None:
     if git_dir is None or git_dir.parent != common / "worktrees":
         return None
     if _pointer(git_dir / "gitdir") != Path(path).resolve() / ".git" or _pointer(git_dir / "commondir") != common:
+        return None
+    if os.path.lexists(git_dir / "config.worktree"):
         return None
     return git_dir
 
