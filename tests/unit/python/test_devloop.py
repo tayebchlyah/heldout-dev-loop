@@ -37,7 +37,7 @@ for _key, _value in (("GIT_AUTHOR_NAME", "dev-loop test"), ("GIT_AUTHOR_EMAIL", 
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from support import ROOT, SKILL_ROOT, copy_sandbox  # noqa: E402
+from support import ROOT, SKILL_ROOT, copy_sandbox, git_in, make_git_repo, redirected_worktree  # noqa: E402
 
 DEVLOOP = ROOT / "skill" / "scripts" / "devloop.py"
 
@@ -144,7 +144,8 @@ class LoggedTests(Sandbox):
     def test_main_of_an_imported_copy_does_not_register_the_caller_as_devloop(self) -> None:
         module = load_devloop()
         out = io.StringIO()
-        with mock.patch.dict(sys.modules), mock.patch.object(sys, "argv", ["devloop.py", "status", "--repo", str(self.repo)]):
+        with mock.patch.dict(sys.modules), mock.patch.dict(os.environ), \
+                mock.patch.object(sys, "argv", ["devloop.py", "status", "--repo", str(self.repo)]):
             sys.modules.pop("devloop", None)
             sys.modules.pop("status", None)
             with contextlib.redirect_stdout(out):
@@ -174,6 +175,122 @@ class LoggedTests(Sandbox):
     def test_a_failing_command_exits_1(self) -> None:
         code, out = self.logged(3)
         self.assertEqual((code, out["exit"]), (1, 3))
+
+
+ENV_PINS = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}
+
+
+def config_pins(start: int) -> dict[str, str]:
+    pairs = (("core.fsmonitor", "false"), ("log.showSignature", "false"), ("diff.autoRefreshIndex", "false"))
+    out = {}
+    for i, (key, value) in enumerate(pairs, start):
+        out[f"GIT_CONFIG_KEY_{i}"] = key
+        out[f"GIT_CONFIG_VALUE_{i}"] = value
+    return out
+
+
+def without_git_config(env: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in env.items() if not k.startswith("GIT_CONFIG_")}
+
+
+class GitPinTests(Sandbox):
+    def test_pin_git_table(self) -> None:
+        dl = load_devloop()
+        caller = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "x"}
+        rows = [
+            ("empty", {}, {**ENV_PINS, **config_pins(0), "GIT_CONFIG_COUNT": "3"}),
+            ("caller pair kept", caller, {**caller, **ENV_PINS, **config_pins(1), "GIT_CONFIG_COUNT": "4"}),
+            ("bad count", {"GIT_CONFIG_COUNT": "abc"}, {**ENV_PINS, **config_pins(0), "GIT_CONFIG_COUNT": "3"}),
+            ("caller env pin overwritten", {"GIT_NO_REPLACE_OBJECTS": "0"},
+             {**ENV_PINS, **config_pins(0), "GIT_CONFIG_COUNT": "3"}),
+        ]
+        for name, env, want in rows:
+            with self.subTest(name):
+                env = dict(env)
+                dl.pin_git(env)
+                self.assertEqual(env, want)
+
+    def test_logged_programs_see_the_pins(self) -> None:
+        env = {**without_git_config(self.env), "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name",
+               "GIT_CONFIG_VALUE_0": "x"}
+        marker, script = self.root / "fsmon.marker", self.root / "fsmon.sh"
+        put(script, f"#!/bin/sh\ntouch '{marker}'\n")
+        script.chmod(0o755)
+        git(self.repo, "config", "core.fsmonitor", str(script))
+        put(self.repo / "dirty.txt", "x\n")
+        subprocess.run(["git", "status"], cwd=self.repo, env=env, capture_output=True, check=True)
+        self.assertTrue(marker.exists(), "the fsmonitor script must run on a plain status")
+        marker.unlink()
+        code, out = run_cli("logged", "--name", "st", "--", "git", "status", cwd=self.repo, env=env)
+        self.assertEqual((code, marker.exists()), (0, False), out)
+        show = "import json, os; print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('GIT_')}))"
+        code, out = run_cli("logged", "--name", "env", "--", sys.executable, "-c", show, cwd=self.repo, env=env)
+        self.assertEqual(code, 0, out)
+        seen = json.loads(out["tail"][-1])
+        want = {"GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "x", **config_pins(1),
+                "GIT_CONFIG_COUNT": "4", **ENV_PINS}
+        self.assertEqual({k: seen.get(k) for k in want}, want)
+
+
+class WorktreeRedirectTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = make_git_repo(self.root, {"README.md": "x\n"})
+        self.other = make_git_repo(self.root / "o", {"README.md": "y\n"})
+        self.side = self.root / "side"
+        git_in(self.repo, "worktree", "add", "-q", "-b", "side", str(self.side))
+
+    def refusal(self, top: Path, git_dir: Path, common: Path) -> dict:
+        return {"error": "worktree-redirect", "repo": os.path.realpath(top), "git_dir": os.path.realpath(git_dir),
+                "common": os.path.realpath(common)}
+
+    def test_worktree_redirect_table(self) -> None:
+        dl = load_devloop()
+        link = self.root / "link"
+        link.symlink_to(self.side)
+        wt, copy = redirected_worktree(self.repo, self.root)
+        inner = self.root / "inner"
+        git_in(self.repo, "worktree", "add", "-q", "-b", "inner", str(inner))
+        shutil.copytree(self.repo / ".git", inner / ".fake", symlinks=True)
+        (inner / ".git").write_text(f"gitdir: {inner}/.fake/worktrees/inner\n")
+        solo = self.root / "solo"
+        git_in(self.repo, "worktree", "add", "-q", "-b", "solo", str(solo))
+        shutil.copytree(self.repo / ".git", self.root / "solo.git", symlinks=True)
+        (solo / ".git").write_text(f"gitdir: {self.root}/solo.git\n")
+        plain = self.root / "plain"
+        plain.mkdir()
+        own = {"DEVLOOP_EXPECT_COMMON": str(self.repo / ".git")}
+        foreign = {"DEVLOOP_EXPECT_COMMON": str(self.other / ".git")}
+        rows = [
+            ("main checkout", self.repo, {}, None),
+            ("normal worktree", self.side, {}, None),
+            ("normal worktree through a symlink", link, {}, None),
+            ("redirected commondir", wt, {}, self.refusal(wt, self.repo / ".git" / "worktrees" / "wt", copy)),
+            ("git dir inside the worktree", inner, {},
+             self.refusal(inner, inner / ".fake" / "worktrees" / "inner", inner / ".fake")),
+            ("expect other common, main", self.repo, foreign,
+             self.refusal(self.repo, self.repo / ".git", self.repo / ".git")),
+            ("expect own common, main", self.repo, own, None),
+            ("expect own common, worktree", self.side, own, None),
+            ("expect empty", self.repo, {"DEVLOOP_EXPECT_COMMON": ""}, None),
+            ("standalone gitfile, expect set", solo, own,
+             self.refusal(solo, self.root / "solo.git", self.root / "solo.git")),
+            ("standalone gitfile, no expect", solo, {}, None),
+            ("plain folder", plain, foreign, None),
+            ("the .git folder", self.repo / ".git", foreign, None),
+        ]
+        for name, path, env, want in rows:
+            with self.subTest(name):
+                self.assertEqual(dl.worktree_redirect(path, env), want)
+
+    def test_a_redirected_worktree_runs_no_command(self) -> None:
+        wt, copy = redirected_worktree(self.repo, self.root)
+        marker = self.root / "marker"
+        code, out = run_cli("logged", "--name", "x", "--", "touch", str(marker), cwd=wt)
+        self.assertEqual((code, out), (1, self.refusal(wt, self.repo / ".git" / "worktrees" / "wt", copy)))
+        self.assertFalse(marker.exists())
 
 
 JUNIT = "<testsuites><testsuite name='s'>{}</testsuite></testsuites>".format(

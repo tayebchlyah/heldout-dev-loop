@@ -148,6 +148,14 @@ def make_git_repo(root: Path, files: dict[str, str]) -> Path:
     return repo
 
 
+def redirected_worktree(repo: Path, root: Path) -> tuple[Path, Path]:
+    worktree, copy = root / "wt", root / "copy.git"
+    git_in(repo, "worktree", "add", "-q", "-b", "wt", str(worktree))
+    shutil.copytree(repo / ".git", copy, symlinks=True)
+    (repo / ".git" / "worktrees" / "wt" / "commondir").write_text(f"{copy}\n")
+    return worktree, copy
+
+
 TEMPLATE_ENV = "DEVLOOP_TEST_TEMPLATE"
 _template: Path | None = None
 

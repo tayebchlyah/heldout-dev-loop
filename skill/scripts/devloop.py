@@ -64,6 +64,9 @@
   devloop.py build start TARGET[:HARNESS]... | status | watch | log RUN | nudge RUN MSG | resume RUN | stop RUN|--all [--repo PATH]
                                                       run several garden slices or approved specs at once, each in its own worktree (reference/cli/build.md)
 
+Every command first pins git (no fsmonitor, no replace refs) for itself and each program it starts, and refuses a
+redirected linked worktree of --repo (else the cwd): exit 1, error worktree-redirect.
+
 Exit 0 on success, 1 on a failure the JSON describes, 2 on a usage error.
 """
 
@@ -78,7 +81,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 
 # Write no __pycache__ into the skill folder: in a project it is a vendored kit folder.
@@ -109,6 +112,42 @@ def git(repo: Path, *args: str) -> str | None:
     if GIT_CACHE is not None:
         GIT_CACHE[key] = out
     return out
+
+
+GIT_ENV_PINS = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}
+GIT_CONFIG_PINS = (("core.fsmonitor", "false"), ("log.showSignature", "false"), ("diff.autoRefreshIndex", "false"))
+
+
+def pin_git(env: MutableMapping[str, str]) -> None:
+    env.update(GIT_ENV_PINS)
+    raw = env.get("GIT_CONFIG_COUNT", "")
+    count = int(raw) if raw.isdigit() else 0
+    for index, (key, value) in enumerate(GIT_CONFIG_PINS, count):
+        env[f"GIT_CONFIG_KEY_{index}"] = key
+        env[f"GIT_CONFIG_VALUE_{index}"] = value
+    env["GIT_CONFIG_COUNT"] = str(count + len(GIT_CONFIG_PINS))
+
+
+def worktree_redirect(repo: Path, env: Mapping[str, str]) -> dict | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir",
+             "--show-toplevel"],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return None
+    lines = result.stdout.splitlines()
+    if result.returncode != 0 or len(lines) != 3:
+        return None
+    git_dir, common, top = (os.path.realpath(line) for line in lines)
+    expect = env.get("DEVLOOP_EXPECT_COMMON")
+    redirected = bool(expect) and os.path.realpath(expect) != common
+    if git_dir != common and (os.path.dirname(os.path.dirname(git_dir)) != common or Path(common).is_relative_to(top)):
+        redirected = True
+    if not redirected:
+        return None
+    return {"error": "worktree-redirect", "repo": top, "git_dir": git_dir, "common": common}
 
 
 def claude_home(env: Mapping[str, str], home: Path) -> Path:
@@ -605,6 +644,10 @@ def main() -> int:
             parser.error("--kind critic takes no --units or --fingerprint")
         if args.kind in ("verifier", "recheck") and (not args.fingerprint or args.units or args.final):
             parser.error(f"--kind {args.kind} takes --fingerprint, no --units or --final")
+    pin_git(os.environ)
+    refusal = worktree_redirect(Path(getattr(args, "repo", ".")), os.environ)
+    if refusal:
+        return emit(refusal, 1)
     module, name = args.run
     return getattr(importlib.import_module(module), name)(args)
 
