@@ -92,6 +92,20 @@ def linked_tops(common: Path) -> list[str]:
     return tops
 
 
+def gitfile_into_worktrees(folder: Path, common: Path) -> bool:
+    gitfile = folder / ".git"
+    if not gitfile.is_file():
+        return False
+    try:
+        first = gitfile.read_text().partition("\n")[0]
+    except (OSError, ValueError):
+        return False
+    if not first.startswith("gitdir:"):
+        return False
+    target = os.path.realpath(folder / first[len("gitdir:"):].strip())
+    return Path(target).is_relative_to(Path(os.path.realpath(common)) / "worktrees")
+
+
 def writable_by_child(path: Path, dirs: tuple[str, str, str] | None) -> bool:
     if dirs is None:
         return False
@@ -102,7 +116,7 @@ def writable_by_child(path: Path, dirs: tuple[str, str, str] | None) -> bool:
         folders.append(top)
     if any(real.is_relative_to(folder) for folder in folders):
         return True
-    return any((folder / ".git").is_file() for folder in [real, *real.parents])
+    return any(gitfile_into_worktrees(folder, Path(common)) for folder in [real, *real.parents])
 
 
 def expand(value: str, base: Path, home: Path) -> Path:

@@ -172,6 +172,12 @@ class NotesPathTests(unittest.TestCase):
         self.set_local(self.repo, "n")
         with self.subTest("inside the main checkout"):
             self.assertEqual(self.resolve(), self.repo / "n")
+        vault = self.root / "vault"
+        git_in(self.root, "init", "-q", "--separate-git-dir", str(self.root / "vault.git"), str(vault))
+        (vault / "n").mkdir()
+        self.set_local(self.repo, vault / "n")
+        with self.subTest("folder under a separate-git-dir repo"):
+            self.assertEqual(self.resolve(), vault / "n")
         self.set_local(self.repo, linked / "n")
         gitdir = self.repo / ".git" / "worktrees" / "linked" / "gitdir"
         decoy = self.root / "decoy" / ".git"
