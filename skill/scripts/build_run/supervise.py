@@ -2,7 +2,7 @@
 its stream events, timeout and nudge, the result, then the pause note or the cleanup, then the queue.
 
 Public API: `POLL_SECONDS`, `PR_POLL_SECONDS`, `STOP_GRACE_SECONDS`, `READER_GRACE_SECONDS`, `READ_TICK_SECONDS`,
-`result_of`, `cmd_supervise`.
+`Refused`, `result_of`, `cmd_supervise`.
 """
 
 from __future__ import annotations
@@ -34,6 +34,11 @@ CANCEL_KILL_SECONDS = 5
 READER_GRACE_SECONDS = 2
 READ_TICK_SECONDS = 0.1
 DEVLOOP = Path(__file__).resolve().parent.parent / "devloop.py"
+DASH = "refused: message starts with -"
+
+
+class Refused(Exception):
+    pass
 
 
 def _first_line(*texts: str) -> str:
@@ -109,6 +114,7 @@ class _Supervisor:
         self.grants: list[Path] | None = None
         self.child: subprocess.Popen | None = None
         self.result: str | None = None
+        self.refusal: str | None = None
 
     def on_signal(self, signum: int, frame: object) -> None:
         self.cancelled = True
@@ -119,10 +125,22 @@ class _Supervisor:
 
     def codex_grants(self, worktree: Path) -> list[Path]:
         if self.grants is None:
-            git_dir = subprocess.run(["git", "-C", str(worktree), "rev-parse", "--absolute-git-dir"], capture_output=True,
-                                     text=True, stdin=subprocess.DEVNULL).stdout.strip()
+            done = subprocess.run(["git", "-C", str(worktree), "rev-parse", "--absolute-git-dir"], capture_output=True,
+                                  text=True, stdin=subprocess.DEVNULL)
+            git_dir = done.stdout.strip()
+            if not (done.returncode == 0 and git_dir and self.own_git_dir(Path(git_dir), worktree)):
+                raise Refused(f"bad worktree git dir: {git_dir}")
             self.grants = child.codex_grants(self.common, Path(git_dir))
         return self.grants
+
+    def own_git_dir(self, git_dir: Path, worktree: Path) -> bool:
+        if git_dir.resolve().parent != (self.common / "worktrees").resolve():
+            return False
+        try:
+            back = (git_dir / "gitdir").read_text().strip()
+        except OSError:
+            return False
+        return Path(back).resolve() == (worktree / ".git").resolve()
 
     def fresh(self, harness: str, text: str, data: dict, worktree: Path) -> list[str]:
         if harness == "claude":
@@ -142,6 +160,8 @@ class _Supervisor:
             text = child.prompt(data["kind"], data["target"], harness, self.run, data.get("issue"), worktree)
             return self.fresh(harness, text, data, worktree), harness
         harness = resume["harness"]
+        if str(resume.get("prompt", "")).startswith("-"):
+            raise Refused(DASH)
         if resume["mode"] == "resume":
             _devloop("pause", "--clear", "--repo", str(worktree), cwd=worktree)
             argv = self.same(harness, resume["prompt"], data, worktree, data["session"])
@@ -164,9 +184,17 @@ class _Supervisor:
         out.write(record)
         out.flush()
         session = events.session_of(json.loads(record)["e"])
-        if session and session != known[0]:
+        if session is not None and not (isinstance(session, str) and runs.SESSION_RE.fullmatch(session)):
+            self.refuse_session()
+        elif session and session != known[0]:
             known[0] = session
             self.save(session=session)
+
+    def refuse_session(self) -> None:
+        if self.refusal is None:
+            self.refusal, self.cancelled = "refused: bad session", True
+            if self.child is not None:
+                self.child.send_signal(signal.SIGINT)
 
     def read_events(self, proc: subprocess.Popen, known: list[str | None], stop: threading.Event) -> None:
         source, rest = proc.stdout.fileno(), b""
@@ -247,7 +275,10 @@ class _Supervisor:
 
     def child_loop(self, data: dict, worktree: Path, branch: str) -> tuple[int | None, bool, str]:
         exit_code, timed_out, harness = None, False, data["harness"]
-        launch = None if self.cancelled else self.first_argv(data, worktree)
+        try:
+            launch = None if self.cancelled else self.first_argv(data, worktree)
+        except Refused as exc:
+            self.refusal, launch = str(exc), None
         first_start = None
         known: list[str | None] = [data.get("session")]
         while launch is not None:
@@ -274,15 +305,24 @@ class _Supervisor:
                 text = nudge.read_text()
                 nudge.unlink()
                 if not self.cancelled and not timed_out:
-                    launch = self.nudge_argv(json.loads(text)["message"], data, worktree, harness), harness
+                    message = json.loads(text)["message"]
+                    try:
+                        if str(message).startswith("-"):
+                            raise Refused(DASH)
+                        launch = self.nudge_argv(message, data, worktree, harness), harness
+                    except Refused as exc:
+                        self.refusal = str(exc)
         return exit_code, timed_out, harness
 
     def end(self, worktree: Path, branch: str, exit_code: int | None, timed_out: bool, harness: str) -> str:
-        outcome = result_of(self.main, worktree, branch, exit_code, self.cancelled, timed_out)
+        if self.refusal is not None:
+            outcome, report = {"result": "failed", "pr": None, "reasons": []}, self.refusal
+        else:
+            outcome = result_of(self.main, worktree, branch, exit_code, self.cancelled, timed_out)
+            report = events.last_message(events.read(self.folder / "events.jsonl"),
+                                         self.folder / "last.md" if harness == "codex" else None)
         session = (runs.read(self.folder) or {}).get("session")
         transcript = autonomy.find_transcript(session, harness, os.environ, Path.home()) if session else None
-        report = events.last_message(events.read(self.folder / "events.jsonl"),
-                                     self.folder / "last.md" if harness == "codex" else None)
         self.save(ended=runs.now_iso(), exit=exit_code, report=report, transcript=transcript, state="ended", **outcome)
         result = self.result = outcome["result"]
         if result == "merged":

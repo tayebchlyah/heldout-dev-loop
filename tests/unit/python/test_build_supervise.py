@@ -120,6 +120,61 @@ class SuperviseTests(BuildSandbox):
         self.assertEqual((data["result"], data["pr"]), ("stopped", None))
         self.assertEqual(data["reasons"], [{"reason": "gh-failed", "line": "network down"}])
 
+    def test_a_bad_session_from_the_child_is_refused_and_not_saved(self) -> None:
+        for session, target in (("--x", "G1"), (123, "G2")):
+            with self.subTest(session=session):
+                self.plan({"session": session, "sleep": 5})
+                run = self.prepared(target, no_issue=True)
+                before = len(self.invocations())
+                self.supervise(run)
+                data = self.run_json(run)
+                self.assertEqual((data["state"], data["result"], data["report"]), ("ended", "failed", "refused: bad session"))
+                self.assertIsNone(data.get("session"))
+                self.assertEqual(len(self.invocations()), before + 1)
+
+    def test_a_dash_nudge_message_is_refused_before_a_launch(self) -> None:
+        self.plan({"exit": 0})
+        run = self.prepared("G1", no_issue=True)
+        (self.run_folder(run) / "nudge.json").write_text(json.dumps({"message": "--dangerously-skip-permissions"}))
+        self.supervise(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["report"]), ("failed", "refused: message starts with -"))
+        self.assertEqual(len(self.invocations()), 1)
+
+    def test_a_dash_resume_prompt_is_refused_before_a_launch(self) -> None:
+        run = self.prepared("G1", no_issue=True, resume={"harness": "claude", "mode": "new", "prompt": "-p x"})
+        self.supervise(run)
+        data = self.run_json(run)
+        self.assertEqual((data["result"], data["report"]), ("failed", "refused: message starts with -"))
+        self.assertEqual(self.invocations(), [])
+
+    def test_a_codex_worktree_git_dir_outside_or_of_another_run_is_refused(self) -> None:
+        other = self.root / "other"
+        git(self.root, "init", "-q", str(other))
+        git(self.repo, "worktree", "add", "-q", "-b", "fix/sib", str(self.repo / ".claude" / "worktrees" / "sib"))
+        self.spec("gamma")
+        cases = (("outside", "G1", other / ".git"), ("sibling", "G2", self.common / "worktrees" / "sib"),
+                 ("broken", "gamma", self.root / "nope"))
+        for label, target, gitdir in cases:
+            with self.subTest(label):
+                run = self.prepared(target, harness="codex", no_issue=True)
+                (Path(self.run_json(run)["worktree"]) / ".git").write_text(f"gitdir: {gitdir}\n")
+                self.supervise(run)
+                data = self.run_json(run)
+                self.assertEqual(data["result"], "failed")
+                self.assertTrue(data["report"].startswith("bad worktree git dir:"), data["report"])
+                self.assertFalse([i for i in self.invocations() if i["name"] == "codex"])
+
+    def test_a_codex_child_gets_the_kit_grants_only(self) -> None:
+        self.plan({"exit": 0})
+        run = self.prepared("G1", harness="codex", no_issue=True)
+        self.supervise(run)
+        argv = self.invocations()[0]["argv"]
+        grants = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
+        want = [self.common / p for p in ("objects", "refs", "logs", "dev-loop")] + [self.common / "worktrees" / run]
+        self.assertEqual([Path(g).resolve() for g in grants], [w.resolve() for w in want])
+        self.assertFalse(any("dev-loop-host" in g for g in grants))
+
     def test_events_are_stamped_and_files_are_0600(self) -> None:
         self.plan({"tools": 2})
         run = self.prepared("G1", no_issue=True)
