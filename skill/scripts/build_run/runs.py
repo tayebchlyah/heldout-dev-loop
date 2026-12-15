@@ -1,6 +1,6 @@
 """Run folders and run state of `devloop build`: one folder per run under `<common git dir>/dev-loop-host/builds/<run>/`.
 
-Public API: `RUN_RE`, `SESSION_RE`, `BRANCH_RE`, `WINDOW_SECONDS`, `BadRecord`, `repo_paths`, `main_of`, `check`, `host`,
+Public API: `RUN_RE`, `SESSION_RE`, `BRANCH_RE`, `WINDOW_SECONDS`, `BadRecord`, `repo_paths`, `main_of`, `option_free`, `check`, `host`,
 `root`, `folder`, `locked`, `allocate`, `create`, `read`, `write`, `update`, `all_runs`, `now_iso`, `parse_iso`, `alive`, `is_supervisor`, `effective`, `idle_minutes`, `state_at`,
 `shown_state`, `in_window`.
 """
@@ -10,7 +10,6 @@ from __future__ import annotations
 import calendar
 import contextlib
 import fcntl
-import functools
 import json
 import os
 import re
@@ -51,19 +50,24 @@ def repo_paths(repo: Path) -> tuple[Path, Path] | None:
     return Path(listing.splitlines()[0][len("worktree "):]), Path(common)
 
 
-@functools.lru_cache(maxsize=None)
+_MAINS: dict[Path, Path] = {}
+
+
 def main_of(common: Path) -> Path | None:
+    if common in _MAINS:
+        return _MAINS[common]
     listing = _git(common, "worktree", "list", "--porcelain")
     if not listing or not listing.startswith("worktree "):
         return None
-    return Path(listing.splitlines()[0][len("worktree "):])
+    _MAINS[common] = Path(listing.splitlines()[0][len("worktree "):])
+    return _MAINS[common]
 
 
 def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
-def _option_free(value: object) -> bool:
+def option_free(value: object) -> bool:
     return isinstance(value, str) and not value.startswith("-") and not any(c.isspace() for c in value)
 
 
@@ -92,8 +96,8 @@ def check(data: object, name: str, main: Path) -> bool:
         get("worktree") is None or get("worktree") == str(main / ".claude" / "worktrees" / name),
         get("session") is None or isinstance(get("session"), str) and SESSION_RE.fullmatch(get("session")),
         get("branch") is None or isinstance(get("branch"), str) and BRANCH_RE.fullmatch(get("branch")),
-        get("model") is None or _option_free(get("model")),
-        get("effort") is None or _option_free(get("effort")),
+        get("model") is None or option_free(get("model")),
+        get("effort") is None or option_free(get("effort")),
         get("timeout") is None or _number(get("timeout")),
         get("stall") is None or _number(get("stall")),
         get("ended") is None or _iso(get("ended")),

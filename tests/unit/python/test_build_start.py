@@ -167,6 +167,17 @@ class StartTests(BuildSandbox):
         out = self.start("--no-issue", "G1", "--harness", "claude", env=env)
         self.assertEqual(out["runs"][0]["harness"], "claude")
 
+    def test_a_model_or_effort_with_a_dash_lead_or_whitespace_is_a_usage_error(self) -> None:
+        before = self.branches()
+        for args in (["--model=opus 4"], ["--model=-x"], ["--effort=a b"], ["--effort=-high"]):
+            code, out = self.build("start", *args, "G1")
+            self.assertEqual(code, 2, (args, out))
+            self.assertEqual(list(out), ["error"])
+        self.assertFalse(runs.root(self.repo / ".git").exists())
+        self.assertEqual(self.branches(), before)
+        self.assertFalse((self.repo / ".claude" / "worktrees").exists())
+        self.assertEqual(self.gh_calls(), [])
+
     def test_bad_targets_make_nothing(self) -> None:
         self.spec("draft-spec", review_status="draft")
         self.spec("old-spec", shipped="2026-11-01")
