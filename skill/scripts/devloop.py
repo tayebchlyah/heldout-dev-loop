@@ -128,6 +128,24 @@ def pin_git(env: MutableMapping[str, str]) -> None:
     env["GIT_CONFIG_COUNT"] = str(count + len(GIT_CONFIG_PINS))
 
 
+def pin_filter_drivers(repo: Path, env: MutableMapping[str, str]) -> None:
+    try:
+        result = subprocess.run(["git", "-C", str(repo), "config", "--name-only", "--get-regexp", "^filter\\."],
+                                capture_output=True, text=True, env=env)
+    except OSError:
+        return
+    if result.returncode != 0:
+        return
+    names = sorted({m.group(1) for line in result.stdout.split("\n") if (m := re.match(r"^filter\.(.*)\.[^.]*$", line))})
+    count = int(env["GIT_CONFIG_COUNT"])
+    for name in names:
+        for suffix, value in (("clean", ""), ("process", ""), ("required", "false")):
+            env[f"GIT_CONFIG_KEY_{count}"] = f"filter.{name}.{suffix}"
+            env[f"GIT_CONFIG_VALUE_{count}"] = value
+            count += 1
+    env["GIT_CONFIG_COUNT"] = str(count)
+
+
 def worktree_redirect(repo: Path, env: Mapping[str, str]) -> dict | None:
     try:
         result = subprocess.run(
@@ -137,9 +155,12 @@ def worktree_redirect(repo: Path, env: Mapping[str, str]) -> dict | None:
         )
     except OSError:
         return None
-    lines = result.stdout.splitlines()
-    if result.returncode != 0 or len(lines) != 3:
+    if result.returncode != 0:
         return None
+    lines = result.stdout.rstrip("\n").split("\n")
+    if len(lines) != 3:
+        return {"error": "worktree-redirect", "repo": os.path.realpath(repo), "git_dir": lines[0],
+                "common": "\n".join(lines[1:])}
     git_dir, common, top = (os.path.realpath(line) for line in lines)
     expect = env.get("DEVLOOP_EXPECT_COMMON")
     redirected = bool(expect) and os.path.realpath(expect) != common
@@ -645,9 +666,11 @@ def main() -> int:
         if args.kind in ("verifier", "recheck") and (not args.fingerprint or args.units or args.final):
             parser.error(f"--kind {args.kind} takes --fingerprint, no --units or --final")
     pin_git(os.environ)
-    refusal = worktree_redirect(Path(getattr(args, "repo", ".")), os.environ)
+    repo = Path(getattr(args, "repo", "."))
+    refusal = worktree_redirect(repo, os.environ)
     if refusal:
         return emit(refusal, 1)
+    pin_filter_drivers(repo, os.environ)
     module, name = args.run
     return getattr(importlib.import_module(module), name)(args)
 
