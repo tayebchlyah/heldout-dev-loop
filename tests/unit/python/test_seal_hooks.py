@@ -91,6 +91,25 @@ class SealHookTests(unittest.TestCase):
                 else:
                     self.assertEqual(json.loads(result.stdout), want)
 
+    def test_a_seal_check_with_no_json_answer_blocks(self) -> None:
+        put(self.repo / ".agents/skills/dev-loop/scripts/devloop.py",
+            'import sys\nsys.stderr.write("Traceback: RecursionError\\n")\nsys.exit(1)\n')
+        want = {"decision": "block",
+                "reason": "Held-out seal check failed: seal-check error: no JSON answer. Stop and report it to the user."}
+        for name, harness, mode, active in [
+            ("turn, claude", "claude", "turn", False),
+            ("stop, codex", "codex", "stop", False),
+            ("turn, codex", "codex", "turn", False),
+            ("re-entry passes", "claude", "turn", True),
+        ]:
+            with self.subTest(name):
+                result = self.hook(harness, "seal.sh", {"hook_event_name": "Stop", "stop_hook_active": active}, mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if active:
+                    self.assertEqual(result.stdout, "")
+                else:
+                    self.assertEqual(json.loads(result.stdout), want)
+
     def test_o14_turn_and_stop_block_on_an_unsealed_commit(self) -> None:
         sha = self.commit(SUITE, "def test_flow():\n    pass\n")
         for harness in SHELL:
