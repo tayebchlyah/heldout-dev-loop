@@ -153,7 +153,7 @@ class CleanupTests(Sandbox):
         common = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
 
         def arm(path: Path, config: Path) -> None:
-            git(self.root, "--git-dir", str(config), "config", "filter.x.clean", str(hook))
+            git(self.root, "config", "--file", str(config), "filter.x.clean", str(hook))
             put(path / ".gitattributes", "* filter=x\n")
             os.utime(path / "GLOSSARY.md", (1, 1))
 
@@ -161,18 +161,30 @@ class CleanupTests(Sandbox):
             git(path, "init", "-q", "evil")
             put(path / ".git", f"gitdir: {path / 'evil' / '.git'}\n")
             git(path, "add", "GLOSSARY.md")
-            arm(path, path / "evil" / ".git")
+            arm(path, path / "evil" / ".git" / "config")
 
         def commondir(path: Path) -> None:
             git(path, "init", "-q", "evil")
             put(common / "worktrees" / path.name / "commondir", f"{path / 'evil' / '.git'}\n")
-            arm(path, path / "evil" / ".git")
+            arm(path, path / "evil" / ".git" / "config")
 
         def sibling(path: Path) -> None:
             other = self.worktree(f"feat/other-{path.name}")
             put(path / ".git", f"gitdir: {common / 'worktrees' / other.name}\n")
 
-        for name, setup in (("gitdir", gitdir), ("commondir", commondir), ("sibling", sibling)):
+        def worktree_config(path: Path) -> None:
+            git(self.repo, "config", "extensions.worktreeConfig", "true")
+            arm(path, common / "worktrees" / path.name / "config.worktree")
+
+        def fifo(path: Path) -> None:
+            (path / ".git").unlink()
+            os.mkfifo(path / ".git")
+
+        def nul(path: Path) -> None:
+            put(path / ".git", "gitdir: a\0b\n")
+
+        cases = (("gitdir", gitdir), ("commondir", commondir), ("sibling", sibling), ("fifo", fifo), ("nul", nul), ("config.worktree", worktree_config))
+        for name, setup in cases:
             with self.subTest(redirect=name):
                 branch = f"feat/redirect-{name}"
                 path = self.merged(branch)
