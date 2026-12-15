@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import NOTES_PATH, check_setup, git_in, make_git_repo, notes_path, write
+from support import NOTES_PATH, check_setup, git_in, make_git_repo, notes_path, redirected_worktree, write
 
 
 class UsesDevLoopTests(unittest.TestCase):
@@ -127,7 +127,70 @@ class NotesPathTests(unittest.TestCase):
         (self.repo / "dev-loop.local.json").unlink()
         self.assertEqual(self.resolve(linked), self.repo / "n")
         self.env["DEV_LOOP_NOTES"] = "n"
-        self.assertEqual(self.resolve(linked), linked / "n")
+        with self.assertRaises(notes_path.NotesPathError) as ctx:
+            self.resolve(linked)
+        self.assertTrue(str(ctx.exception).startswith("notes folder is inside a git folder or a linked worktree: "))
+
+    def test_replace_ref_over_the_main_tip_is_not_followed(self) -> None:
+        self.commit_shared(self.repo, self.folder("real"))
+        tip = git_in(self.repo, "rev-parse", "HEAD").strip()
+        git_in(self.repo, "checkout", "-q", "-b", "fake")
+        self.commit_shared(self.repo, self.folder("fake"))
+        fake = git_in(self.repo, "rev-parse", "HEAD").strip()
+        git_in(self.repo, "checkout", "-q", "main")
+        git_in(self.repo, "replace", tip, fake)
+        self.assertIn(str(self.folder("fake")), git_in(self.repo, "show", "main:dev-loop.json"))
+        self.assertEqual(self.resolve(), self.folder("real"))
+
+    def test_a_notes_folder_a_child_can_write_is_refused(self) -> None:
+        linked = self.linked()
+        message = "notes folder is inside a git folder or a linked worktree: {} (from {})"
+        in_git = self.repo / ".git" / "n"
+        in_git.mkdir()
+        self.commit_shared(self.repo, in_git)
+        with self.subTest("inside the git common dir"):
+            with self.assertRaises(notes_path.NotesPathError) as ctx:
+                self.resolve()
+            self.assertEqual(str(ctx.exception), message.format(in_git, "refs/heads/main:dev-loop.json"))
+        (linked / "n").mkdir()
+        self.set_local(self.repo, linked / "n")
+        with self.subTest("inside a linked worktree"):
+            with self.assertRaises(notes_path.NotesPathError) as ctx:
+                self.resolve()
+            self.assertEqual(str(ctx.exception), message.format(linked / "n", self.repo / "dev-loop.local.json"))
+        (self.repo / ".git" / "x").mkdir()
+        link = self.root / "link"
+        link.symlink_to(self.repo / ".git" / "x")
+        self.env["DEV_LOOP_NOTES"] = str(link)
+        with self.subTest("link into the git folder"):
+            with self.assertRaises(notes_path.NotesPathError) as ctx:
+                self.resolve()
+            self.assertEqual(str(ctx.exception), message.format(link, "DEV_LOOP_NOTES"))
+        del self.env["DEV_LOOP_NOTES"]
+        (self.repo / "n").mkdir()
+        self.set_local(self.repo, "n")
+        with self.subTest("inside the main checkout"):
+            self.assertEqual(self.resolve(), self.repo / "n")
+
+    def test_a_redirected_worktree_raises(self) -> None:
+        real = os.path.realpath
+        wt, copy = redirected_worktree(self.repo, self.root)
+        with self.subTest("redirected commondir"):
+            with self.assertRaises(notes_path.NotesPathError) as ctx:
+                self.resolve(wt)
+            git_dir = self.repo / ".git" / "worktrees" / "wt"
+            self.assertEqual(str(ctx.exception),
+                             f"worktree redirect: {real(wt)} (git dir {real(git_dir)}, common {real(copy)})")
+        other = make_git_repo(self.root / "o", {"README.md": "y\n"})
+        self.env["DEVLOOP_EXPECT_COMMON"] = str(other / ".git")
+        with self.subTest("expect other common"):
+            with self.assertRaises(notes_path.NotesPathError) as ctx:
+                self.resolve()
+            self.assertTrue(str(ctx.exception).startswith("worktree redirect: "), str(ctx.exception))
+        self.set_local(self.repo, self.folder("main"))
+        self.env["DEVLOOP_EXPECT_COMMON"] = str(self.repo / ".git")
+        with self.subTest("expect own common"):
+            self.assertEqual(self.resolve(), self.folder("main"))
 
     def test_empty_env_value_is_skipped(self) -> None:
         self.env["DEV_LOOP_NOTES"] = ""

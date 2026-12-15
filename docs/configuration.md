@@ -27,4 +27,4 @@ Feature folders (`Features/<YYYYMMDD> <Title>/` with `Framing.md`, `Spec.md`, `P
 2. `notes` in `dev-loop.local.json` in the main worktree only; a feature worktree's own copy is never read. A file with no `notes` key (only `second_review`, for example) goes on to 3. This file is gitignored: each person and each machine sets its own path.
 3. `notes` in the committed `dev-loop.json`, read from `main` (`origin/main`, else `main`): a key committed only on a branch is ignored. For a team that keeps its notes in the repository (for example `docs/dev-loop`).
 
-A path is absolute, starts with `~`, or is relative to the repository root. The folder must exist. `init --notes=<path>` writes the local file.
+A path is absolute, starts with `~`, or is relative to the repository root. The folder must exist. It may not lie inside the git folder (the common git folder of the repository) or inside a linked worktree: a build child can write there (#438). A folder in the main checkout is fine. `notes_path.py` also refuses a redirected linked worktree (`worktree redirect: <repo> (git dir <g>, common <c>)`). `init --notes=<path>` writes the local file.
