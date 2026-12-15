@@ -2,8 +2,8 @@
 # Held-out seal. Usage: seal.sh start|stop|turn, hook JSON on stdin.
 # start (SubagentStart): write <git-dir>/dev-loop-subagents/<agent_id>.head, the HEAD the audit starts from,
 # only once: a wake fires SubagentStart again with the same agent id (#281).
-# stop (SubagentStop): run `devloop.py audit`, then `seal-check`; block on a seal violation or a seal-check error.
-# turn (Stop): run `seal-check`; block on a seal violation, a seal-check error or an open taint record.
+# stop (SubagentStop): run `devloop.py audit`, then `seal-check`; block on a seal violation, a seal-check error or no JSON answer.
+# turn (Stop): run `seal-check`; block on a seal violation, a seal-check error, no JSON answer or an open taint record.
 # stop_hook_active true: no block. Input that is not JSON, no dev-loop.json, or no CLI: exit 0, silent.
 # A redirected linked worktree (D1 layout rule of devloop.py) blocks stop and turn before the CLI lookup.
 # The CLI comes from KIT_ROOT (the trusted kit copy), else from KIT_MAIN, else from the first worktree of the hook
@@ -46,7 +46,10 @@ case "$mode" in
 esac
 [ "$(printf '%s' "$input" | jq -r '.stop_hook_active // false')" = true ] && exit 0
 check=$(python3 -I "$cli" seal-check 2>/dev/null)
-printf '%s' "$check" | jq -e 'type == "object"' >/dev/null 2>&1 || exit 0
+if ! printf '%s' "$check" | jq -e 'type == "object"' >/dev/null 2>&1; then
+  jq -n --arg reason "Held-out seal check failed: seal-check error: no JSON answer. Stop and report it to the user." '{decision: "block", reason: $reason}'
+  exit 0
+fi
 err=$(printf '%s' "$check" | jq -r '.error // empty | tostring')
 if [ -n "$err" ]; then
   jq -n --arg reason "Held-out seal check failed: seal-check error: $err. Stop and report it to the user." '{decision: "block", reason: $reason}'
