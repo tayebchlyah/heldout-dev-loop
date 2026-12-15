@@ -12,7 +12,7 @@ from build_run import child
 
 COMMON = Path("/c/.git")
 WT_GIT = Path("/c/.git/worktrees/w")
-RUN = Path("/c/.git/dev-loop/builds/r1")
+RUN = Path("/c/.git/dev-loop-host/builds/r1")
 
 
 class ChildTests(unittest.TestCase):

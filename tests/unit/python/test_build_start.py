@@ -179,6 +179,16 @@ class StartTests(BuildSandbox):
         self.assertEqual(self.branches(), before)
         self.assertEqual([c for c in self.gh_calls() if c[:2] == ["issue", "create"]], [])
 
+    def test_an_old_root_run_is_not_listed_and_its_worktree_keeps_the_target_busy(self) -> None:
+        git(self.repo, "worktree", "add", "-q", "-b", "fix/first-slice", str(self.repo / ".claude" / "worktrees" / "first-slice"))
+        old = self.repo / ".git" / "dev-loop" / "builds" / "first-slice"
+        old.mkdir(parents=True)
+        (old / "run.json").write_text(json.dumps({"run": "first-slice", "target": "G1", "state": "running", "harness": "claude",
+                                                  "kind": "slice", "jobs": 3, "depends_on": [], "worktree": None}))
+        self.assertEqual(self.build("status", "--all")[1]["runs"], [])
+        code, out = self.build("start", "--no-issue", "G1")
+        self.assertEqual((code, out), (1, {"error": "busy", "target": "G1", "run": None}))
+
     def test_failed_setup_check(self) -> None:
         code, out = self.build("start", "G1:codex", env={**self.env, "FAKE_SETUP_FAIL": "codex"})
         self.assertEqual((code, out["error"], out["harness"]), (1, "check-setup-failed", "codex"), out)
@@ -265,6 +275,8 @@ class StartTests(BuildSandbox):
         entry = self.start("--no-issue", "G1")["runs"][0]
         self.assertEqual((entry["run"], entry["branch"], entry["issue"]), ("first-slice", "fix/first-slice", None))
         self.assertEqual([c for c in self.gh_calls() if c[:2] == ["issue", "create"]], [])
+        self.assertEqual(os.stat(self.repo / ".git" / "dev-loop-host").st_mode & 0o777, 0o700)
+        self.assertFalse((self.repo / ".git" / "dev-loop" / "builds").exists())
 
     def test_spec_target_uses_feat_branch(self) -> None:
         self.spec("widget")

@@ -1,6 +1,6 @@
-"""Run folders and run state of `devloop build`: one folder per run under `<common git dir>/dev-loop/builds/<run>/`.
+"""Run folders and run state of `devloop build`: one folder per run under `<common git dir>/dev-loop-host/builds/<run>/`.
 
-Public API: `RUN_RE`, `WINDOW_SECONDS`, `repo_paths`, `root`, `folder`, `locked`, `allocate`, `create`, `read`, `write`,
+Public API: `RUN_RE`, `WINDOW_SECONDS`, `repo_paths`, `host`, `root`, `folder`, `locked`, `allocate`, `create`, `read`, `write`,
 `update`, `all_runs`, `now_iso`, `parse_iso`, `alive`, `is_supervisor`, `effective`, `idle_minutes`, `state_at`,
 `shown_state`, `in_window`.
 """
@@ -41,8 +41,18 @@ def repo_paths(repo: Path) -> tuple[Path, Path] | None:
     return Path(listing.splitlines()[0][len("worktree "):]), Path(common)
 
 
+def host(common: Path) -> Path:
+    return common / "dev-loop-host"
+
+
 def root(common: Path) -> Path:
-    return common / "dev-loop" / "builds"
+    return host(common) / "builds"
+
+
+def _make_root(common: Path) -> None:
+    for path in (host(common), root(common)):
+        path.mkdir(exist_ok=True)
+        os.chmod(path, 0o700)
 
 
 def folder(common: Path, run: str) -> Path:
@@ -53,8 +63,7 @@ def folder(common: Path, run: str) -> Path:
 
 @contextlib.contextmanager
 def locked(common: Path) -> Iterator[None]:
-    root(common).mkdir(parents=True, exist_ok=True)
-    os.chmod(root(common), 0o700)
+    _make_root(common)
     fd = os.open(root(common) / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -104,7 +113,8 @@ def update(path: Path, **fields: object) -> dict:
 
 def create(common: Path, run: str, data: dict) -> Path:
     path = folder(common, run)
-    path.mkdir(parents=True, exist_ok=True)
+    _make_root(common)
+    path.mkdir(exist_ok=True)
     os.chmod(path, 0o700)
     write(path, {**data, "run": run, "created": now_iso(), "seq": time.time_ns()})
     return path

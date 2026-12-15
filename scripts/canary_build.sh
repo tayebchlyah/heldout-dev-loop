@@ -144,7 +144,7 @@ json.dump(config, open("dev-loop.json", "w"), indent=2)
 build_report() {
   local label=$1 dir=$2 common r v end=$((SECONDS + 300)) runs=() all
   common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir) || { emit build "$label" - ERROR; return; }
-  while IFS= read -r r; do [ -n "$r" ] && runs+=("$r"); done < <(find "$common/dev-loop/builds" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
+  while IFS= read -r r; do [ -n "$r" ] && runs+=("$r"); done < <(find "$common/dev-loop-host/builds" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
   if [ ${#runs[@]} -eq 0 ]; then
     if [ "$label" = shell ]; then emit build "$label" - ERROR; else emit build "$label" - refused; fi
     return

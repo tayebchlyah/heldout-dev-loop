@@ -22,6 +22,11 @@ class CanaryBuildTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
+    def test_build_report_reads_the_host_builds_root(self):
+        text = (ROOT / "scripts" / "canary_build.sh").read_text()
+        self.assertIn('"$common/dev-loop-host/builds"', text)
+        self.assertNotIn("dev-loop/builds", text)
+
     def verdict(self, session, events):
         run = self.tmp / "run"
         run.mkdir(exist_ok=True)

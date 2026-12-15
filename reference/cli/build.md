@@ -1,6 +1,6 @@
 # build
 
-Paths: main checkout = first entry of `git worktree list --porcelain` of `--repo`; common = `git rev-parse --path-format=absolute --git-common-dir`; builds root `<common>/dev-loop/builds/` (mode `0700`), lock `<builds root>/.lock` (`fcntl.flock`), run folder `<builds root>/<run>/`. Run id pattern `[a-z0-9][a-z0-9-]*` (any other value of a `<run>` argument: exit 2). Every subcommand takes `--repo <path>` (default `.`), prints one JSON object (`watch`: one per line), exits 0 on success, 1 on a failure with `error`, 2 on a usage error.
+Paths: main checkout = first entry of `git worktree list --porcelain` of `--repo`; common = `git rev-parse --path-format=absolute --git-common-dir`; host root `<common>/dev-loop-host/` (mode `0700`, no child grant covers it), builds root `<common>/dev-loop-host/builds/` (mode `0700`; `<common>/dev-loop/builds/` is never read or written), lock `<builds root>/.lock` (`fcntl.flock`), run folder `<builds root>/<run>/`. Run id pattern `[a-z0-9][a-z0-9-]*` (any other value of a `<run>` argument: exit 2). Every subcommand takes `--repo <path>` (default `.`), prints one JSON object (`watch`: one per line), exits 0 on success, 1 on a failure with `error`, 2 on a usage error.
 
 States: stored `state` `queued`, `running`, `ended`; shown `state` `queued`, `running`, `stalled` (running and `idle_minutes` >= `stall`), `ended`. Lost supervisor: R5. Window (D26): with no `--run` and no `--all`, `status` and `watch` show runs not ended plus runs whose `ended` is less than 24 h old.
 
