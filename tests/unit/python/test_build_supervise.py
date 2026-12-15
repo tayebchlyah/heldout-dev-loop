@@ -7,7 +7,9 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import signal
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -324,6 +326,61 @@ class SuperviseTests(BuildSandbox):
                 (path / "ro").chmod(0o755)
         self.assertEqual(self.run_json(run)["result"], "stopped")
         self.assertFalse(path.exists())
+
+    def test_open_up_never_changes_a_link_target(self) -> None:
+        temp, outside = self.root / "t", self.root / "outside"
+        (temp / "d").mkdir(parents=True)
+        outside.mkdir()
+        (outside / "f").write_text("x")
+        os.chmod(outside / "f", 0o400)
+        os.chmod(outside, 0o500)
+        (temp / "file-link").symlink_to(outside / "f")
+        real = os.scandir
+
+        def swap(target):
+            entries = list(real(target))
+            if (temp / "d").is_dir() and not (temp / "d").is_symlink():
+                (temp / "d").rmdir()
+                (temp / "d").symlink_to(outside)
+            return iter(entries)
+        try:
+            with mock.patch.object(supervise.os, "scandir", swap):
+                supervise.open_up(temp)
+            self.assertEqual(stat.S_IMODE((outside / "f").stat().st_mode), 0o400)
+            self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o500)
+        finally:
+            os.chmod(outside, 0o700)
+
+    def test_an_unreadable_temp_subfolder_keeps_the_result(self) -> None:
+        self.plan({"exit": 0})
+        run = self.prepared("G1", no_issue=True)
+        path = child.temp_folder(self.env, run)
+        (path / "w" / "x").mkdir(parents=True)
+        (path / "w").chmod(0o300)
+        self.addCleanup(shutil.rmtree, path, True)
+        self.addCleanup(lambda: (path / "w").chmod(0o700) if (path / "w").exists() else None)
+        self.supervise(run)
+        self.assertEqual(self.run_json(run)["result"], "stopped")
+        self.assertFalse(path.exists())
+
+    def test_host_devloop_runs_get_the_expected_common_dir(self) -> None:
+        log = self.root / "host-env.jsonl"
+        recorder = self.root / "recorder.py"
+        recorder.write_text("import json, os, sys\n"
+                            f"open({str(log)!r}, 'a').write(json.dumps([sys.argv[1], os.environ.get('DEVLOOP_EXPECT_COMMON')]) + '\\n')\n"
+                            "print(json.dumps({'reasons': []}))\n")
+        self.spec("alpha")
+        cases = (("G1", {"exit": 1}), ("G2", {"pr": {"state": "OPEN", "url": URL}}),
+                 ("alpha", {"pr": {"state": "MERGED", "url": URL}}))
+        for target, step in cases:
+            with self.subTest(target):
+                self.plan(step)
+                run = self.prepared(target, no_issue=True)
+                with mock.patch.object(supervise, "DEVLOOP", recorder):
+                    self.supervise_here(run)
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual({name for name, _ in rows}, {"pause", "merge-check", "cleanup"})
+        self.assertEqual({value for _, value in rows}, {str(self.common)})
 
     def test_a_missing_caller_temp_folder_is_made(self) -> None:
         self.plan({"exit": 0})

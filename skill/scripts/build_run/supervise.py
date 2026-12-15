@@ -62,9 +62,13 @@ def _pr(main: Path, branch: str) -> tuple[dict | None, list[dict]]:
     return (pr if isinstance(pr, dict) and pr.get("state") in ("MERGED", "OPEN") else None), []
 
 
-def _merge_reasons(worktree: Path) -> list[dict]:
+def _expect(common: Path) -> dict:
+    return {**os.environ, "DEVLOOP_EXPECT_COMMON": str(common)}
+
+
+def _merge_reasons(worktree: Path, common: Path) -> list[dict]:
     done = subprocess.run([sys.executable, str(DEVLOOP), "merge-check", "--repo", str(worktree)], capture_output=True,
-                          text=True, stdin=subprocess.DEVNULL)
+                          text=True, stdin=subprocess.DEVNULL, env=_expect(common))
     try:
         data = json.loads(done.stdout)
     except ValueError:
@@ -76,8 +80,8 @@ def _merge_reasons(worktree: Path) -> list[dict]:
              "error": data.get("error") or _first_line(done.stderr) or f"exit {done.returncode}"}]
 
 
-def result_of(main: Path, worktree: Path | None, branch: str | None, exit_code: int | None, cancelled: bool,
-              timed_out: bool) -> dict:
+def result_of(main: Path, common: Path, worktree: Path | None, branch: str | None, exit_code: int | None,
+              cancelled: bool, timed_out: bool) -> dict:
     pr, reasons = _pr(main, branch) if branch else (None, [])
     if pr and pr["state"] == "MERGED":
         result = "merged"
@@ -86,22 +90,40 @@ def result_of(main: Path, worktree: Path | None, branch: str | None, exit_code: 
     elif timed_out:
         result = "timeout"
     elif pr:
-        result, reasons = "pr-waiting", _merge_reasons(worktree)
+        result, reasons = "pr-waiting", _merge_reasons(worktree, common)
     else:
         result = "stopped" if exit_code == 0 else "failed"
     return {"result": result, "pr": pr.get("url") if pr else None, "reasons": reasons}
 
 
 def open_up(folder: Path) -> None:
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     with contextlib.suppress(OSError):
-        folder.chmod(folder.stat(follow_symlinks=False).st_mode | 0o700)
-        for entry in os.scandir(folder):
+        _open_fd(os.open(folder, flags), flags)
+
+
+def _open_fd(fd: int, flags: int) -> None:
+    try:
+        os.fchmod(fd, os.fstat(fd).st_mode | 0o700)
+        for entry in list(os.scandir(fd)):
             if entry.is_dir(follow_symlinks=False):
-                open_up(Path(entry.path))
+                with contextlib.suppress(OSError, NotImplementedError):
+                    _open_fd(_open_at(entry.name, fd, flags), flags)
+    finally:
+        os.close(fd)
 
 
-def _devloop(*args: str, cwd: Path) -> None:
-    subprocess.run([sys.executable, str(DEVLOOP), *args], cwd=cwd, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+def _open_at(name: str, parent: int, flags: int) -> int:
+    try:
+        return os.open(name, flags, dir_fd=parent)
+    except PermissionError:
+        os.chmod(name, 0o700, dir_fd=parent, follow_symlinks=False)
+        return os.open(name, flags, dir_fd=parent)
+
+
+def _devloop(*args: str, cwd: Path, common: Path) -> None:
+    subprocess.run([sys.executable, str(DEVLOOP), *args], cwd=cwd, stdin=subprocess.DEVNULL, stdout=sys.stderr,
+                   env=_expect(common))
 
 
 class _Supervisor:
@@ -163,7 +185,7 @@ class _Supervisor:
         if str(resume.get("prompt", "")).startswith("-"):
             raise Refused(DASH)
         if resume["mode"] == "resume":
-            _devloop("pause", "--clear", "--repo", str(worktree), cwd=worktree)
+            _devloop("pause", "--clear", "--repo", str(worktree), cwd=worktree, common=self.common)
             argv = self.same(harness, resume["prompt"], data, worktree, data["session"])
         else:
             argv = self.fresh(harness, resume["prompt"], data, worktree)
@@ -318,7 +340,7 @@ class _Supervisor:
         if self.refusal is not None:
             outcome, report = {"result": "failed", "pr": None, "reasons": []}, self.refusal
         else:
-            outcome = result_of(self.main, worktree, branch, exit_code, self.cancelled, timed_out)
+            outcome = result_of(self.main, self.common, worktree, branch, exit_code, self.cancelled, timed_out)
             report = events.last_message(events.read(self.folder / "events.jsonl"),
                                          self.folder / "last.md" if harness == "codex" else None)
         session = (runs.read(self.folder) or {}).get("session")
@@ -326,7 +348,7 @@ class _Supervisor:
         self.save(ended=runs.now_iso(), exit=exit_code, report=report, transcript=transcript, state="ended", **outcome)
         result = self.result = outcome["result"]
         if result == "merged":
-            _devloop("cleanup", "--branch", branch, "--repo", str(self.main), cwd=self.main)
+            _devloop("cleanup", "--branch", branch, "--repo", str(self.main), cwd=self.main, common=self.common)
         elif result != "pr-waiting" and worktree.is_dir():
             self.pause_note(worktree, branch, harness, result, session, transcript)
         return result
@@ -336,7 +358,7 @@ class _Supervisor:
         extra = [*(["--session", session] if session else []), *(["--transcript", transcript] if transcript else [])]
         _devloop("pause", "--repo", str(worktree), "--feature", feature_slug(self.main, branch.rsplit("/", 1)[-1]),
                  "--harness", harness, *extra, "--intent", f"build run {self.run} ended: {result}",
-                 "--next", f"devloop build resume {self.run}", cwd=worktree)
+                 "--next", f"devloop build resume {self.run}", cwd=worktree, common=self.common)
 
     def life(self) -> str:
         with runs.locked(self.common):
