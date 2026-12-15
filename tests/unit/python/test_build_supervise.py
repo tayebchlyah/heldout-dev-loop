@@ -7,11 +7,13 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import stat
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -166,6 +168,33 @@ class SuperviseTests(BuildSandbox):
                 self.assertEqual(data["result"], "failed")
                 self.assertTrue(data["report"].startswith("bad worktree git dir:"), data["report"])
                 self.assertFalse([i for i in self.invocations() if i["name"] == "codex"])
+
+    def test_a_codex_worktree_git_dir_link_to_a_sibling_is_refused(self) -> None:
+        sib = self.repo / ".claude" / "worktrees" / "sib"
+        git(self.repo, "worktree", "add", "-q", "-b", "fix/sib", str(sib))
+        run = self.prepared("G1", harness="codex", no_issue=True)
+        dot = Path(self.run_json(run)["worktree"]) / ".git"
+        dot.unlink()
+        dot.symlink_to(sib / ".git")
+        self.supervise(run)
+        data = self.run_json(run)
+        self.assertEqual(data["result"], "failed")
+        self.assertTrue(data["report"].startswith("bad worktree git dir:"), data["report"])
+        self.assertFalse([i for i in self.invocations() if i["name"] == "codex"])
+
+    def test_a_codex_worktree_with_a_relative_gitdir_file_gets_its_grants(self) -> None:
+        version = re.search(r"(\d+)\.(\d+)", git(self.repo, "version"))
+        if (int(version[1]), int(version[2])) < (2, 48):
+            self.skipTest("git older than 2.48 has no worktree.useRelativePaths")
+        git(self.repo, "config", "worktree.useRelativePaths", "true")
+        self.plan({"exit": 0})
+        run = self.prepared("G1", harness="codex", no_issue=True)
+        tree = Path(self.run_json(run)["worktree"])
+        gitdir = Path(git(tree, "rev-parse", "--absolute-git-dir").strip())
+        self.assertFalse(Path((gitdir / "gitdir").read_text().strip()).is_absolute())
+        self.supervise(run)
+        self.assertEqual(self.run_json(run)["report"], "done")
+        self.assertTrue([i for i in self.invocations() if i["name"] == "codex"])
 
     def test_a_codex_child_gets_the_kit_grants_only(self) -> None:
         self.plan({"exit": 0})
@@ -350,6 +379,45 @@ class SuperviseTests(BuildSandbox):
             self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o500)
         finally:
             os.chmod(outside, 0o700)
+
+    def test_open_up_opens_a_mode_0_top_folder_and_never_follows_a_link_there(self) -> None:
+        temp, outside = self.root / "t0", self.root / "outside0"
+        temp.mkdir()
+        (temp / "f").write_text("x")
+        os.chmod(temp, 0)
+        self.addCleanup(lambda: temp.exists() and os.chmod(temp, 0o700))
+        supervise.open_up(temp)
+        shutil.rmtree(temp, ignore_errors=True)
+        self.assertFalse(temp.exists())
+        outside.mkdir()
+        os.chmod(outside, 0o500)
+        self.addCleanup(lambda: outside.exists() and os.chmod(outside, 0o700))
+        link = self.root / "link0"
+        link.symlink_to(outside)
+        supervise.open_up(link)
+        self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o500)
+
+    def test_a_record_that_goes_bad_under_a_running_child_stops_it_and_ends(self) -> None:
+        run = self.prepared("G1", no_issue=True)
+        record_path = self.run_folder(run) / "run.json"
+        pid_path, fired = self.root / "child.pid", []
+        text = ("import json, os, sys, time\n"
+                f"open({str(pid_path)!r}, 'w').write(str(os.getpid()))\n"
+                f"p = {str(record_path)!r}\n"
+                "d = json.load(open(p))\nd['harness'] = 'bash'\njson.dump(d, open(p, 'w'))\n" + INIT +
+                "time.sleep(300)\n")
+
+        def watchdog() -> None:
+            fired.append(1)
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(int(pid_path.read_text()), signal.SIGKILL)
+
+        timer = threading.Timer(HANG_SECONDS, watchdog)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        with self.script(text):
+            self.assertEqual(self.supervise_here(run), 0)
+        self.assertEqual(fired, [])
 
     def test_an_unreadable_temp_subfolder_keeps_the_result(self) -> None:
         self.plan({"exit": 0})

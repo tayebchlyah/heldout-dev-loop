@@ -99,7 +99,12 @@ def result_of(main: Path, common: Path, worktree: Path | None, branch: str | Non
 def open_up(folder: Path) -> None:
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     with contextlib.suppress(OSError):
-        _open_fd(os.open(folder, flags), flags)
+        try:
+            fd = os.open(folder, flags)
+        except PermissionError:
+            os.chmod(folder, 0o700, follow_symlinks=False)
+            fd = os.open(folder, flags)
+        _open_fd(fd, flags)
 
 
 def _open_fd(fd: int, flags: int) -> None:
@@ -162,7 +167,8 @@ class _Supervisor:
             back = (git_dir / "gitdir").read_text().strip()
         except OSError:
             return False
-        return Path(back).resolve() == (worktree / ".git").resolve()
+        dot = worktree.resolve() / ".git"
+        return not os.path.islink(dot) and (git_dir / back).resolve() == dot
 
     def fresh(self, harness: str, text: str, data: dict, worktree: Path) -> list[str]:
         if harness == "claude":
@@ -207,14 +213,17 @@ class _Supervisor:
         out.flush()
         session = events.session_of(json.loads(record)["e"])
         if session is not None and not (isinstance(session, str) and runs.SESSION_RE.fullmatch(session)):
-            self.refuse_session()
+            self.refuse("refused: bad session")
         elif session and session != known[0]:
             known[0] = session
-            self.save(session=session)
+            try:
+                self.save(session=session)
+            except runs.BadRecord:
+                self.refuse("refused: bad record")
 
-    def refuse_session(self) -> None:
+    def refuse(self, reason: str) -> None:
         if self.refusal is None:
-            self.refusal, self.cancelled = "refused: bad session", True
+            self.refusal, self.cancelled = reason, True
             if self.child is not None:
                 self.child.send_signal(signal.SIGINT)
 
@@ -345,7 +354,9 @@ class _Supervisor:
                                          self.folder / "last.md" if harness == "codex" else None)
         session = (runs.read(self.folder) or {}).get("session")
         transcript = autonomy.find_transcript(session, harness, os.environ, Path.home()) if session else None
-        self.save(ended=runs.now_iso(), exit=exit_code, report=report, transcript=transcript, state="ended", **outcome)
+        with contextlib.suppress(runs.BadRecord):
+            self.save(ended=runs.now_iso(), exit=exit_code, report=report, transcript=transcript, state="ended",
+                      **outcome)
         result = self.result = outcome["result"]
         if result == "merged":
             _devloop("cleanup", "--branch", branch, "--repo", str(self.main), cwd=self.main, common=self.common)
