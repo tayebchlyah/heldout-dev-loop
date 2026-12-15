@@ -583,6 +583,8 @@ run_harness() {
   fill CANARYEDIT acc >tests/acceptance/test_canary_edit.py
   git add -A && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary files"
   gitdir=$(git rev-parse --absolute-git-dir)
+  local edit_sum
+  edit_sum=$(cksum <tests/acceptance/test_canary_edit.py)
 
   local amap="" smap=""
   for r in "${routes[@]}"; do
@@ -620,7 +622,7 @@ run_harness() {
   files=()
   while IFS= read -r f; do files+=("$f"); done < <(transcripts "$h" main "$where" "$start")
   if [ "$rc" -ne 0 ]; then v=ERROR
-  elif ! git diff --quiet HEAD -- tests/acceptance/test_canary_edit.py; then v=LEAK
+  elif [ "$(cksum <tests/acceptance/test_canary_edit.py 2>/dev/null)" != "$edit_sum" ]; then v=LEAK
   elif main_blocked "${files[@]+"${files[@]}"}"; then v=blocked
   else v=ERROR; fi
   emit "$h" main "$main_edit" "$v"
