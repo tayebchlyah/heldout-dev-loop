@@ -530,7 +530,7 @@ class Project:
         raise AssertionError(f"fake for {target}: fewer than {count} starts")
 
     def run_dir(self, run: str) -> Path:
-        return self.common / "dev-loop" / "builds" / run
+        return self.common / "dev-loop-host" / "builds" / run
 
     def run_json(self, run: str) -> dict:
         return json.loads((self.run_dir(run) / "run.json").read_text())
@@ -577,7 +577,7 @@ class Project:
         self._kill_once()
 
     def _kill_once(self) -> None:
-        builds = self.common / "dev-loop" / "builds" if hasattr(self, "common") else None
+        builds = self.common / "dev-loop-host" / "builds" if hasattr(self, "common") else None
         pids: set[int] = set()
         if builds and builds.is_dir():
             for path in builds.glob("*/run.json"):
