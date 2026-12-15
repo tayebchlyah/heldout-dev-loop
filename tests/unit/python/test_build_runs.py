@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401
+from build_fixtures import record
 from build_run import events, runs
 from test_devloop import Sandbox, git, put
 
@@ -41,7 +42,7 @@ class RunsTests(Sandbox):
         return proc
 
     def test_create_sets_modes_and_reads_back(self) -> None:
-        folder = runs.create(self.common, "5-x", {"target": "G1"})
+        folder = runs.create(self.common, "5-x", record())
         self.assertEqual(folder, runs.folder(self.common, "5-x"))
         self.assertEqual(mode(folder), 0o700)
         self.assertEqual(mode(folder / "run.json"), 0o600)
@@ -51,15 +52,41 @@ class RunsTests(Sandbox):
         self.assertEqual(runs.parse_iso(data["created"]) // 60, time.time() // 60)
         with runs.locked(self.common):
             self.assertEqual(mode(runs.root(self.common)), 0o700)
-        runs.create(self.common, "b", {})
+        runs.create(self.common, "b", record())
         runs.update(runs.folder(self.common, "b"), created="2020-01-01T00:00:00Z")
         (runs.root(self.common) / "junk").mkdir()
         self.assertEqual([d["run"] for _, d in runs.all_runs(self.common)], ["b", "5-x"])
         self.assertEqual((self.main, self.common), (self.repo, self.repo / ".git"))
         self.assertIsNone(runs.repo_paths(self.root / "home"))
 
+    def test_check_accepts_a_full_record_and_refuses_each_bad_field(self) -> None:
+        name, tree = "r1", str(self.main / ".claude" / "worktrees" / "r1")
+        good = {**record(), "run": name}
+        self.assertTrue(runs.check(good, name, self.main))
+        self.assertTrue(runs.check({**good, "worktree": tree, "session": "s-0", "branch": "fix/5-x", "model": "opus",
+                                    "timeout": 0.5, "ended": "2026-12-15T00:00:00Z", "depends_on": ["a-1"],
+                                    "resume": {"harness": "codex", "mode": "new", "prompt": "/continue"}}, name, self.main))
+        bad = [("run", "r2"), ("harness", "bash"), ("kind", "other"), ("state", "done"), ("jobs", 0), ("jobs", True),
+               ("worktree", str(self.main)), ("worktree", tree + "/"), ("session", "--dangerous"), ("session", "a b"),
+               ("session", 123), ("branch", "main"), ("model", "-x"), ("effort", "high low"), ("timeout", 0),
+               ("stall", "5"), ("ended", "yesterday"), ("ended", 5), ("depends_on", ["../x"]), ("depends_on", None),
+               ("resume", {"harness": "bash"}), ("resume", "x")]
+        for key, value in bad:
+            with self.subTest(key=key, value=value):
+                self.assertFalse(runs.check({**good, key: value}, name, self.main))
+        self.assertFalse(runs.check([good], name, self.main))
+        self.assertFalse(runs.check({k: v for k, v in good.items() if k != "harness"}, name, self.main))
+
+    def test_read_hides_a_bad_record_and_update_refuses_it(self) -> None:
+        folder = runs.create(self.common, "r1", record(harness="bash"))
+        self.assertIsNone(runs.read(folder))
+        with self.assertRaises(runs.BadRecord):
+            runs.update(folder, state="running")
+        self.assertEqual(json.loads((folder / "run.json").read_text())["harness"], "bash")
+        self.assertEqual(runs.all_runs(self.common), [])
+
     def test_run_folders_live_under_the_host_root(self) -> None:
-        folder = runs.create(self.common, "r1", {})
+        folder = runs.create(self.common, "r1", record())
         self.assertEqual(folder, self.common / "dev-loop-host" / "builds" / "r1")
         self.assertEqual(mode(self.common / "dev-loop-host"), 0o700)
         self.assertEqual(mode(runs.root(self.common)), 0o700)
@@ -74,12 +101,12 @@ class RunsTests(Sandbox):
 
     def test_all_runs_keep_creation_order_within_one_second(self) -> None:
         with mock.patch.object(runs, "now_iso", return_value="2026-01-01T00:00:00Z"):
-            runs.create(self.common, "b", {})
-            runs.create(self.common, "a", {})
+            runs.create(self.common, "b", record())
+            runs.create(self.common, "a", record())
         self.assertEqual([d["run"] for _, d in runs.all_runs(self.common)], ["b", "a"])
 
     def test_write_keeps_0600_and_replaces_atomically(self) -> None:
-        folder = runs.create(self.common, "r1", {})
+        folder = runs.create(self.common, "r1", record())
         self.assertEqual(runs.update(folder, result="x")["result"], "x")
         self.assertEqual(mode(folder / "run.json"), 0o600)
         self.assertEqual(sorted(p.name for p in folder.iterdir()), ["run.json"])
@@ -92,7 +119,7 @@ class RunsTests(Sandbox):
 
     def test_allocate_skips_used_ids(self) -> None:
         self.assertEqual(runs.allocate(self.common, self.main, "5-x"), "5-x")
-        runs.create(self.common, "5-x", {})
+        runs.create(self.common, "5-x", record())
         put(self.main / ".claude" / "worktrees" / "5-x-2" / "f")
         self.assertEqual(runs.allocate(self.common, self.main, "5-x"), "5-x-3")
 
@@ -123,8 +150,10 @@ class RunsTests(Sandbox):
     def test_idle_minutes_takes_the_latest_activity(self) -> None:
         now = time.time()
         live = self.helper()
-        folder = runs.create(self.common, "r1", {"state": "running", "supervisor_pid": live.pid, "worktree": str(self.repo),
-                                                 "child_started": iso(now - 600), "stall": 1})
+        tree = self.main / ".claude" / "worktrees" / "r1"
+        tree.mkdir(parents=True)
+        folder = runs.create(self.common, "r1", record(state="running", supervisor_pid=live.pid, worktree=str(tree),
+                                                       child_started=iso(now - 600), stall=1))
         data = runs.read(folder)
         self.assertAlmostEqual(runs.idle_minutes(folder, data, now), 10.0, delta=0.1)
         self.assertEqual(runs.shown_state(folder, data, now), "stalled")

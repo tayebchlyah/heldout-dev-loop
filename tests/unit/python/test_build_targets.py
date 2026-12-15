@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 import support  # noqa: F401
-from build_fixtures import BuildSandbox
+from build_fixtures import BuildSandbox, record
 from build_run import runs, targets
 from test_devloop import git
 
@@ -29,7 +29,7 @@ class TargetTests(BuildSandbox):
         return caught.exception.payload["why"]
 
     def add_run(self, run: str, target: str, state: str, **fields: object) -> None:
-        path = runs.create(self.common, run, {"target": target, "state": state, **fields})
+        path = runs.create(self.common, run, record(target=target, state=state, **fields))
         runs.update(path, created=f"2026-12-0{len(runs.all_runs(self.common))}T00:00:00Z")
 
     def test_parse_pattern_and_harness(self) -> None:
@@ -81,7 +81,7 @@ class TargetTests(BuildSandbox):
         live = subprocess.Popen([sys.executable, "-c", SLEEP], stdin=subprocess.DEVNULL)
         self.addCleanup(live.wait)
         self.addCleanup(live.kill)
-        self.add_run("r-live", "G1", "running", supervisor_pid=live.pid, worktree=str(self.root / "wt-live"))
+        self.add_run("r-live", "G1", "running", supervisor_pid=live.pid, worktree=str(self.main / ".claude" / "worktrees" / "r-live"))
         self.assertEqual(targets.busy(self.main, self.common, units)["run"], "r-live")
         runs.update(runs.folder(self.common, "r-live"), state="ended", result="stopped")
         self.assertEqual(targets.busy(self.main, self.common, units)["run"], "r-live")
@@ -90,7 +90,7 @@ class TargetTests(BuildSandbox):
 
     def test_run_busy_needs_no_resolve(self) -> None:
         self.assertIsNone(targets.run_busy(self.common, ["G4", "nope"]))
-        self.add_run("r-stopped", "G4", "ended", result="stopped", worktree=str(self.root / "wt"))
+        self.add_run("r-stopped", "G4", "ended", result="stopped", worktree=str(self.main / ".claude" / "worktrees" / "r-stopped"))
         self.add_run("r-merged", "nope", "ended", result="merged")
         self.add_run("r-failed", "G1", "ended", result="failed", worktree=None)
         self.add_run("r-cancelled", "G2", "ended", result="cancelled", worktree=None)
@@ -101,8 +101,8 @@ class TargetTests(BuildSandbox):
 
     def test_busy_worktree_without_run(self) -> None:
         units = self.resolve("G1")
-        git(self.repo, "worktree", "add", "-q", "-b", "fix/55-first-slice", str(self.root / "wt"))
+        tree = self.main / ".claude" / "worktrees" / "r-own"
+        git(self.repo, "worktree", "add", "-q", "-b", "fix/55-first-slice", str(tree))
         self.assertEqual(targets.busy(self.main, self.common, units), {"error": "busy", "target": "G1", "run": None})
-        runs.create(self.common, "r-own", {"target": "G1", "state": "ended", "result": "merged",
-                                           "worktree": str(self.root / "wt")})
+        runs.create(self.common, "r-own", record(target="G1", state="ended", result="merged", worktree=str(tree)))
         self.assertIsNone(targets.busy(self.main, self.common, units))

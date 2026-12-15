@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401
-from build_fixtures import HANG_SECONDS, BuildSandbox
+from build_fixtures import HANG_SECONDS, BuildSandbox, record
 from build_run import child, control, prepare, runs, supervise, targets
 from test_devloop import run_cli
 
@@ -71,9 +71,7 @@ class ControlTests(BuildSandbox):
         return run
 
     def synthetic(self, run: str, **fields: object) -> str:
-        data = {"state": "ended", "harness": "claude", "target": "G1", "jobs": 3, "effort": "medium", "model": None,
-                "account": "default", "worktree": None, "session": "s-0", **fields}
-        runs.create(self.common, run, data)
+        runs.create(self.common, run, record(**{"state": "ended", "effort": "medium", "account": "default", "session": "s-0", **fields}))
         return run
 
     def leader(self, run: str) -> subprocess.Popen:
@@ -84,8 +82,8 @@ class ControlTests(BuildSandbox):
         return proc
 
     def worktree_dir(self, name: str) -> str:
-        path = self.root / name
-        path.mkdir()
+        path = self.main / ".claude" / "worktrees" / name
+        path.mkdir(parents=True)
         return str(path)
 
     def test_nudge_resumes_the_same_session_slow(self) -> None:
@@ -178,9 +176,9 @@ class ControlTests(BuildSandbox):
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
         self.synthetic("r-running", state="running", supervisor_pid=other.pid)
-        self.synthetic("r-nowt", worktree=str(self.root / "gone"))
-        self.synthetic("r-setup", worktree=self.worktree_dir("wt"))
-        self.synthetic("r-alive", worktree=self.worktree_dir("wt2"), supervisor_pid=self.leader("r-alive").pid)
+        self.synthetic("r-nowt", worktree=str(self.main / ".claude" / "worktrees" / "r-nowt"))
+        self.synthetic("r-setup", worktree=self.worktree_dir("r-setup"))
+        self.synthetic("r-alive", worktree=self.worktree_dir("r-alive"), supervisor_pid=self.leader("r-alive").pid)
         for run, args, env, error in (
             ("r-running", [], self.env, "not-ended"),
             ("r-alive", [], self.env, "not-ended"),
@@ -190,6 +188,12 @@ class ControlTests(BuildSandbox):
             with self.subTest(error):
                 code, out = self.build("resume", run, *args, env=env)
                 self.assertEqual((code, out["error"]), (1, error))
+
+    def test_resume_of_a_bad_record_is_unknown_and_starts_nothing(self) -> None:
+        run = self.synthetic("bad-run", harness="bash")
+        code, out = self.build("resume", run)
+        self.assertEqual((code, out), (1, {"error": "unknown-run", "run": run}))
+        self.assertEqual(self.invocations(), [])
 
     def test_stop_cancels_and_checks_the_leader(self) -> None:
         self.plan({"sleep": 30})
@@ -250,7 +254,7 @@ class ControlTests(BuildSandbox):
             return control.cmd_resume(args), out.getvalue()
 
     def test_resume_failure_restores_the_run(self) -> None:
-        self.synthetic("e-run", worktree=self.worktree_dir("wt3"))
+        self.synthetic("e-run", worktree=self.worktree_dir("e-run"))
         before = self.run_json("e-run")
         code, out = self.resume_in_process("e-run", mock.patch.object(control.child, "child_env", side_effect=ValueError("boom")))
         self.assertEqual(code, 1)
@@ -258,7 +262,7 @@ class ControlTests(BuildSandbox):
         self.assertEqual(self.run_json("e-run"), before)
 
     def test_resume_removes_a_stale_nudge(self) -> None:
-        self.synthetic("n-stale", worktree=self.worktree_dir("wt4"))
+        self.synthetic("n-stale", worktree=self.worktree_dir("n-stale"))
         (self.run_folder("n-stale") / "nudge.json").write_text('{"message": "old"}')
         done = subprocess.Popen(["true"], stdin=subprocess.DEVNULL)
         done.wait()

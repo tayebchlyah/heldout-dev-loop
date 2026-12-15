@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import support  # noqa: F401
-from build_fixtures import HANG_SECONDS, BuildSandbox
+from build_fixtures import HANG_SECONDS, BuildSandbox, record
 from build_run import events, runs, view
 from test_devloop import DEVLOOP, put
 
@@ -40,8 +40,7 @@ class ViewTests(BuildSandbox):
         live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL)
         self.addCleanup(live.wait)
         self.addCleanup(live.kill)
-        data = {"state": "running", "target": "G1", "harness": "claude", "stall": 20, "supervisor_pid": live.pid, **fields}
-        return runs.create(self.repo / ".git", run, data)
+        return runs.create(self.repo / ".git", run, record(**{"state": "running", "supervisor_pid": live.pid, **fields}))
 
     def spawn_watch(self, *args: str) -> tuple[subprocess.Popen, "queue.Queue[str]"]:
         proc = subprocess.Popen([sys.executable, str(DEVLOOP), "build", "watch", *args, "--repo", str(self.repo)],
@@ -64,7 +63,9 @@ class ViewTests(BuildSandbox):
         self.assertIsInstance(run["stage"], (int, str))
 
     def test_stalled_and_reset_by_logs(self) -> None:
-        folder = self.fake_run("stall-run", stall=0.005, child_started=runs.now_iso(), worktree=str(self.repo))
+        tree = self.repo / ".claude" / "worktrees" / "stall-run"
+        tree.mkdir(parents=True)
+        folder = self.fake_run("stall-run", stall=0.005, child_started=runs.now_iso(), worktree=str(tree))
         _, lines = self.spawn_watch("--run", "stall-run")
         seen = [json.loads(lines.get(timeout=HANG_SECONDS))]
         self.assertEqual(seen[0]["event"], "started")
@@ -147,10 +148,18 @@ class ViewTests(BuildSandbox):
         self.assertEqual((code, out["error"]), (1, "unknown-run"))
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
-        runs.create(self.repo / ".git", "lost-run", {"state": "running", "supervisor_pid": dead.pid, "target": "G9",
-                                                     "harness": "claude", "stall": 20})
+        runs.create(self.repo / ".git", "lost-run", record(state="running", supervisor_pid=dead.pid, target="G9"))
         run = self.status("--run", "lost-run")["runs"][0]
         self.assertEqual((run["state"], run["result"], run["report"]), ("ended", "failed", f"supervisor {dead.pid} gone"))
+
+    def test_status_all_hides_each_bad_record(self) -> None:
+        for run, fields in (("h", {"harness": "bash"}), ("k", {"kind": "other"}), ("s", {"session": "--dangerous"}),
+                            ("w", {"worktree": str(self.repo)})):
+            runs.create(self.repo / ".git", run, record(**fields))
+        folder = runs.root(self.repo / ".git") / "n"
+        folder.mkdir()
+        (folder / "run.json").write_text(json.dumps({**record(), "run": "other"}))
+        self.assertEqual(self.status("--all")["runs"], [])
 
     def test_run_id_with_path_parts_exits_2(self) -> None:
         for args in (["log", "../x"], ["status", "--run", "a/b"], ["watch", "--run", "."]):

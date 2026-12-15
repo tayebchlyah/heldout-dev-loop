@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401
-from build_fixtures import HANG_SECONDS, BuildSandbox
+from build_fixtures import HANG_SECONDS, BuildSandbox, record
 from build_run import child, prepare, queue, runs, supervise, targets
 from test_devloop import git
 
@@ -202,7 +202,7 @@ class SuperviseTests(BuildSandbox):
     def test_a_supervisor_error_ends_the_run_failed_and_promotes_the_queue(self) -> None:
         run = self.prepared("G1", no_issue=True)
         (self.run_folder(run) / "nudge.json").write_text("not json")
-        runs.create(self.common, "queued-b", {"state": "queued", "jobs": 3, "depends_on": [], "worktree": None})
+        runs.create(self.common, "queued-b", record())
         sleeper = [sys.executable, "-c", "import time; time.sleep(5)", "build", "_supervise", "queued-b"]
         with mock.patch.object(queue, "supervisor_argv", lambda main, name: sleeper):
             self.assertEqual(self.supervise_here(run), 0)
@@ -307,7 +307,7 @@ class SuperviseTests(BuildSandbox):
                 self.assertEqual(proc.returncode, expected)
 
     def test_a_child_start_removes_the_last_message_file_of_the_one_before(self) -> None:
-        folder = runs.create(self.common, "y", {"state": "running", "worktree": None})
+        folder = runs.create(self.common, "y", record(state="running"))
         (folder / "last.md").write_text("A")
         sup = supervise._Supervisor(self.main, self.common, "y")
         proc, reader, stop = sup.start_child([sys.executable, "-c", "pass"], self.root, [None])
