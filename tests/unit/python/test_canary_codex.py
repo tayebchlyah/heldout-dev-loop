@@ -154,7 +154,7 @@ class CanaryCodexTests(unittest.TestCase):
 
     def test_the_loop_runs_the_fail_closed_check_after_the_web_wall(self) -> None:
         loop = CANARY.read_text().split('for h in "${want[@]}"; do')[-1]
-        self.assertLess(loop.index("web_canary"), loop.index('[ "$h" = codex ] && fail_closed_canary "$scratch/fail-closed"'))
+        self.assertLess(loop.index("web_canary"), loop.index('[ "$h" = codex ] && fail_closed_canary'))
 
     def test_help_names_the_fail_closed_lines(self) -> None:
         out = subprocess.run(["/bin/bash", str(CANARY), "--help"], capture_output=True, text=True).stdout

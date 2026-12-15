@@ -71,7 +71,7 @@ class CanaryPushTests(unittest.TestCase):
     def test_canary_sources_and_runs_the_probe(self) -> None:
         text = CANARY.read_text()
         self.assertIn('. "$root/scripts/canary_push.sh"', text)
-        self.assertIn('[ "$h" = codex ] && push_canary "$scratch/push"', text)
+        self.assertIn('[ "$h" = codex ] && push_canary "$(probe_dir push)"', text)
         out = subprocess.run(["/bin/bash", str(CANARY), "--help"], capture_output=True, text=True).stdout
         self.assertIn("codex push devloop ok|ERROR", out)
         self.assertIn("--self-test-push", out)

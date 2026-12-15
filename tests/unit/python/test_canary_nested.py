@@ -110,7 +110,7 @@ class CanaryNestedTest(unittest.TestCase):
 
     def test_each_harness_runs_the_nested_canary(self):
         text = (ROOT / "scripts/canary.sh").read_text()
-        self.assertIn('nested_canary "$h" "$scratch/nested-$h"', text)
+        self.assertIn('nested_canary "$h" "$(probe_dir "nested-$h")"', text)
         self.assertIn("context: fork", text)
         self.assertIn("make no other call", text)
         body = text.split("nested_canary() {", 1)[1].split("\n}\n", 1)[0]

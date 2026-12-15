@@ -23,6 +23,7 @@ One file per subject. A new test file adds its line here.
 - `test_frontmatter_walls.py`: the settings twin of each agent frontmatter wall.
 - `test_canary_nested.py`: `scripts/canary.sh` nested route verdict and run, the #273 upgrade note.
 - `test_canary_codex.py`: `scripts/canary.sh` Codex runs: the approval policy, the fail-closed check and its stub run, the verdict split (#401), the scratch trust and user config preflight (#416); the sourced `scripts/canary_codex.sh`.
+- `test_canary_scratch.py`: `scripts/canary.sh` scratch folders: a new folder per probe, `init_repo` refuses an existing one, host commands from the source kit (#439).
 - `test_canary_push.py`: `scripts/canary.sh` Codex push probe: its `build-driver` grants, its stub run and verdict, the approval policy (#412).
 - `test_board_robust.py`, `test_notes_migrate.py`, `test_notes_migrate_apply.py`: board robustness; `notes-migrate`.
 - `test_board_shipped.py`: board shipped notes kept, `board.shipped_kept`.
