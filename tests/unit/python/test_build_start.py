@@ -140,6 +140,7 @@ class StartTests(BuildSandbox):
         self.assertFalse(temp.exists())
         self.assertNotIn("tmp", os.listdir(self.run_folder(run)))
         self.assertGreaterEqual(int(child_env["DEVLOOP_TEST_JOBS"]), 2)
+        self.assertEqual(child_env["DEVLOOP_BUILD_CHILD"], "1")
         leaked = [k for k in child_env if k in STRIP or k.startswith(("CLAUDE_CODE_MESSAGING_", "CODEX_COMPANION_"))]
         self.assertEqual(leaked, [])
         self.assertEqual(self.run_json(run)["account"], "/acc/a")

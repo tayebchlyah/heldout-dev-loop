@@ -180,7 +180,7 @@ has "${G}reset +--hard" && deny "Blocked: git reset --hard discards work. Use gi
 # A release tag push and gh release create also carry the release-check verdict (D14),
 # $2: "; release-check: ..." or empty. A subagent is denied without running the check.
 AGENT_ID=$(printf '%s' "$IN" | jq -r '.agent_id // empty')
-ask() { [ -n "$AGENT_ID" ] && deny "Global rule: $1 needs explicit permission, and a subagent cannot ask for it. Push from the main session."; jq -cn --arg r "Global rule: $1 needs explicit permission each time$2." '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'; exit 0; }
+ask() { [ -n "$AGENT_ID" ] && deny "Global rule: $1 needs explicit permission, and a subagent cannot ask for it. Push from the main session."; [ "${DEVLOOP_BUILD_CHILD:-}" = 1 ] && deny "Global rule: $1 needs explicit permission, and a build child (DEVLOOP_BUILD_CHILD=1) cannot ask for it. Stop and report it."; jq -cn --arg r "Global rule: $1 needs explicit permission each time$2." '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'; exit 0; }
 # #412: a subagent is denied devloop.py push --lease as a raw lease push, in any wrapper.
 if [ -n "$AGENT_ID" ]; then case $(printf '%s' "$CMD" | tr -d '\\\\"'"'"'') in *--l*|*push*|*devloop*) printf '%s' "$CMD" | python3 -I -c 'import os, shlex, sys
 PUNCT = ";&|()<>" + chr(96)

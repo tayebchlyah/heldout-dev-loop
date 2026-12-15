@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 
 from support import GuardRepo
@@ -56,6 +57,17 @@ class DevloopPushHookTests(GuardRepo, unittest.TestCase):
 
     def test_a_git_log_grep_of_the_command_passes_for_a_subagent(self) -> None:
         self.assert_decision('git log --oneline --grep "devloop.py push --lease"', "allow", agent_id="a1")
+
+    def test_a_build_child_ask_is_a_deny_and_a_main_session_ask_stays(self) -> None:
+        env = {**os.environ, "DEVLOOP_BUILD_CHILD": "1"}
+        decision, reason, _ = self.guard("claude", "git push origin main", env=env)
+        self.assertEqual(decision, "deny")
+        self.assertIn("build child", reason)
+        self.assertIn("Global rule: a push to main or master", reason)
+        decision, _, _ = self.guard("claude", "git push origin main")
+        self.assertEqual(decision, "ask")
+        decision, reason, _ = self.guard("claude", "git push origin main", env=env, agent_id="a1")
+        self.assertIn("a subagent cannot ask", reason)
 
     def test_the_main_session_lease_push_passes(self) -> None:
         self.assert_decision(f"{KIT} push --lease", "allow")

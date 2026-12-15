@@ -16,6 +16,10 @@ RUN = Path("/c/.git/dev-loop-host/builds/r1")
 
 
 class ChildTests(unittest.TestCase):
+    def test_child_env_marks_the_build_child(self) -> None:
+        self.assertEqual(child.child_env({"PATH": "/bin"}, RUN, 3)["DEVLOOP_BUILD_CHILD"], "1")
+        self.assertNotIn("DEVLOOP_BUILD_CHILD", child.STRIP)
+
     def test_child_env_strips_session_variables_and_keeps_accounts(self) -> None:
         env = {name: "x" for name in child.STRIP}
         env.update({"CLAUDE_CODE_MESSAGING_X": "1", "CODEX_COMPANION_Y": "1", "CLAUDE_CONFIG_DIR": "/a", "CODEX_HOME": "/b", "PATH": "/bin", "ANTHROPIC_API_KEY": "k"})
