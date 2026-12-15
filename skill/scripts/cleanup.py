@@ -50,9 +50,28 @@ def dirty(cwd: str, *options: str) -> bool:
     return result.returncode != 0 or bool(result.stdout.strip())
 
 
-def paused(path: str) -> bool:
-    result = run(path, "rev-parse", "--absolute-git-dir")
-    return result.returncode == 0 and (Path(result.stdout.strip()) / "dev-loop" / "pause.json").exists()
+def _pointer(file: Path, prefix: str = "") -> Path | None:
+    try:
+        text = file.read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if file.is_symlink() or not text.startswith(prefix):
+        return None
+    return (file.parent / text[len(prefix):].strip()).resolve()
+
+
+def own_git_dir(main: str, path: str) -> Path | None:
+    common = Path(run(main, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()).resolve()
+    git_dir = _pointer(Path(path) / ".git", "gitdir:")
+    if git_dir is None or git_dir.parent != common / "worktrees":
+        return None
+    if _pointer(git_dir / "gitdir") != Path(path).resolve() / ".git" or _pointer(git_dir / "commondir") != common:
+        return None
+    return git_dir
+
+
+def paused(git_dir: Path) -> bool:
+    return (git_dir / "dev-loop" / "pause.json").exists()
 
 
 def worktree_part(main: str, entry: dict[str, str] | None, is_main: bool, is_merged: bool) -> tuple[str, str | None]:
@@ -65,9 +84,14 @@ def worktree_part(main: str, entry: dict[str, str] | None, is_main: bool, is_mer
         return "skipped", "in-use"
     if not is_merged:
         return "skipped", "not-merged"
+    if not Path(path).is_dir():
+        return "skipped", "dirty"
+    git_dir = own_git_dir(main, path)
+    if git_dir is None:
+        return "skipped", "bad-layout"
     if dirty(path):
         return "skipped", "dirty"
-    if paused(path):
+    if paused(git_dir):
         return "skipped", "paused"
     result = run(main, "worktree", "remove", path)
     if result.returncode != 0:

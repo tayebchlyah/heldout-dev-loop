@@ -145,6 +145,46 @@ class CleanupTests(Sandbox):
                              ["worktree: main-checkout", "branch: worktree-kept", "main: not-on-main"])
             self.assertTrue(self.has_ref("refs/heads/feat/x"))
 
+    def test_a_redirected_worktree_is_skipped_and_no_git_runs_there(self) -> None:
+        marker = self.root / "marker"
+        hook = self.root / "clean.sh"
+        put(hook, f"#!/bin/sh\ntouch {marker}\ncat\n")
+        hook.chmod(0o755)
+        common = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+
+        def arm(path: Path, config: Path) -> None:
+            git(self.root, "--git-dir", str(config), "config", "filter.x.clean", str(hook))
+            put(path / ".gitattributes", "* filter=x\n")
+            os.utime(path / "GLOSSARY.md", (1, 1))
+
+        def gitdir(path: Path) -> None:
+            git(path, "init", "-q", "evil")
+            put(path / ".git", f"gitdir: {path / 'evil' / '.git'}\n")
+            git(path, "add", "GLOSSARY.md")
+            arm(path, path / "evil" / ".git")
+
+        def commondir(path: Path) -> None:
+            git(path, "init", "-q", "evil")
+            put(common / "worktrees" / path.name / "commondir", f"{path / 'evil' / '.git'}\n")
+            arm(path, path / "evil" / ".git")
+
+        def sibling(path: Path) -> None:
+            other = self.worktree(f"feat/other-{path.name}")
+            put(path / ".git", f"gitdir: {common / 'worktrees' / other.name}\n")
+
+        for name, setup in (("gitdir", gitdir), ("commondir", commondir), ("sibling", sibling)):
+            with self.subTest(redirect=name):
+                branch = f"feat/redirect-{name}"
+                path = self.merged(branch)
+                setup(path)
+                marker.unlink(missing_ok=True)
+                code, payload = self.cleanup(branch)
+                self.assertFalse(marker.exists(), "git ran in the redirected worktree")
+                self.assertEqual(code, 1, payload)
+                self.assertEqual(payload["worktree"], "skipped", payload)
+                self.assertEqual(payload["reasons"][:2], ["worktree: bad-layout", "branch: worktree-kept"])
+                self.assertTrue(path.exists())
+
     def test_branch_without_worktree(self) -> None:
         git(self.repo, "branch", "feat/merged")
         code, payload = self.cleanup("feat/merged")
