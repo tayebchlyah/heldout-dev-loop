@@ -297,8 +297,8 @@ def check_archive(tar: tarfile.TarFile) -> None:
 def kit_build(repo: Path, commit: str, script: str, *args: str) -> object:
     """The JSON that the node `script` prints, run on `commit`'s own kit source with the source folder, the
     `harnesses` and `args`; None when the tree at `commit` is not the kit source, its `dev-loop.json` has no
-    `harnesses`, or `git` or `node` fails. The source is extracted under `<git common dir>/dev-loop/`, which the Codex
-    sandboxes keep read-only, so no confined process swaps it before node imports it (#199); a caller denied a write
+    `harnesses`, or `git` or `node` fails. The source is extracted under `<git common dir>/dev-loop-host/`, which no
+    child grant covers, so no confined process swaps it before node imports it (#199, #437); a caller denied a write
     there, a confined one, uses the temp root, and any other error there gives None."""
     config = read_config(repo, commit)
     harnesses = config.get("harnesses") if config else None
@@ -311,7 +311,7 @@ def kit_build(repo: Path, commit: str, script: str, *args: str) -> object:
         return None
     if not named or any(run_git(repo, "cat-file", "-e", f"{commit}:lib/{f}").returncode != 0 for f in ("kit.mjs", "manifest.mjs")):
         return None
-    private = Path(run_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()) / "dev-loop"
+    private = Path(run_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()) / "dev-loop-host"
     try:
         private.mkdir(mode=0o700, exist_ok=True)
         tmp = tempfile.mkdtemp(prefix="kit-reference-", dir=private)
