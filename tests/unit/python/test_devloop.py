@@ -231,6 +231,26 @@ class GitPinTests(Sandbox):
                 "GIT_CONFIG_COUNT": "4", **ENV_PINS}
         self.assertEqual({k: seen.get(k) for k in want}, want)
 
+    def test_a_worktree_config_filter_driver_does_not_run_on_the_host(self) -> None:
+        env = without_git_config(self.env)
+        marker, script = self.root / "filter.marker", self.root / "filter.sh"
+        put(script, f"#!/bin/sh\ntouch '{marker}'\ncat\n")
+        script.chmod(0o755)
+        git(self.repo, "config", "extensions.worktreeConfig", "true")
+        wt = self.root / "wt"
+        git(self.repo, "worktree", "add", "-q", "-b", "wt", str(wt))
+        self.commit(wt, "f.txt", "aaaa\n")
+        git(wt, "config", "--worktree", "filter.x.clean", str(script))
+        put(wt / ".gitattributes", "* filter=x\n")
+        put(wt / "f.txt", "bbbb\n")
+        os.utime(wt / "f.txt", (1_000_000_000, 1_000_000_000))
+        subprocess.run(["git", "status", "--porcelain"], cwd=wt, env=env, capture_output=True, check=True)
+        self.assertTrue(marker.exists(), "the filter must run on a plain status")
+        marker.unlink()
+        os.utime(wt / "f.txt", (1_000_000_000, 1_000_000_000))
+        code, out = run_cli("logged", "--name", "st", "--", "git", "status", "--porcelain", cwd=wt, env=env)
+        self.assertEqual((code, marker.exists()), (0, False), out)
+
 
 class WorktreeRedirectTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -259,15 +279,27 @@ class WorktreeRedirectTests(unittest.TestCase):
         git_in(self.repo, "worktree", "add", "-q", "-b", "solo", str(solo))
         shutil.copytree(self.repo / ".git", self.root / "solo.git", symlinks=True)
         (solo / ".git").write_text(f"gitdir: {self.root}/solo.git\n")
+        feed = self.root / "feed"
+        git_in(self.repo, "worktree", "add", "-q", "-b", "feed", str(feed))
+        fake = self.root / "fake\frepo"
+        fake.mkdir()
+        git_in(fake, "init", "-q")
+        (self.repo / ".git" / "worktrees" / "feed" / "commondir").write_text(f"{fake}/.git\n")
+        shim = self.root / "shim"
+        shim.mkdir()
+        put(shim / "git", "#!/bin/sh\nprintf 'a\\nb\\nc\\nd\\n'\n")
+        (shim / "git").chmod(0o755)
         plain = self.root / "plain"
         plain.mkdir()
-        own = {"DEVLOOP_EXPECT_COMMON": str(self.repo / ".git")}
+        own ={"DEVLOOP_EXPECT_COMMON": str(self.repo / ".git")}
         foreign = {"DEVLOOP_EXPECT_COMMON": str(self.other / ".git")}
         rows = [
             ("main checkout", self.repo, {}, None),
             ("normal worktree", self.side, {}, None),
             ("normal worktree through a symlink", link, {}, None),
             ("redirected commondir", wt, {}, self.refusal(wt, self.repo / ".git" / "worktrees" / "wt", copy)),
+            ("form feed in commondir", feed, {},
+             self.refusal(feed, self.repo / ".git" / "worktrees" / "feed", fake / ".git")),
             ("git dir inside the worktree", inner, {},
              self.refusal(inner, inner / ".fake" / "worktrees" / "inner", inner / ".fake")),
             ("expect other common, main", self.repo, foreign,
@@ -284,6 +316,11 @@ class WorktreeRedirectTests(unittest.TestCase):
         for name, path, env, want in rows:
             with self.subTest(name):
                 self.assertEqual(dl.worktree_redirect(path, env), want)
+        with self.subTest("unexpected output shape"), mock.patch.dict(os.environ, {"PATH": f"{shim}:{os.environ['PATH']}"}):
+            self.assertEqual(
+                dl.worktree_redirect(self.repo, {}),
+                {"error": "worktree-redirect", "repo": os.path.realpath(self.repo), "git_dir": "a", "common": "b\nc\nd"},
+            )
 
     def test_a_redirected_worktree_runs_no_command(self) -> None:
         wt, copy = redirected_worktree(self.repo, self.root)
