@@ -1,12 +1,13 @@
 """Fixtures of the `build` tests: a fake `claude` and `codex` harness, a stub `gh`, a stub `check_setup.py` and `BuildSandbox`.
 
-Public API: `BuildSandbox` (`spec`, `plan`, `build`, `run_json`, `run_folder`, `wait_ended`, `invocations`, `gh_calls`, `fail_gh`,
+Public API: `BuildSandbox` (`spec`, `plan`, `build`, `run_json`, `run_folder`, `temp_folder`, `wait_ended`, `invocations`, `gh_calls`, `fail_gh`,
 `fail_issue_once`), `record`.
 """
 
 from __future__ import annotations
 
 import atexit
+import hashlib
 import json
 import os
 import shutil
@@ -41,13 +42,13 @@ while True:
         break
     except FileExistsError:
         n += 1
-T = os.environ.get("TMPDIR")
-tmp_ok = bool(T) and os.path.isdir(T)
+temp = os.environ.get("TMPDIR")
+tmp_ok = bool(temp) and os.path.isdir(temp)
 record = dict(
     name=name, argv=args, cwd=os.getcwd(), env=dict(os.environ), stdin=stdin, pid=os.getpid(),
-    tmp_mode=oct(os.stat(T).st_mode & 0o777) if tmp_ok else None,
-    tmp_git=subprocess.run(["git", "-C", T, "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode if tmp_ok else None,
-    tmp_entries=sorted(os.listdir(T)) if tmp_ok else None,
+    tmp_mode=oct(os.stat(temp).st_mode & 0o777) if tmp_ok else None,
+    tmp_git=subprocess.run(["git", "-C", temp, "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode if tmp_ok else None,
+    tmp_entries=sorted(os.listdir(temp)) if tmp_ok else None,
 )
 os.write(fd, json.dumps(record).encode())
 os.close(fd)
@@ -62,7 +63,7 @@ session = step.get("session", "s-%d" % n)
 last = step.get("last", "done")
 claude = name == "claude"
 if step.get("touch_tmp"):
-    with open(os.path.join(T, "mark"), "w") as handle:
+    with open(os.path.join(temp, "mark"), "w") as handle:
         handle.write("x")
 
 
@@ -284,6 +285,10 @@ class BuildSandbox(Sandbox):
 
     def run_folder(self, run: str) -> Path:
         return self.repo / ".git" / "dev-loop-host" / "builds" / run
+
+    def temp_folder(self, run: str) -> Path:
+        key = hashlib.sha256(str((self.repo / ".git").resolve()).encode()).hexdigest()[:8]
+        return Path(self.env["TMPDIR"]) / f"devloop-build-{key}-{run}"
 
     def run_json(self, run: str) -> dict:
         return json.loads((self.run_folder(run) / "run.json").read_text())
