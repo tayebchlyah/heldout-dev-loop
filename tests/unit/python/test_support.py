@@ -56,6 +56,14 @@ class BuildChildMarkTests(unittest.TestCase):
         self.assertEqual(done.stdout.strip(), "False", done.stderr)
 
 
+class DevloopPinTests(unittest.TestCase):
+    def test_support_drops_every_pin_devloop_gives_its_children(self) -> None:
+        names = ("GIT_NO_REPLACE_OBJECTS", "GIT_OPTIONAL_LOCKS", "GIT_NO_LAZY_FETCH", "DEVLOOP_FILTER_PINS")
+        done = subprocess.run([sys.executable, "-c", f"import os, support; print([n for n in {names!r} if n in os.environ])"],
+                              cwd=HERE, env={**os.environ, **{n: "1" for n in names}}, capture_output=True, text=True)
+        self.assertEqual(done.stdout.strip(), "[]", done.stderr)
+
+
 class SandboxTemplateTests(unittest.TestCase):
     def test_a_copy_matches_a_fresh_build_and_leaves_the_template_alone(self) -> None:
         import support

@@ -27,8 +27,9 @@ if not any(
         f"GIT_CONFIG_VALUE_{_GIT_CONFIG_COUNT}": "false",
         "GIT_CONFIG_COUNT": str(_GIT_CONFIG_COUNT + 1),
     })
-# Codex hook vars (#227), the build child mark (#437), the git pins devloop.py gives its children (#438): no test sees them.
-for _name in ("KIT_ROOT", "KIT_MAIN", "DEVLOOP_BUILD_CHILD", "GIT_NO_REPLACE_OBJECTS", "GIT_OPTIONAL_LOCKS", "GIT_NO_LAZY_FETCH"):
+# Cleared: the Codex hook vars (#227), the build child mark (#437), the git env pins and the filter pin record devloop.py gives its children (#438).
+for _name in ("KIT_ROOT", "KIT_MAIN", "DEVLOOP_BUILD_CHILD", "GIT_NO_REPLACE_OBJECTS", "GIT_OPTIONAL_LOCKS", "GIT_NO_LAZY_FETCH",
+              "DEVLOOP_FILTER_PINS"):
     os.environ.pop(_name, None)
 
 ROOT = Path(__file__).resolve().parents[3]
