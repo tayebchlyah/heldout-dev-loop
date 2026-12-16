@@ -87,9 +87,11 @@ class CaseFloorTests(RepoCase):
     def test_subtests_count_as_their_test(self) -> None:
         repo = self.make_repo({"acceptance": "./run.sh"})
         fail = '<failure message="x"/>'
-        red = [("t", "test_a", ""), ("t", "test_a (i=1)", fail), ("t", "test_a (i=2)", fail), ("o", "other", "")]
+        red = [("t", "test_a", ""), ("t", "test_a (i=1)", fail), ("t", "test_a (i=2)", fail),
+               ("t", "test_a [five passing]", fail), ("t", "test_a [m] (i=3)", fail), ("t", "test_a (&lt;subtest&gt;)", fail),
+               ("o", "other", "")]
         code, out = self.acceptance(repo, red, 1)
-        self.assertEqual((code, out["cases"], out["tests"], out["failing"]), (1, 4, 2, 2))
+        self.assertEqual((code, out["cases"], out["tests"], out["failing"]), (1, 7, 2, 5))
         self.assertEqual(json.loads(self.record(repo).read_text())["runs"][-1]["tests"], 2)
         code, out = self.acceptance(repo, [("t", "test_a", ""), ("o", "other", "")], 0)
         self.assertEqual((code, out["cases"], out["tests"], out["floor"], out["short"], out["guard"]["verdict"]),
