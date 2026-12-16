@@ -1,5 +1,6 @@
 name = "planner"
 description = "Writes the Stage 4 plan of an approved spec with superpowers:writing-plans. Use once per feature, after the acceptance commit."
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = """
 Invoke `superpowers:writing-plans` for the spec path the parent gives you.

@@ -15,6 +15,13 @@ import devloop
 from devloop import emit, find_plan, frontmatter, git, specs
 from notes_path import NotesPathError, TrackedLocalFile, resolve
 
+GLOSSARIES = ("GLOSSARY.md", "GLOSSARY-MAP.md", "CONTEXT.md", "CONTEXT-MAP.md")
+
+
+def has_glossary(top: Path) -> bool:
+    """True when a glossary or a glossary map is a file at the repo root `top`."""
+    return any((top / name).is_file() for name in GLOSSARIES)
+
 
 def git_dir_of(worktree: Path) -> str | None:
     """The git dir of a worktree top level, read from its `.git` (a folder, or a `gitdir:` file in a linked worktree),
@@ -42,19 +49,70 @@ def rebasing(worktree: Path) -> str | None:
     return None
 
 
+def branch_pattern(repo: Path, slug: str) -> re.Pattern[str]:
+    """The last branch segment of feature `slug`, case ignored, as `feature_slug` maps it back: the slug; with a spec
+    `issue:` `<issue>-<slug>` (an all-digit issue with any leading zeros); with a spec and no issue `<n>-<slug>` for
+    any number n, unless a local branch ends in `/<slug>`. A `<n>-<slug>` that is a spec slug never matches."""
+    try:
+        found = specs(resolve(repo, os.environ, Path.home()))
+    except NotesPathError:
+        found = []
+    matches = [path for name, path in found if name == slug]
+    issue = frontmatter(matches[-1]).get("issue", "").lstrip("#") if matches else None
+    taken = "|".join(re.escape(name) for name, _ in found)
+    tail = re.escape(slug)
+    names = [tail]
+    if issue:
+        number = rf"0*{int(issue)}" if issue.isdecimal() else re.escape(issue)
+        names.append(rf"(?!(?:{taken})$){number}-{tail}")
+    elif issue == "":
+        local = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads") or ""
+        if not any(branch.lower().endswith(f"/{slug}") for branch in local.splitlines()):
+            names.append(rf"(?!(?:{taken})$)\d+-{tail}")
+    return re.compile(rf"/(?:{'|'.join(names)})$", re.IGNORECASE)
+
+
+def names_branch(branch: str, names: re.Pattern[str]) -> bool:
+    return names.search(branch) is not None
+
+
+def feature_slug(repo: Path, segment: str) -> str:
+    """The feature of a branch's last segment: `<rest>` for `<n>-<rest>` when a spec of `<rest>` has issue `n` (as a
+    number) or no issue, and no spec has the slug `<segment>`, else the segment. Case is ignored."""
+    segment = segment.lower()
+    match = re.match(r"(\d+)-(.+)$", segment)
+    if match is None:
+        return segment
+    try:
+        notes = resolve(repo, os.environ, Path.home())
+    except NotesPathError:
+        return segment
+    found = specs(notes)
+    if any(name == segment for name, _ in found):
+        return segment
+    matches = [path for name, path in found if name == match[2]]
+    if not matches:
+        return segment
+    issue = frontmatter(matches[-1]).get("issue", "").lstrip("#")
+    return match[2] if not issue or (issue.isdigit() and int(issue) == int(match[1])) else segment
+
+
 def feature_checkout(repo: Path, slug: str) -> tuple[Path | None, str | None]:
-    """The worktree and the branch `<prefix>/<slug>`. A branch with no worktree gives (None, branch).
-    A worktree mid-rebase is detached: its branch comes from the rebase state. Branch case is ignored."""
+    """The worktree and the branch `<prefix>/<slug>`, or `<prefix>/<n>-<slug>` when the spec `issue:` is n (leading
+    zeros ignored) or empty, the empty case only with no local `<prefix>/<slug>` and no spec `<n>-<slug>` (`branch_pattern`).
+    A branch with no worktree gives (None, branch). A worktree mid-rebase is detached: its branch comes from the
+    rebase state. Branch case is ignored."""
+    names = branch_pattern(repo, slug)
     worktree: Path | None = None
     for line in (git(repo, "worktree", "list", "--porcelain") or "").splitlines():
         if line.startswith("worktree "):
             worktree = Path(line[len("worktree "):])
-        elif line.startswith("branch refs/heads/") and line.lower().endswith(f"/{slug}"):
+        elif line.startswith("branch refs/heads/") and names_branch(line, names):
             return worktree, line[len("branch refs/heads/"):]
-        elif line == "detached" and worktree and (head := rebasing(worktree) or "").lower().endswith(f"/{slug}"):
+        elif line == "detached" and worktree and names_branch(head := rebasing(worktree) or "", names):
             return worktree, head
     for branch in (git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").splitlines():
-        if branch.lower().endswith(f"/{slug}"):
+        if names_branch(branch, names):
             return None, branch
     return None, None
 
@@ -90,8 +148,9 @@ def has_acceptance(worktree: Path, slug: str) -> bool:
 
 def remote_branch(repo: Path, slug: str) -> str | None:
     """`origin/<prefix>/<slug>`, or None."""
+    pattern = branch_pattern(repo, slug)
     remotes = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin") or ""
-    return next((ref for ref in remotes.splitlines() if ref.lower().endswith(f"/{slug}") and ref.count("/") >= 2), None)
+    return next((ref for ref in remotes.splitlines() if names_branch(ref, pattern) and ref.count("/") >= 2), None)
 
 
 def shipped_without_branch(repo: Path, slug: str) -> bool:
@@ -200,16 +259,16 @@ def detect(repo: Path, feature: str | None, notes: Path) -> dict:
     top = git(repo, "rev-parse", "--show-toplevel")
     if top is None or git(repo, "rev-parse", "HEAD") is None:
         return result(0, "git rev-parse HEAD fails", "Stage 0 Bootstrap: git init and a first commit")
-    if not any((Path(top) / name).is_file() for name in ("GLOSSARY.md", "CONTEXT.md")):
-        return result(0, "no glossary: GLOSSARY.md or CONTEXT.md", "Stage 0 Bootstrap: write GLOSSARY.md")
+    if not has_glossary(Path(top)):
+        return result(0, "no glossary: GLOSSARY.md, GLOSSARY-MAP.md or CONTEXT.md", "Stage 0 Bootstrap: write GLOSSARY.md")
     if feature is None:
         branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD")
         if branch and "/" in branch:
-            return detect_feature(repo, branch.rsplit("/", 1)[1], notes)
+            return detect_feature(repo, feature_slug(repo, branch.rsplit("/", 1)[1]), notes)
         head = None if branch else rebasing(repo)
         if head is not None:
             if "/" in head:
-                return detect_feature(repo, head.rsplit("/", 1)[1], notes)
+                return detect_feature(repo, feature_slug(repo, head.rsplit("/", 1)[1]), notes)
             return result("rebase", "rebase in progress", REBASE)
         features = []
         for slug, spec in dict(specs(notes)).items():
@@ -233,14 +292,24 @@ PAUSED_NEXT = "resume from the pause note"
 LEVELS = ("low", "medium", "high", "xhigh", "max")
 
 
-def effort(stage: int | str, linked: bool, env: Mapping[str, str]) -> dict:
-    """The session effort level in effect, and the level the stage wants (a rebase follows its worktree kind)."""
-    level = env.get("CLAUDE_EFFORT")
+def session_role(stage: int | str, linked: bool) -> str | None:
     if stage == "rebase":
-        want = "medium" if linked else "high"
-    else:
-        want = {1: "high", 2: "high", 3: "medium", 4: "medium", 5: "medium", 6: "medium", 7: "medium"}.get(stage)
-    return {"level": level if level in LEVELS else None, "want": want}
+        return "delivery" if linked else "shaping"
+    return {1: "shaping", 2: "shaping", 3: "delivery", 4: "delivery", 5: "delivery", 6: "delivery", 7: "delivery"}.get(stage)
+
+
+def wants(repo: Path, stage: int | str, linked: bool, env: Mapping[str, str]) -> tuple[dict, dict]:
+    import models
+
+    level = env.get("CLAUDE_EFFORT")
+    role = session_role(stage, linked)
+    harness = models.session_harness(env)
+    try:
+        roles = models.resolve(repo, harness)
+    except models.BadConfig:
+        roles = models.kit(harness)
+    entry = roles[role] if role else {"model": None, "effort": None}
+    return {"level": level if level in LEVELS else None, "want": entry["effort"]}, {"want": entry["model"]}
 
 
 def is_linked(path: Path | str | None) -> bool:
@@ -277,7 +346,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         return emit({"error": str(exc)}, 1)
     except NotesPathError as exc:
         payload = result(0, "no notes path", str(exc))
-        payload["effort"] = effort(0, False, os.environ)
+        payload["effort"], payload["model"] = wants(repo, 0, False, os.environ)
         return emit(payload, 0)
     out = detect(repo, args.feature, notes)
     # Only `status` deletes a note: `board`, `decide` and `pause` run in the same session and must keep it.
@@ -328,7 +397,7 @@ def cmd_status(args: argparse.Namespace) -> int:
                 remote = None
             if isinstance(remote, str) and store.version_key(remote) > store.version_key(have):
                 out["kit_drift"] = {"worktree": have, "main": remote, "direction": "main-newer"}
-    out["effort"] = effort(out["stage"], is_linked(out["worktree"] or top), os.environ)
+    out["effort"], out["model"] = wants(repo, out["stage"], is_linked(out["worktree"] or top), os.environ)
     if out["stage"] == 1 and out["feature"]:
-        out["effort"]["want"] = None
+        out["effort"]["want"] = out["model"]["want"] = None
     return emit(out, 0)

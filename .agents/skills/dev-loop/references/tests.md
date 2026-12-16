@@ -7,7 +7,7 @@ Read before writing a test.
 3. One table per function. Cases are rows, not new test functions. Table rows call the function in-process, at its seam. A behaviour keeps at most 3 end-to-end rows (CLI or hook): one per distinct wiring, then more on one wiring up to 3 in total; a behaviour with more than 3 wirings keeps one per wiring. A wiring is one entry point (a hook file or a CLI) run by one harness and one caller kind.
 4. No change-detector tests. A test that only mirrors the code fails on every edit and proves nothing.
 5. One golden per output. A rendered or serialised output has one golden file.
-6. Cost markers: `proof` for a test that proves a claim; the slow mark, the word `slow` in the test id (case ignored, a whole word between non-letters: `test_slow_import`, `slow: import`), for a test over the cheap budget. Time ratchet of `gate --summary` (limits `test_time.gate` in `dev-loop.json`): a new test over 2 s without the mark, a new test over 10 s with it, a new or grown test over 30 s, or suite growth over 3%: red. Baseline: a record of a `main` tree, written by a clean full gate in this clone only: a new clone or machine gets `no-baseline` until a Stage 7 gate of a merged branch writes one.
+6. Cost markers: `proof` for a test that proves a claim; the slow mark, the word `slow` in the test id (case ignored, a whole word between non-letters: `test_slow_import`, `slow: import`), for a test over the cheap budget. Time ratchet of `gate --summary` (limits `test_time.gate` in `dev-loop.json`): a new test over 2 s without the mark, a new test over 10 s with it, a new or grown test over 30 s, or suite growth over 3% and over 10 s (leaf tests only): red. Baseline: a record of a `main` tree, written by a clean full gate in this clone only: a new clone or machine gets `no-baseline` until a Stage 7 gate of a merged branch writes one.
 7. A mutation fix test proves the kill: commit it only when a rerun on the listed units (`devloop.py mutation --entry <path> --only <unit> ...`) lists fewer mutants under its unit and no more inconclusive mutants.
 8. A test budget per plan task: the plan states the number of tests. Stay inside it.
 9. Synthetic fixtures for moved acceptance details. A detail moved out of `tests/acceptance` gets a small made-up fixture in its unit test, never a copy of production data.
@@ -26,6 +26,14 @@ Source: Pocock skills v1.3.2 `codebase-design` (`skills/engineering/codebase-des
 13. The interface is the test surface. Callers and tests cross the same seam. A test that must reach past the interface means the module has the wrong shape.
 14. Replace old tests, do not layer new ones. Once tests exist at the deepened interface, delete the old tests on the shallow modules.
 15. One adapter is a hypothetical seam, two adapters are a real one. Add a seam only when something varies across it, typically production and test.
+
+## Time ratchet
+
+A red `ratchet` of `gate --summary` (rule 6) is a red gate: make the test faster, or put `slow` in the id of a test over 2 s. A new slow-marked id makes `merge-check` give `slow-marked`: the PR waits for the user, so the mark is a visible remedy.
+Re-time: `commands.gate_retime` at the main ref runs each red id once more, alone and serially (at most 10 ids), and the lower time counts (`ratchet.retime`). No key: `retime.state` `unmapped`.
+Load noise: a red that is only the ratchet (`exit` 0, `ratchet.reason` `red`) whose red ids change between runs is a stop item at once, never a fix round: the user rules.
+Growth a feature needs (`ratchet.reason` `growth`): a `Test-Time: <reason>` commit trailer waives the growth rule, never a rule per test; log it with `scripts/devloop.py decide --risk`; `merge-check` then gives `test-time-waived` and the PR waits for the user.
+`ratchet.near` (new tests over 75% of their limit) and a non-empty `flaky` (ids red earlier on the same working tree, green now): an Attention item each, never a fix round.
 
 ## Verification budget
 

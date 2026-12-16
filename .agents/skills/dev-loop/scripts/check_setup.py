@@ -23,6 +23,7 @@ from devloop import AUDITS, BOARD, claude_home, codex_home, old_layout  # noqa: 
 import capabilities  # noqa: E402
 import ci  # noqa: E402
 import merge_check  # noqa: E402
+import models_setup  # noqa: E402
 import second_review  # noqa: E402
 import source_dirs  # noqa: E402
 import stacks  # noqa: E402
@@ -43,7 +44,7 @@ PROJECT_SKILL_DENIES = [
 ]
 SAFE_OPS = ("rm", "cp", "mv", "ln")
 COMMAND_KEYS = ("gate", "stack_up", "stack_reset", "acceptance", "acceptance_failed", "compose_project",
-                "release_prepare", "release_check", "release_verify")
+                "release_prepare", "release_check", "release_verify", "gate_retime")
 MERGE_VALUES = ("auto", "human")
 
 
@@ -360,11 +361,13 @@ def check_gate_guard(repo: Path) -> list[str]:
 
 MIN_VERSIONS = {
     "claude": ((2, 1, 295), "Claude Code {found} is older than 2.1.295 (onFailure needs it). Update Claude Code."),
-    "codex": ((0, 166, 0), "codex-cli {found} is older than 0.166.0 (native hook sandbox needs it). Update Codex."),
+    "codex": ((0, 173, 0), "codex-cli {found} is older than 0.173.0 (onFailure needs it). Update Codex."),
     "git": ((2, 45, 0), "git {found} does not honour GIT_NO_LAZY_FETCH (needs 2.45.0, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1 or later on its line). Update git."),
 }
 BACKPORT = {39: 4, 40: 2, 41: 1, 42: 2, 43: 4, 44: 1}
 KIT_GUARDS = (".dev-loop/hooks/claude/git-guard.sh", ".dev-loop/hooks/claude/deny-acceptance-to-subagents.sh")
+CODEX_WALLS = ("git-guard.sh", "acceptance-wall.sh")
+CODEX_KIT_SCRIPT = re.compile(r'/\.dev-loop/hooks/codex/([\w.-]+)"')
 WALLED_AGENTS = ("implementer", "spec-tester")
 
 
@@ -404,6 +407,20 @@ def check_on_failure(repo: Path) -> list[str]:
             command = re.search(r"command:\s*(.+)", block)
             if command and "deny-path.sh" in command.group(1) and not re.search(r"onFailure:\s*[\"']?block[\"']?\s*$", block, re.M):
                 missing.append(command.group(1).strip().strip("'\""))
+    return [f'missing onFailure: "block" on {command}' for command in missing]
+
+
+def check_codex_on_failure(hooks: object) -> list[str]:
+    """#401: each Codex kit wall hook under PreToolUse carries onFailure: block."""
+    groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    missing = []
+    for group in groups if isinstance(groups, list) else []:
+        entries = group.get("hooks") if isinstance(group, dict) else None
+        for hook in entries if isinstance(entries, list) else []:
+            command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
+            found = CODEX_KIT_SCRIPT.search(command)
+            if found and found[1] in CODEX_WALLS and hook.get("onFailure") != "block":
+                missing.append(command)
     return [f'missing onFailure: "block" on {command}' for command in missing]
 
 
@@ -495,13 +512,14 @@ def check_codex_root(root: Path, rules_path: Path) -> list[str]:
     for groups in hooks.values():
         for group in groups if isinstance(groups, list) else []:
             for hook in group.get("hooks", []) if isinstance(group, dict) else []:
-                found = re.search(r'/\.dev-loop/hooks/codex/([\w.-]+)"', str(hook.get("command", "")) if isinstance(hook, dict) else "")
+                found = CODEX_KIT_SCRIPT.search(str(hook.get("command", "")) if isinstance(hook, dict) else "")
                 if found:
                     scripts.add(found[1])
     main = codex_hook_main(root.parent)
     for script in sorted(scripts):
         if not os.access(f"{main}/.dev-loop/hooks/codex/{script}", os.X_OK):
             failures.append(f"missing Codex hook script: {main}/.dev-loop/hooks/codex/{script}")
+    failures += check_codex_on_failure(hooks)
 
     for filename in ["implementer.toml", "spec-tester.toml", "task-reviewer.toml", "final-reviewer.toml", "security-reviewer.toml", "planner.toml"]:
         path = root / "agents" / filename
@@ -615,6 +633,8 @@ def codex_hook_hash(event: str, group: dict, hook: dict) -> str:
     handler = {"type": "command", "command": hook["command"], "timeout": hook.get("timeout", 600), "async": bool(hook.get("async", False))}
     if hook.get("statusMessage") is not None:
         handler["statusMessage"] = hook["statusMessage"]
+    if hook.get("onFailure") is not None:
+        handler["onFailure"] = hook["onFailure"]
     ident: dict = {"event_name": snake_case(event), "hooks": [handler]}
     if group.get("matcher") is not None:
         ident["matcher"] = group["matcher"]
@@ -623,7 +643,7 @@ def codex_hook_hash(event: str, group: dict, hook: dict) -> str:
 
 
 def untrusted_hook_events(config: dict, repo: Path, main: str) -> list[str]:
-    """The project hook events with a hook entry whose trusted_hash in the config.toml of the Codex config root is missing or differs from its entry: Codex skips it without a message. Hash: sha256 of the sorted compact JSON of the handler (openai/codex rust-v0.162.1 hooks/src/engine/discovery.rs hook_hash)."""
+    """The project hook events with a hook entry whose trusted_hash in the config.toml of the Codex config root is missing or differs from its entry: Codex skips it without a message. Hash: sha256 of the sorted compact JSON of the handler, onFailure in it when set (openai/codex rust-v0.174.0 hooks/src/engine/discovery.rs hook_hash, #401)."""
     hooks_file = f"{main}/.codex/hooks.json"
     states = config.get("hooks", {}).get("state", {})
     events = load_json(repo / ".codex" / "hooks.json", []).get("hooks", {})
@@ -651,6 +671,25 @@ def project_trust_groups(home: Path, repo: Path, env: Mapping[str, str]) -> list
     return [("Trust the project, then run /hooks in Codex.", trust_failures)] if trust_failures else []
 
 
+def user_config_lines(home: Path, env: Mapping[str, str]) -> list[str]:
+    """#412, #416: the user Codex config lines: a root sandbox_mode key, profile tables with no root default_permissions."""
+    path = codex_home(env, home) / "config.toml"
+    try:
+        config = tomllib.loads(path.read_text())
+    except FileNotFoundError:
+        return []
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return [f"Fix {path}: {exc}"]
+    no_default = bool(config.get("permissions")) and "default_permissions" not in config
+    if "sandbox_mode" in config:
+        hint = ", then set a root default_permissions key" if no_default else ""
+        return [f"Remove the root sandbox_mode key from {path}{hint}: Codex ignores the kit permission profile while it is set."]
+    if no_default:
+        return [f'Set a root default_permissions key in {path} (for example "dev-workspace"), or remove its [permissions.*] tables: '
+                "Codex fails outside a kit project while profile tables have no default."]
+    return []
+
+
 def check_project(home: Path, repo: Path, harness: str, env: Mapping[str, str]) -> tuple[list[str], list[tuple[str, list[str]]]]:
     """D10: the kit against its manifest, the project merged files, and no user-level skill."""
     failures = check_manifest(repo) + check_user_skill(home, env) + check_gate_guard(repo)
@@ -659,7 +698,8 @@ def check_project(home: Path, repo: Path, harness: str, env: Mapping[str, str]) 
         return failures + check_on_failure(repo) + check_claude_repo(repo), security_audit_groups(home, harness, env)
     root = repo / ".codex"
     failures += check_codex_root(root, root / "rules" / "dev-loop.rules")
-    return failures, project_trust_groups(home, repo, env) + codex_skill_groups(home) + security_audit_groups(home, harness, env)
+    legacy = [(line, []) for line in user_config_lines(home, env)]
+    return failures, project_trust_groups(home, repo, env) + legacy + codex_skill_groups(home) + security_audit_groups(home, harness, env)
 
 
 def main() -> int:
@@ -669,7 +709,15 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     # Codex SessionStart: one line, the untrusted project hook events joined by ", " (empty when all are trusted).
     parser.add_argument("--hooks-trust", action="store_true")
+    # #416, the canary preflight: only the user Codex config lines, exit 1 when there is one.
+    parser.add_argument("--user-config", action="store_true")
     args = parser.parse_args()
+
+    if args.user_config:
+        lines = user_config_lines(args.home, os.environ)
+        for line in lines:
+            print(f"- {line}")
+        return 1 if lines else 0
 
     if args.hooks_trust:
         config, _ = load_toml(codex_home(os.environ, args.home) / "config.toml", [])
@@ -703,10 +751,13 @@ def main() -> int:
     failures += cap_failures
     action_groups += [(line, []) for line in cap_actions]
     failures += stacks.setup(args.repo)
+    model_failures, model_notices = models_setup.setup(args.repo, args.harness)
+    failures += model_failures
 
     notices = [(line, []) for line in setup_lines(args.repo)] if args.harness == "claude" else []
     notices += [(line, []) for line in source_notices] + mutation_notices
     notices += [(line, []) for line in check_gate_junit(args.repo)]
+    notices += [(line, []) for line in model_notices]
     blocked = failures or action_groups
     print(f"{args.harness}: {'FAIL' if blocked else 'PASS'}")
     for failure in failures:

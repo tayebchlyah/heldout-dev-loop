@@ -11,7 +11,7 @@ from pathlib import Path
 
 import devloop
 from devloop import emit, git
-from notes_path import NotesPathError, resolve
+from notes_path import NotesInRepo, NotesPathError, resolve
 
 
 def cmd_board(args: argparse.Namespace) -> int:
@@ -26,8 +26,11 @@ def cmd_board(args: argparse.Namespace) -> int:
         stopped = server.stop(port) if port is not None else bad_port
         return emit({"notes": [], "removed": [], "board_note": None, "skipped": [], "server": stopped}, 0)
     repo = Path(args.repo).resolve()
+    notes_refused = False
     try:
         notes = resolve(repo, os.environ, Path.home())
+    except NotesInRepo as exc:
+        notes, notes_refused = exc.path, True
     except NotesPathError as exc:
         return emit({"error": str(exc)}, 1)
     hook_cwd = hook_session = hook_agent = hook_transcript = None
@@ -50,7 +53,7 @@ def cmd_board(args: argparse.Namespace) -> int:
         code, payload = writer.run(devloop, repo, notes, Path.home(), event=args.event,
                                    hook_cwd=hook_cwd, hook_session=hook_session, hook_agent=hook_agent,
                                    hook_transcript=hook_transcript,
-                                   claim=args.claim)
+                                   claim=args.claim, notes_refused=notes_refused)
         if code != 0:
             return emit(payload, code)
         whole = {s["reason"] for s in payload["skipped"]} & {"no-dev-loop", "notes-in-repo"}

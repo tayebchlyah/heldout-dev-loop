@@ -21,6 +21,7 @@ TAG_RE = re.compile(f"v({VERSION})")
 WAIVE_RE = re.compile(f"({TAG_RE.pattern}) +\\S")
 CHECKBOX_RE = re.compile(r"^\[[ x]\] ")
 BULLET_RE = re.compile(r"^ ?[-*+] ")
+OUTSIDE_RE = re.compile(r"^\s*[-*+] (?:\[[ x]\] )?\d{4}-\d{2}-\d{2} \(security, (?:confirmed|needs-validation), ")
 
 
 def section(text: str, heading: str) -> list[str]:
@@ -47,7 +48,7 @@ def deferred_items(text: str, tag: str | None = None) -> tuple[list[dict], list[
     (`rc.N only`, `for rc.N`, `before the final`, `not for the final`) is no ruling. Unparsed: a top-level bullet (`-`, `*` or `+`, at most one space before it) that names security and does not match the item format; under an item, an indented bullet that starts
     with `ruling` and is not a valid ruling (a waive with no tag or reason included), whatever the item state; a rc-scoped `accept` or `close` line while the item is not closed for `tag`; the opening line of a fence
     (three backticks or tildes) still open at the end of its item; after a column 0 line of an item that is not a `- ` bullet or a fence, or after such a security bullet, every indented bullet that starts with `ruling`, valid or
-    not, outside a fence (#262: Markdown shows it under the item, so it fails closed). A line (any indentation) whose stripped text starts with three backticks or tildes opens a fence under an item, an info string allowed. The fence closes only on a line of the same character, at least as long as the opener, with nothing after it but whitespace (CommonMark). A line inside a fence is never a ruling and never unparsed. Only a column 0 `- ` line ends an item.
+    not, outside a fence (#262: Markdown shows it under the item, so it fails closed). A line (any indentation) whose stripped text starts with three backticks or tildes opens a fence under an item, an info string allowed. The fence closes only on a line of the same character, at least as long as the opener, with nothing after it but whitespace (CommonMark). A line inside a fence is never a ruling and never unparsed. Only a column 0 `- ` line ends an item. Backstop: a bullet line (any indentation, optional checkbox) of the whole note in the item format with verdict `confirmed` or `needs-validation` that is not a line of the `## Deferred` section is unparsed, counted by occurrence, so a heading hidden in a fence or a comment cannot drop an item.
     """
     items: list[dict] = []
     unparsed: list[str] = []
@@ -65,7 +66,8 @@ def deferred_items(text: str, tag: str | None = None) -> tuple[list[dict], list[
         if current is not None and not current["closed"]:
             unparsed.extend(legacy)
 
-    for line in section(text, "Deferred"):
+    parsed = section(text, "Deferred")
+    for line in parsed:
         if current is not None and fence and not line.startswith("- "):
             stripped = line.strip()
             if stripped and stripped[0] == mark[0] and len(stripped) >= len(mark) and not stripped.strip(mark[0]):
@@ -124,6 +126,12 @@ def deferred_items(text: str, tag: str | None = None) -> tuple[list[dict], list[
             elif SHAPE_RE.match(line):
                 unparsed.append(line.rstrip())
     flush()
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if OUTSIDE_RE.match(line):
+            if line in parsed:
+                parsed.remove(line)
+            else:
+                unparsed.append(line.rstrip())
     return items, unparsed
 
 

@@ -1,5 +1,6 @@
 name = "spec_tester"
 description = "Writes held-out acceptance tests from the approved specification. Never reads the source_dirs folders."
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = """
 Write acceptance tests to tests/acceptance.
@@ -9,9 +10,10 @@ Commit with `python3 .agents/skills/dev-loop/scripts/devloop.py seal --feature <
 Keep each acceptance file at or under 40,000 bytes: split by flow. `seal` refuses a bigger file.
 A held-out test over 10 s gets the word `slow` in its id (`test_slow_checkout`). Keep each under 60 s: `acceptance` reports a new slow held-out test, and fails on one that grows.
 Run the acceptance suite only with tracebacks off: `pytest --tb=no`. A tool output that shows implementation source is a read of what you must not read.
+Write file content through a heredoc with a quoted delimiter (`<<'EOF'`): the walls drop only such a body, and read any other heredoc body as commands.
 In a test, check a URL host with a prefix that ends in `/`, a regex, or a parsed host, never a bare prefix: CodeQL flags it.
 
-Work only from the specification and the glossary (GLOSSARY.md, else CONTEXT.md). Do not read implementation. Call only declared interfaces. Stop and name any missing interface.
+Work only from the specification and the glossary set (GLOSSARY.md, else CONTEXT.md; a GLOSSARY-MAP.md, else CONTEXT-MAP.md, and the glossary text the dispatch prompt gives). Do not read implementation. Call only declared interfaces. Stop and name any missing interface.
 
 Outside fact exit: an outside fact that the brief and the repository do not give (no web tool is open to you). Stop. Report `NEEDS_FACT: <question>`, never guess it.
 

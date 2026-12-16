@@ -4,6 +4,7 @@
   devloop.py status [--repo PATH] [--feature SLUG]   stage of the repo or of one feature
   devloop.py merge-check [--repo PATH] [--feature SLUG]   auto or human merge, with reasons
   devloop.py cleanup --branch BRANCH [--repo PATH]    after a merge: fetch, remove the merged worktree, delete the branch, rebase main
+  devloop.py push [--lease] [--repo PATH]             Stage 7: push the checked-out feature branch; --lease after a rebase
   devloop.py logged [--name NAME] -- CMD...          run CMD, full output to a log file
   devloop.py gate --summary [--changed]               run the gate through `logged`, summarize it
   devloop.py ci wait [--pr N] [--timeout MIN]         wait for the PR checks
@@ -14,10 +15,11 @@
   devloop.py seal --rebase-continue                   write the new seal into the rebase commit, continue it
   devloop.py audit                                    SubagentStop hook JSON on stdin: record a read of a protected file
   devloop.py seal-check [--uncommitted]               the acceptance tests on the branch against the seal commits
-  devloop.py search-wall                              PreToolUse hook JSON on stdin: deny a subagent search that reaches the held-out suite
+  devloop.py search-wall                              PreToolUse hook JSON on stdin: the held-out suite read, run and search walls
   devloop.py skill-wall                               PreToolUse hook JSON on stdin: may implementer load this project skill
   devloop.py source-wall [--repo PATH]                PreToolUse hook JSON on stdin: decide a spec-tester call against source_dirs
   devloop.py stack-detect [--repo PATH]               propose the stacks, capabilities and source_dirs of a repo from presets.json
+  devloop.py models --harness H [--role R] [--repo PATH]  the model and effort of each role: kit, main ref, local layers
   devloop.py mutation --head REV [--base REV] [--main BRANCH] [--repo PATH] [--run] [--entry PATH] [--only UNIT ...]
                                                       select the changed critical lines of each mutation entry; --run: run its adapter
   devloop.py size-check [--uncommitted | --all]       file-size ratchet: a new or grown file over 40,000 bytes fails
@@ -50,13 +52,20 @@
   devloop.py metrics [--repo PATH] [--feature SLUG] [--write]
                                                       the token cost of each stage of a feature, its row in Feature Metrics.md
   devloop.py sessions --since DAYS [--repo PATH]       the Claude Code and Codex sessions of the repo, for retro
+  devloop.py garden-plan items | write --in FILE | slice ID [--status TEXT] | sync [--repo PATH]
+                                                      the weekly garden plan: read the inbox, write the judgment, claim a slice, book the merged PRs
   devloop.py decide --kind decision|discovery --what T --why T --evidence T [--result T] [--risk] [--feature SLUG] [--repo PATH]
                                                       append one row to the decision log
-  devloop.py pause [--event] [--intent T] [--verified T] [--open T] [--next T] [--agent ID=TASK ...] [--run LOG ...] [--feature SLUG] [--repo PATH]
+  devloop.py pause [--event] [--intent T] [--verified T] [--open T] [--next T] [--agent ID=TASK ...] [--run LOG ...] [--harness H] [--session ID] [--transcript PATH] [--feature SLUG] [--repo PATH]
   devloop.py pause --clear [--feature SLUG] [--repo PATH]
                                                       write or delete the pause note of the worktree
   devloop.py notes-migrate [--repo PATH] [--apply [--plan HASH]]
                                                       move the notes to the feature folder layout, rewrite the links
+  devloop.py build start TARGET[:HARNESS]... | status | watch | log RUN | nudge RUN MSG | resume RUN | stop RUN|--all [--repo PATH]
+                                                      run several garden slices or approved specs at once, each in its own worktree (reference/cli/build.md)
+
+Every command first pins git (no fsmonitor, no replace refs) for itself and each program it starts, and refuses a
+redirected linked worktree of --repo (else the cwd): exit 1, error worktree-redirect.
 
 Exit 0 on success, 1 on a failure the JSON describes, 2 on a usage error.
 """
@@ -72,7 +81,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 
 # Write no __pycache__ into the skill folder: in a project it is a vendored kit folder.
@@ -105,6 +114,88 @@ def git(repo: Path, *args: str) -> str | None:
     return out
 
 
+GIT_ENV_PINS = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}
+GIT_CONFIG_PINS = (("core.fsmonitor", "false"), ("log.showSignature", "false"), ("diff.autoRefreshIndex", "false"))
+FILTER_PINS = (("clean", ""), ("process", ""), ("required", "false"))
+
+
+def pin_git(env: MutableMapping[str, str]) -> None:
+    env.update(GIT_ENV_PINS)
+    raw = env.get("GIT_CONFIG_COUNT", "")
+    count = int(raw) if raw.isdigit() else 0
+    for index, (key, value) in enumerate(GIT_CONFIG_PINS, count):
+        env[f"GIT_CONFIG_KEY_{index}"] = key
+        env[f"GIT_CONFIG_VALUE_{index}"] = value
+    env["GIT_CONFIG_COUNT"] = str(count + len(GIT_CONFIG_PINS))
+
+
+def pin_filter_drivers(repo: Path, env: MutableMapping[str, str]) -> None:
+    try:
+        result = subprocess.run(["git", "-C", str(repo), "config", "--name-only", "--get-regexp", "^filter\\."],
+                                capture_output=True, text=True, env=env)
+    except OSError:
+        return
+    if result.returncode != 0:
+        return
+    names = sorted({m.group(1) for line in result.stdout.split("\n") if (m := re.match(r"^filter\.(.*)\.[^.]*$", line))})
+    count = int(env["GIT_CONFIG_COUNT"])
+    indexes = []
+    for name in names:
+        for suffix, value in FILTER_PINS:
+            env[f"GIT_CONFIG_KEY_{count}"] = f"filter.{name}.{suffix}"
+            env[f"GIT_CONFIG_VALUE_{count}"] = value
+            indexes.append(str(count))
+            count += 1
+    env["GIT_CONFIG_COUNT"] = str(count)
+    if indexes:
+        env["DEVLOOP_FILTER_PINS"] = ",".join(filter(None, [env.get("DEVLOOP_FILTER_PINS"), *indexes]))
+
+
+def unpin_filter_drivers(env: Mapping[str, str]) -> dict[str, str]:
+    """Copy of `env` without the `filter.` pairs `pin_filter_drivers` recorded in `DEVLOOP_FILTER_PINS`, the other
+    pairs renumbered from 0."""
+    out = {k: v for k, v in env.items() if k != "DEVLOOP_FILTER_PINS"}
+    raw = env.get("GIT_CONFIG_COUNT", "")
+    if not raw.isdigit():
+        return out
+    count = int(raw)
+    recorded = {int(part) for part in env.get("DEVLOOP_FILTER_PINS", "").split(",") if part.isdigit()}
+    for i in range(count):
+        for part in ("KEY", "VALUE"):
+            out.pop(f"GIT_CONFIG_{part}_{i}", None)
+    kept = [(env.get(f"GIT_CONFIG_KEY_{i}", ""), env.get(f"GIT_CONFIG_VALUE_{i}", ""))
+            for i in range(count) if not (i in recorded and env.get(f"GIT_CONFIG_KEY_{i}", "").startswith("filter."))]
+    for i, (key, value) in enumerate(kept):
+        out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    out["GIT_CONFIG_COUNT"] = str(len(kept))
+    return out
+
+
+def worktree_redirect(repo: Path, env: Mapping[str, str]) -> dict | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir",
+             "--show-toplevel"],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    lines = result.stdout.rstrip("\n").split("\n")
+    if len(lines) != 3:
+        return {"error": "worktree-redirect", "repo": os.path.realpath(repo), "git_dir": lines[0],
+                "common": "\n".join(lines[1:])}
+    git_dir, common, top = (os.path.realpath(line) for line in lines)
+    expect = env.get("DEVLOOP_EXPECT_COMMON")
+    redirected = bool(expect) and os.path.realpath(expect) != common
+    if git_dir != common and (os.path.dirname(os.path.dirname(git_dir)) != common or Path(common).is_relative_to(top)):
+        redirected = True
+    if not redirected:
+        return None
+    return {"error": "worktree-redirect", "repo": top, "git_dir": git_dir, "common": common}
+
+
 def claude_home(env: Mapping[str, str], home: Path) -> Path:
     return Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude")
 
@@ -115,6 +206,10 @@ def security_audit_dir(harness: str, env: Mapping[str, str], home: Path) -> Path
 
 def codex_home(env: Mapping[str, str], home: Path) -> Path:
     return Path(env.get("CODEX_HOME") or home / ".codex")
+
+
+def config_root_env(harness: str, env: Mapping[str, str]) -> str | None:
+    return env.get("CLAUDE_CONFIG_DIR" if harness == "claude" else "CODEX_HOME") or None
 
 
 def slug_from_title(filename: str) -> str:
@@ -309,6 +404,7 @@ def main() -> int:
     if __name__ in sys.modules:
         sys.modules.setdefault("devloop", sys.modules[__name__])
     from autonomy import INTENT_FIELDS
+    from build_run.cli import add_parser as add_build
 
     parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -327,6 +423,11 @@ def main() -> int:
     cleanup.add_argument("--branch", required=True)
     cleanup.add_argument("--repo", default=".")
     cleanup.set_defaults(run=("cleanup", "cmd_cleanup"))
+
+    push = commands.add_parser("push")
+    push.add_argument("--lease", action="store_true")
+    push.add_argument("--repo", default=".")
+    push.set_defaults(run=("push", "cmd_push"))
 
     logged = commands.add_parser("logged")
     logged.add_argument("--name")
@@ -367,7 +468,7 @@ def main() -> int:
     seal_check.set_defaults(run=("seal.check", "cmd_seal_check"))
 
     search_wall = commands.add_parser("search-wall")
-    search_wall.set_defaults(run=("seal.search", "cmd_search_wall"))
+    search_wall.set_defaults(run=("seal.suite_wall", "cmd_search_wall"))
 
     skill_wall = commands.add_parser("skill-wall")
     skill_wall.set_defaults(run=("seal.skills", "cmd_skill_wall"))
@@ -379,6 +480,12 @@ def main() -> int:
     stack_detect = commands.add_parser("stack-detect")
     stack_detect.add_argument("--repo", default=".")
     stack_detect.set_defaults(run=("stacks", "cmd_stack_detect"))
+
+    models = commands.add_parser("models")
+    models.add_argument("--harness", choices=("claude", "codex"), required=True)
+    models.add_argument("--role")
+    models.add_argument("--repo", default=".")
+    models.set_defaults(run=("models", "cmd_models"))
 
     mutation = commands.add_parser("mutation")
     mutation.add_argument("--head", required=True)
@@ -511,6 +618,23 @@ def main() -> int:
     sessions.add_argument("--repo", default=".")
     sessions.set_defaults(run=("retro", "cmd_sessions"))
 
+    garden = commands.add_parser("garden-plan").add_subparsers(dest="garden_command", required=True)
+    items = garden.add_parser("items")
+    items.add_argument("--repo", default=".")
+    items.set_defaults(run=("garden_plan.cli", "cmd_items"))
+    write = garden.add_parser("write")
+    write.add_argument("--in", dest="input", required=True)
+    write.add_argument("--repo", default=".")
+    write.set_defaults(run=("garden_plan.cli", "cmd_write"))
+    slice_ = garden.add_parser("slice")
+    slice_.add_argument("id")
+    slice_.add_argument("--status")
+    slice_.add_argument("--repo", default=".")
+    slice_.set_defaults(run=("garden_plan.cli", "cmd_slice"))
+    sync = garden.add_parser("sync")
+    sync.add_argument("--repo", default=".")
+    sync.set_defaults(run=("garden_plan.sync", "cmd_sync"))
+
     decide = commands.add_parser("decide")
     decide.add_argument("--kind", choices=["decision", "discovery"], required=True)
     decide.add_argument("--what", required=True)
@@ -529,6 +653,9 @@ def main() -> int:
         pause.add_argument(f"--{name}")
     pause.add_argument("--agent", action="append")
     pause.add_argument("--run", action="append", dest="runs")
+    pause.add_argument("--harness", choices=["claude", "codex"])
+    pause.add_argument("--session")
+    pause.add_argument("--transcript")
     pause.add_argument("--feature")
     pause.add_argument("--repo", default=".")
     pause.set_defaults(run=("autonomy", "cmd_pause"))
@@ -538,6 +665,8 @@ def main() -> int:
     migrate.add_argument("--apply", action="store_true")
     migrate.add_argument("--plan")
     migrate.set_defaults(run=("notes_migrate.apply", "cmd_notes_migrate"))
+
+    add_build(commands)
 
     args = parser.parse_args()
     if args.command == "capture":
@@ -561,6 +690,12 @@ def main() -> int:
             parser.error("--kind critic takes no --units or --fingerprint")
         if args.kind in ("verifier", "recheck") and (not args.fingerprint or args.units or args.final):
             parser.error(f"--kind {args.kind} takes --fingerprint, no --units or --final")
+    pin_git(os.environ)
+    repo = Path(getattr(args, "repo", "."))
+    refusal = worktree_redirect(repo, os.environ)
+    if refusal:
+        return emit(refusal, 1)
+    pin_filter_drivers(repo, os.environ)
     module, name = args.run
     return getattr(importlib.import_module(module), name)(args)
 

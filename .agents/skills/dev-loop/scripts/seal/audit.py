@@ -168,8 +168,9 @@ def feature_docs(repo: Path) -> list[str]:
         branch = run_git(repo, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
         if "/" not in branch:
             return []
-        slug = branch.split("/", 1)[1].lower()
         from notes_path import resolve
+        from status import feature_slug
+        slug = feature_slug(repo, branch.rsplit("/", 1)[1])
         notes = resolve(repo, os.environ, Path.home())
         docs = []
         for name, spec in devloop.specs(notes):
