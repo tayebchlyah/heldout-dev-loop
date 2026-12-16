@@ -210,6 +210,50 @@ class GitPinTests(Sandbox):
                 dl.pin_git(env)
                 self.assertEqual(env, want)
 
+    def test_pin_filter_drivers_records_its_indexes_after_the_inherited_ones(self) -> None:
+        dl = load_devloop()
+        empty = self.root / "gitconfig"
+        empty.write_text("")
+        git(self.repo, "config", "filter.lfs.clean", "cat")
+        env = {**without_git_config(self.env), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(empty)}
+        dl.pin_git(env)
+        dl.pin_filter_drivers(self.repo, env)
+        self.assertEqual(env["DEVLOOP_FILTER_PINS"], "3,4,5")
+        dl.pin_git(env)
+        dl.pin_filter_drivers(self.repo, env)
+        self.assertEqual(env["DEVLOOP_FILTER_PINS"], "3,4,5,9,10,11")
+        self.assertEqual(env["GIT_CONFIG_COUNT"], "12")
+
+    def test_unpin_filter_drivers_table(self) -> None:
+        dl = load_devloop()
+        a, b, c = ("filter.lfs.clean", ""), ("filter.lfs.process", ""), ("filter.lfs.required", "false")
+        keep = ("user.name", "x")
+        fsmon = ("core.fsmonitor", "false")
+        rows = [
+            ("recorded pairs only", [keep, a, b, c, fsmon], "1,2,3", None, [keep, fsmon], "2"),
+            ("caller filter pair stays", [c, a], "1", None, [c], "1"),
+            ("no filter key at the index", [keep, a], "0,1", None, [keep], "1"),
+            ("bad index ignored", [keep, a], "x,,-1,7,1", None, [keep], "1"),
+            ("no record", [keep, a], None, None, [keep, a], "2"),
+            ("count not digits", [keep, a], "1", "n", [keep, a], "n"),
+        ]
+        for name, pairs, record, count, want, want_count in rows:
+            with self.subTest(name):
+                env = {"PATH": "/bin", "GIT_CONFIG_COUNT": count or str(len(pairs))}
+                for i, (key, value) in enumerate(pairs):
+                    env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+                if record is not None:
+                    env["DEVLOOP_FILTER_PINS"] = record
+                before = dict(env)
+                out = dl.unpin_filter_drivers(env)
+                self.assertEqual(env, before)
+                self.assertNotIn("DEVLOOP_FILTER_PINS", out)
+                got = [(out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"]) for i in range(len(want))]
+                self.assertEqual(got, want)
+                self.assertEqual(sorted(k for k in out if k.startswith("GIT_CONFIG_KEY_")),
+                                 sorted(f"GIT_CONFIG_KEY_{i}" for i in range(len(want))))
+                self.assertEqual(out["GIT_CONFIG_COUNT"], want_count)
+
     def test_logged_programs_see_the_pins(self) -> None:
         empty = self.root / "gitconfig"
         empty.write_text("")

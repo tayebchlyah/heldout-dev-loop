@@ -37,24 +37,45 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(child.child_env(env, RUN, 3, cpus=12)["DEVLOOP_TEST_JOBS"], "4")
         self.assertEqual(child.child_env(out, RUN, 3, cpus=12), child.child_env(env, RUN, 3, cpus=12))
 
-    def test_session_env_drops_the_filter_pins_and_keeps_the_other_pairs(self) -> None:
-        env = {"PATH": "/bin", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "caller"}
-        devloop.pin_git(env)
-        pinned = int(env["GIT_CONFIG_COUNT"])
-        for suffix, value in devloop.FILTER_PINS:
-            env[f"GIT_CONFIG_KEY_{pinned}"], env[f"GIT_CONFIG_VALUE_{pinned}"] = f"filter.lfs.{suffix}", value
-            pinned += 1
-        env[f"GIT_CONFIG_KEY_{pinned}"], env[f"GIT_CONFIG_VALUE_{pinned}"] = "filter.own.clean", "tr a-z A-Z"
-        env["GIT_CONFIG_COUNT"] = str(pinned + 1)
-        out = child.session_env(env, Path("/t/devloop-build-r1"))
+    def scratch_repo_with_filter(self) -> tuple[Path, dict[str, str]]:
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        for argv in (["init", "-q"], ["config", "filter.lfs.clean", "cat"]):
+            subprocess.run(["git", *argv], cwd=repo, check=True)
+        empty = repo / ".git" / "empty-config"
+        empty.write_text("")
+        env = {"PATH": "/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(empty), "GIT_CONFIG_COUNT": "2",
+               "GIT_CONFIG_KEY_0": "filter.lfs.required", "GIT_CONFIG_VALUE_0": "false",
+               "GIT_CONFIG_KEY_1": "user.name", "GIT_CONFIG_VALUE_1": "caller"}
+        return repo, env
+
+    def session_pairs(self, out: dict[str, str]) -> list[tuple[str, str]]:
         count = int(out["GIT_CONFIG_COUNT"])
-        pairs = [(out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"]) for i in range(count)]
-        self.assertEqual(pairs, [("user.name", "caller"), *devloop.GIT_CONFIG_PINS, ("filter.own.clean", "tr a-z A-Z")])
-        self.assertEqual(sorted(k for k in out if k.startswith("GIT_CONFIG_")),
-                         sorted(["GIT_CONFIG_COUNT"] + [f"GIT_CONFIG_{part}_{i}" for i in range(count) for part in ("KEY", "VALUE")]))
+        self.assertEqual(sorted(k for k in out if k.startswith("GIT_CONFIG_KEY_")),
+                         sorted(f"GIT_CONFIG_KEY_{i}" for i in range(count)))
+        return [(out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"]) for i in range(count)]
+
+    def test_session_env_drops_the_filter_pins_and_keeps_the_other_pairs(self) -> None:
+        repo, env = self.scratch_repo_with_filter()
+        devloop.pin_git(env)
+        devloop.pin_filter_drivers(repo, env)
+        out = child.session_env(env, Path("/t/devloop-build-r1"))
+        self.assertEqual(self.session_pairs(out),
+                         [("filter.lfs.required", "false"), ("user.name", "caller"), *devloop.GIT_CONFIG_PINS])
+        self.assertNotIn("DEVLOOP_FILTER_PINS", out)
         self.assertEqual({name: out[name] for name in devloop.GIT_ENV_PINS}, devloop.GIT_ENV_PINS)
         self.assertEqual((out["TMPDIR"], out["PATH"]), ("/t/devloop-build-r1", "/bin"))
         self.assertEqual(child.session_env({"PATH": "/bin"}, Path("/t/x")), {"PATH": "/bin", "TMPDIR": "/t/x"})
+
+    def test_session_env_drops_the_filter_pins_of_two_nested_rounds(self) -> None:
+        repo, env = self.scratch_repo_with_filter()
+        for _ in range(2):
+            devloop.pin_git(env)
+            devloop.pin_filter_drivers(repo, env)
+        out = child.session_env(env, Path("/t/x"))
+        self.assertEqual(self.session_pairs(out),
+                         [("filter.lfs.required", "false"), ("user.name", "caller"), *devloop.GIT_CONFIG_PINS, *devloop.GIT_CONFIG_PINS])
+        self.assertNotIn("DEVLOOP_FILTER_PINS", out)
 
     def test_a_git_add_in_the_session_env_runs_the_repo_clean_filter(self) -> None:
         repo = Path(tempfile.mkdtemp())

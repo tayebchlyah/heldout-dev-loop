@@ -139,12 +139,36 @@ def pin_filter_drivers(repo: Path, env: MutableMapping[str, str]) -> None:
         return
     names = sorted({m.group(1) for line in result.stdout.split("\n") if (m := re.match(r"^filter\.(.*)\.[^.]*$", line))})
     count = int(env["GIT_CONFIG_COUNT"])
+    indexes = []
     for name in names:
         for suffix, value in FILTER_PINS:
             env[f"GIT_CONFIG_KEY_{count}"] = f"filter.{name}.{suffix}"
             env[f"GIT_CONFIG_VALUE_{count}"] = value
+            indexes.append(str(count))
             count += 1
     env["GIT_CONFIG_COUNT"] = str(count)
+    if indexes:
+        env["DEVLOOP_FILTER_PINS"] = ",".join(filter(None, [env.get("DEVLOOP_FILTER_PINS"), *indexes]))
+
+
+def unpin_filter_drivers(env: Mapping[str, str]) -> dict[str, str]:
+    """Copy of `env` without the `filter.` pairs `pin_filter_drivers` recorded in `DEVLOOP_FILTER_PINS`, the other
+    pairs renumbered from 0."""
+    out = {k: v for k, v in env.items() if k != "DEVLOOP_FILTER_PINS"}
+    raw = env.get("GIT_CONFIG_COUNT", "")
+    if not raw.isdigit():
+        return out
+    count = int(raw)
+    recorded = {int(part) for part in env.get("DEVLOOP_FILTER_PINS", "").split(",") if part.isdigit()}
+    for i in range(count):
+        for part in ("KEY", "VALUE"):
+            out.pop(f"GIT_CONFIG_{part}_{i}", None)
+    kept = [(env.get(f"GIT_CONFIG_KEY_{i}", ""), env.get(f"GIT_CONFIG_VALUE_{i}", ""))
+            for i in range(count) if not (i in recorded and env.get(f"GIT_CONFIG_KEY_{i}", "").startswith("filter."))]
+    for i, (key, value) in enumerate(kept):
+        out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    out["GIT_CONFIG_COUNT"] = str(len(kept))
+    return out
 
 
 def worktree_redirect(repo: Path, env: Mapping[str, str]) -> dict | None:
