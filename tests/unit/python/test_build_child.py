@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -97,10 +98,17 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(stored(env), "hello\n")
         self.assertEqual(stored(child.session_env(env, repo)), "HELLO\n")
 
-    def test_temp_folder(self) -> None:
-        self.assertEqual(child.temp_folder({"TMPDIR": "/t"}, "r1"), Path("/t/devloop-build-r1"))
+    def test_temp_folder_is_keyed_by_the_common_dir_and_the_run(self) -> None:
+        repos = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repos, ignore_errors=True)
+        one, two = repos / "one" / ".git", repos / "two" / ".git"
+        key = hashlib.sha256(str(one.resolve()).encode()).hexdigest()[:8]
+        self.assertEqual(child.temp_folder({"TMPDIR": "/t"}, one, "r1"), Path(f"/t/devloop-build-{key}-r1"))
         for env in ({}, {"TMPDIR": ""}):
-            self.assertEqual(child.temp_folder(env, "r1"), Path(tempfile.gettempdir()) / "devloop-build-r1")
+            self.assertEqual(child.temp_folder(env, one, "r1"), Path(tempfile.gettempdir()) / f"devloop-build-{key}-r1")
+        self.assertNotEqual(child.temp_folder({"TMPDIR": "/t"}, one, "r1"), child.temp_folder({"TMPDIR": "/t"}, two, "r1"))
+        self.assertEqual(child.temp_folder({"TMPDIR": "/t"}, repos / "one" / "x" / ".." / ".git", "r1"),
+                         child.temp_folder({"TMPDIR": "/t"}, one, "r1"))
 
     def test_caller_harness(self) -> None:
         cases = [

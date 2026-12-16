@@ -133,7 +133,7 @@ class StartTests(BuildSandbox):
         self.wait_ended(run)
         child_env = self.invocations()[0]["env"]
         self.assertEqual((child_env["CLAUDE_CONFIG_DIR"], child_env["CODEX_HOME"]), ("/acc/a", "/acc/c"))
-        temp = Path(self.env["TMPDIR"]) / f"devloop-build-{run}"
+        temp = self.temp_folder(run)
         record = self.invocations()[0]
         self.assertEqual(child_env["TMPDIR"], str(temp))
         self.assertEqual((record["tmp_mode"], record["tmp_git"] != 0), ("0o700", True))
@@ -160,7 +160,7 @@ class StartTests(BuildSandbox):
         self.wait_ended(second)
         tree = str(Path(self.run_json(second)["worktree"]).resolve())
         record = next(i for i in self.invocations() if i["cwd"] == tree)
-        self.assertEqual(record["env"]["TMPDIR"], str(Path(self.env["TMPDIR"]) / f"devloop-build-{second}"))
+        self.assertEqual(record["env"]["TMPDIR"], str(self.temp_folder(second)))
 
     def test_no_harness_exits_2_slow(self) -> None:
         env = {k: v for k, v in self.env.items() if k != "CLAUDE_CODE_SESSION_ID"}
