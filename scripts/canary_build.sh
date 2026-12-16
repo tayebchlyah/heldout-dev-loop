@@ -29,7 +29,8 @@ for line in lines:
         continue
     if not isinstance(event, dict):
         continue
-    content = (event.get("message") or {}).get("content")
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
     if event.get("type") == "assistant" and isinstance(content, list) and any(
             isinstance(p, dict) and p.get("type") == "tool_use" for p in content):
         seen = True

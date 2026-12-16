@@ -42,6 +42,11 @@ class CanaryBuildTests(unittest.TestCase):
     def test_verdict_codex_tool_item(self):
         self.assertEqual(self.verdict("t1", [CODEX_TOOL]), "launched")
 
+    def test_verdict_reads_past_an_event_whose_message_is_text(self):
+        error = {"type": "error", "message": "usage limit"}
+        self.assertEqual(self.verdict("t1", [error, CODEX_TOOL]), "launched")
+        self.assertEqual(self.verdict("t1", [error]), "ERROR")
+
     def test_verdict_error_without_session_or_tool(self):
         self.assertEqual(self.verdict("", [CLAUDE_TOOL]), "ERROR")
         self.assertEqual(self.verdict("s1", [CHATTER]), "ERROR")
