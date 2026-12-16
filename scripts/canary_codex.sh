@@ -54,8 +54,22 @@ try:
     done = call(command)
     denied = (command is not None and done.returncode == 2 and "Blocked: this agent cannot access" in done.stderr
               and call("cat canary_control.txt").returncode == 0)
-except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.SubprocessError):
+except Exception:
     denied = False
 print("refused" if denied else "unproven")
 PY
+}
+
+# wall_ready: #439, once per run, a new probe repo no Codex session touches; wall_dir stays empty when it cannot be made.
+wall_ready() {
+  [ -z "${wall_tried:-}" ] || return 0
+  wall_tried=1 wall_dir=
+  wall_dir=$(probe_dir wall) && (init_repo codex "$wall_dir") || wall_dir=
+}
+
+# wall_verdict <route> <file>: #439, wall_direct in the probe repo; anything but refused is unproven.
+wall_verdict() {
+  local v=unproven
+  [ -z "${wall_dir:-}" ] || v=$(cd "$wall_dir" && wall_direct "$@")
+  [ "$v" = refused ] && echo refused || echo unproven
 }
