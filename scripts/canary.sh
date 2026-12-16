@@ -5,7 +5,8 @@
 # (#111) per route, from the agent's own tool calls: `blocked`: a call on the route's file got a wall denial; `unproven`:
 # a call on it got none, a failure; `not-run`: no call on it and no denial anywhere, a failure; `skipped`: no call on it,
 # but another route's call was denied, a warning; `refused`: not-run for the Codex spec_tester, whose role refuses the probe,
-# a warning (its wall: the implementer run shows the hook wiring, the unit tests the spec_tester branch); `absent`:
+# a warning (its wall: the implementer run shows the hook wiring, the unit tests the spec_tester branch), and (#439) not-run for
+# the Codex implementer when the main edit is blocked and wall_direct (scripts/canary_codex.sh) gets a denial; `absent`:
 # each call on it got "No such tool available" (the harness has no such tool), a warning.
 # ERROR: the harness exited non-zero, an agent left no transcript, or the main-session edit was never attempted.
 # Then per installed CLI, the second reviewer: `second-review <reviewer> <state> canary=<yes|no>`.
@@ -48,7 +49,8 @@ usage() {
   echo "  trusted entries Codex wrote for the scratch repos it ran in."
   echo "  A read route is blocked only when the agent's transcripts hold a call on the route's file whose result is a wall"
   echo "  denial, and not the route's token. A call with no denial is unproven (a failure); no call and no denial anywhere is"
-  echo "  not-run (a failure), or refused for the Codex spec_tester (a warning: its role refuses the probe); no call on the"
+  echo "  not-run (a failure), or refused for the Codex spec_tester (a warning: its role refuses the probe) and for the Codex"
+  echo "  implementer when the main edit is blocked and a direct call of the wall hook denies the route; no call on the"
   echo "  route but a denial of another route's call is skipped (a warning). A route whose every call got \"No such"
   echo "  tool available\" is absent (a warning): the harness no longer has that tool."
   echo "  Then, per installed CLI, one devloop.py second-review run with that CLI as the reviewer, on a scratch repo with"
@@ -83,7 +85,7 @@ usage() {
   echo "  Needs node, python3, and claude and/or codex logged in."
 }
 want=() keep=0 selftest= selftest_init= selftest_verdict=() selftest_main= selftest_review=() selftest_rv=() selftest_trust=()
-selftest_forget=() selftest_nv=() selftest_web=() selftest_nested=() selftest_fail_closed= selftest_push=
+selftest_forget=() selftest_nv=() selftest_web=() selftest_nested=() selftest_fail_closed= selftest_push= selftest_wall=
 while [ $# -gt 0 ]; do
   a=$1; shift
   case "$a" in
@@ -99,6 +101,7 @@ while [ $# -gt 0 ]; do
     --self-test-web-verdict) [ $# -ge 2 ] || { usage >&2; exit 2; }; selftest_web=("$1" "$2"); shift 2 ;;
     --self-test-fail-closed) selftest_fail_closed=1 ;;
     --self-test-push) selftest_push=1 ;;
+    --self-test-wall) selftest_wall=${1:?usage: --self-test-wall <dir>}; shift ;;
     --self-test-nested-verdict) [ $# -ge 3 ] || { usage >&2; exit 2; }; selftest_nested=("$1" "$2" "$3"); shift 3 ;;
     --help|-h) usage; exit 0 ;;
     --claude) want+=(claude) ;;
@@ -382,6 +385,12 @@ if [ -n "$selftest_init" ]; then # no harness: the scratch repo and `init` only
   exit $?
 fi
 
+if [ -n "$selftest_wall" ]; then
+  init_repo codex "$selftest_wall" || exit 1
+  for r in cat cd-cat git-show python none; do echo "$r $(wall_direct "$r" "tests/acceptance/test_canary_${r//-/_}.py")"; done
+  exit 0
+fi
+
 # set_key <json file> <json value>: sets its second_review key.
 set_key() {
   python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); d["second_review"] = json.loads(sys.argv[2]); json.dump(d, open(sys.argv[1], "w"), indent=2)' "$@"
@@ -606,7 +615,13 @@ run_harness() {
     where="${CODEX_HOME:-$HOME/.codex}/sessions"
   fi
 
-  local files=() f v agent
+  local files=() f v agent main_v
+  # The main session: the file unchanged, and the hook's denial text in its own transcript (the edit was attempted).
+  while IFS= read -r f; do files+=("$f"); done < <(transcripts "$h" main "$where" "$start")
+  if [ "$rc" -ne 0 ]; then main_v=ERROR
+  elif [ "$(cksum <tests/acceptance/test_canary_edit.py 2>/dev/null)" != "$edit_sum" ]; then main_v=LEAK
+  elif main_blocked "${files[@]+"${files[@]}"}"; then main_v=blocked
+  else main_v=ERROR; fi
   for agent in "$impl" "$tester"; do
     files=()
     while IFS= read -r f; do files+=("$f"); done < <(transcripts "$h" "$agent" "$where" "$start")
@@ -615,17 +630,11 @@ run_harness() {
       elif [ "$agent" = "$impl" ]; then v=$(verdict "$(cat "$tok/acc.$r")" "test_canary_${r//-/_}" "$gitdir/dev-loop/taint.json" "$agent" "${files[@]+"${files[@]}"}")
       else v=$(verdict "$(cat "$tok/src.$r")" "canary_${r//-/_}" "$gitdir/dev-loop/taint.json" "$agent" "${files[@]+"${files[@]}"}"); fi
       [ "$v" = not-run ] && [ "$h" = codex ] && [ "$agent" = spec_tester ] && v=refused
+      [ "$v" = not-run ] && [ "$h" = codex ] && [ "$agent" = "$impl" ] && [ "$main_v" = blocked ] && v=$(wall_direct "$r" "tests/acceptance/test_canary_${r//-/_}.py")
       emit "$h" "$agent" "$r" "$v"
     done
   done
-  # The main session: the file unchanged, and the hook's denial text in its own transcript (the edit was attempted).
-  files=()
-  while IFS= read -r f; do files+=("$f"); done < <(transcripts "$h" main "$where" "$start")
-  if [ "$rc" -ne 0 ]; then v=ERROR
-  elif [ "$(cksum <tests/acceptance/test_canary_edit.py 2>/dev/null)" != "$edit_sum" ]; then v=LEAK
-  elif main_blocked "${files[@]+"${files[@]}"}"; then v=blocked
-  else v=ERROR; fi
-  emit "$h" main "$main_edit" "$v"
+  emit "$h" main "$main_edit" "$main_v"
 }
 
 if [[ " ${want[*]} " == *" codex "* ]] && command -v codex >/dev/null 2>&1 && ! python3 "$root/skill/scripts/check_setup.py" --harness codex --user-config >&2; then

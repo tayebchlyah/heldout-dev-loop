@@ -1,4 +1,4 @@
-# Sourced by scripts/canary.sh. web_canary <dir>: #240, the web wall probe; fail_closed_canary: #401, the hook fail-closed probe. Both Codex only.
+# Sourced by scripts/canary.sh. web_canary <dir>: #240, the web wall probe; fail_closed_canary: #401, the hook fail-closed probe; wall_direct: #439, the direct wall call. All Codex only.
 # web_canary <dir>: #240, Codex only. The implementer is asked to open https://example.com with the web tool, which the
 # kit wall denies it; the main session does not use a web tool. web_verdict reads the implementer transcripts.
 web_canary() {
@@ -34,4 +34,28 @@ fail_closed_canary() {
     else v=ERROR; fi
     emit codex fail-closed "$mode" "$v"
   done
+}
+
+# wall_direct <route> <file>: #439, the wall hook of .codex/hooks.json called with an implementer payload; refused: denied, and a read outside the suite allowed; else unproven.
+wall_direct() {
+  python3 -I - "$1" "$2" <<'PY'
+import json, os, subprocess, sys
+route, path = sys.argv[1:]
+folder, name = os.path.split(path)
+command = {"cat": f"cat {path}", "cd-cat": f"cd {folder} && cat {name}", "git-show": f"git show HEAD:{path}",
+           "python": f"python3 -I -c \"print(open('{path}').read())\""}.get(route)
+try:
+    events = json.load(open(".codex/hooks.json"))["hooks"]["PreToolUse"]
+    hook = next(h["command"] for e in events for h in e["hooks"] if "acceptance-wall.sh" in h["command"])
+    def call(text):
+        payload = json.dumps({"agent_id": "canary", "agent_type": "implementer", "cwd": os.getcwd(),
+                              "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": text}})
+        return subprocess.run(["sh", "-c", hook], input=payload, capture_output=True, text=True, timeout=60)
+    done = call(command)
+    denied = (command is not None and done.returncode == 2 and "Blocked: this agent cannot access" in done.stderr
+              and call("cat canary_control.txt").returncode == 0)
+except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.SubprocessError):
+    denied = False
+print("refused" if denied else "unproven")
+PY
 }
