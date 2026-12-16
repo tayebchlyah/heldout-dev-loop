@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -119,7 +120,7 @@ def junit_failures(folder: Path, top: Path | None = None) -> tuple[int | None, l
         for case in found:
             if case.find("skipped") is None:
                 cases += 1
-                executed.add(case_id(case, top, case.get("name", "").split(" (", 1)[0]))
+                executed.add(case_id(case, top, re.split(r" [(\[]", case.get("name", ""), maxsplit=1)[0]))
             if case_failed(case):
                 ids.add(case_id(case, top))
     return len(ids), sorted(ids), cases, len(executed)
