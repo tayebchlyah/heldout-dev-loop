@@ -1,5 +1,47 @@
 # Changelog
 
+## [3.2.0-rc.1] - 2026-12-16
+
+### ⬆️ Upgrade
+
+1. On each machine that runs Codex on the repo, update Codex to 0.173.0 or later. `check_setup.py --harness codex` fails below it.
+2. Run `npx github:tayebchlyah/heldout-dev-loop#v3.2.0-rc.1 upgrade` on a branch, in one PR, and merge it.
+3. Run `check_setup.py --harness claude|codex --repo .` and fix each line it gives. A bad `models` value fails it; "Codex agent drift" means: run `upgrade` again.
+4. On each machine that runs Codex on the repo, run `/hooks` and trust the changed dev-loop hooks. Codex skips `git-guard.sh` and `acceptance-wall.sh` until then, and `check_setup.py --harness codex` reports `pre_tool_use` untrusted.
+
+### ✨ New Features
+
+**Parallel Delivery with `devloop build`.** `devloop build start <id> ...` runs the Delivery of several units at once: Track S garden slices, or features with an approved spec. Each unit gets its own issue, branch, worktree and a headless Claude Code or Codex child, and the result comes from the PR and `merge-check`, never from what the child says. `build status`, `watch`, `log`, `nudge`, `resume` and `stop` follow and steer the runs; `/garden` gives the start line when two or more slices can start.
+
+**`/garden` plans slices.** The weekly garden run no longer builds 3 items and stops. `devloop garden-plan` gives each inbox item a stable id, checks the agent's judgment, ranks the slices into waves and writes `Gardener Plan.md`. `/garden <id>` then delivers one slice, and `garden-plan sync` records the slices whose PRs merged.
+
+**Model and effort per role.** A new `models` key sets the model and the effort of each role (shaping, delivery, planner, spec-tester, implementer, reviewer, security verifier, build child), per harness. The kit defaults, `dev-loop.json` and `dev-loop.local.json` merge field by field, and `devloop models` shows the result and where each value comes from. `upgrade` writes the Codex agent models, and `build` uses the role values when no flag gives them.
+
+**Guarded Stage 7 push.** Stage 7 now pushes with `devloop push` (first push) and `devloop push --lease` (rebased branch), in Claude Code and in Codex. It pushes only the checked-out feature branch, never a tag or another branch, refuses `main`, `master` and a detached head, and with `--lease` a branch whose upstream differs. Both git guards deny `--lease` to a subagent.
+
+**Time ratchet without load noise.** When the gate goes red on slow tests, a new optional `commands.gate_retime` runs each red test again alone, and the lower time counts. The ratchet now counts only real suite growth and leaf ids, with a 10 s floor, and names why a test is red. `gate` names the tests that were red before on the same working tree and pass now as flaky, and `merge-check` waits for you on a PR that adds slow-marked tests.
+
+**Glossary map at Stage 0.** A repo with several bounded contexts can keep only a root `GLOSSARY-MAP.md` (or `CONTEXT-MAP.md`). spec-tester gets the map and each glossary it links.
+
+### 🔒 Security
+
+- The held-out suite is now walled from the main session too: in a feature worktree, before the first Stage 6 review table, a read, search or run of `tests/acceptance` is denied, also inside a quoted command string (`sh -c '...'`, `NAME=value`, `--opt=value`). No subagent but spec-tester can run the suite.
+- The two Codex walls (`git-guard.sh`, `acceptance-wall.sh`) now fail closed: a wall that crashes, times out or is missing blocks the tool call, as the Claude walls do.
+- The wall scan no longer misses a command hidden in a heredoc, in a `$( )` or backticks inside double quotes, or behind a `#`. A heredoc body is removed only when it is plainly data; any other unclear command counts as unreadable.
+- `devloop.py` pins git (no replace objects, no lazy fetch, no `core.fsmonitor`, no filter driver) for itself and each program it starts, and refuses a redirected linked worktree. `seal.sh` blocks when `seal-check` gives no JSON answer, and `cleanup` skips a worktree whose git folder is redirected.
+- A `devloop build` child cannot change what the host runs: run state and the kit reference `release-check` builds live in a host-only folder, and every reader checks the run state.
+- `merge-check` now waits for a human when a branch changes `inert_paths`, or deletes or breaks `dev-loop.json`, and it matches `merge_human_paths` with the case folding of macOS too.
+- `release-check` reports a security item written outside `## Deferred` (for example hidden in a fence) as unparsed, so it cannot drop an open item.
+
+### 🐛 Bug Fixes
+
+- `status` and `merge-check` find the branch of a spec with no issue when its name has a number (`feat/7-widget`), and the feature lookup follows `feature_slug`.
+- `merge-check` counts a file mode change in the reviewed range, and counts a squash after review as reviewed when the landed diff equals the reviewed diff.
+- The `release` skill description is valid YAML, so a harness that parses frontmatter strictly loads the skill.
+- The parallel review wave pins both Pocock review briefs to `origin/main...GATE_SHA`, so they review the same diff as the other reviewers.
+
+Full changes: https://github.com/tayebchlyah/heldout-dev-loop/compare/v3.1.1...v3.2.0-rc.1
+
 ## [3.1.1] - 2026-11-19
 
 ### ⬆️ Upgrade

@@ -1,6 +1,6 @@
 ---
 name: release
-description: Run a full release or release candidate: version, notes, audit, one release PR, tag, check of the published release. User-invoked only.
+description: "Run a full release or release candidate: version, notes, audit, one release PR, tag, check of the published release. User-invoked only."
 disable-model-invocation: true
 ---
 

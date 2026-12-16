@@ -157,8 +157,9 @@ def find_transcript(session: str, harness: str, env: Mapping[str, str], home: Pa
 
 def branch_slug(repo: Path) -> str | None:
     """The slug of the checked-out branch `<prefix>/<slug>` (a rebase in progress: its branch), or None."""
+    from status import feature_slug
     branch = checked_out_branch(repo)
-    return branch.rsplit("/", 1)[1].lower() if branch and "/" in branch else None
+    return feature_slug(repo, branch.rsplit("/", 1)[1]) if branch and "/" in branch else None
 
 
 def log_target(repo: Path, slug: str, notes: Path) -> Path | None:
@@ -206,11 +207,12 @@ INTENT_FIELDS = ("intent", "verified", "open", "next")
 
 def cmd_pause(args: argparse.Namespace) -> int:
     from status import detect
-    given = [name for name in (*INTENT_FIELDS, "agent", "runs") if getattr(args, name)]
+    given = [name for name in (*INTENT_FIELDS, "agent", "runs", "harness", "session", "transcript")
+             if getattr(args, name)]
     if args.clear and (given or args.event):
         return emit({"error": "--clear takes no other option"}, 2)
     if args.event and given:
-        return emit({"error": "--event takes no intent, agent or run option"}, 2)
+        return emit({"error": "--event takes no intent, agent, run, harness, session or transcript option"}, 2)
     agents = []
     for value in args.agent or []:
         agent_id, sep, task = value.partition("=")
@@ -247,8 +249,10 @@ def cmd_pause(args: argparse.Namespace) -> int:
         reason = event.get("error") or "unknown"
         message = event.get("last_assistant_message") or event.get("error_details")
     else:
-        session, harness = session_id(os.environ)
-        transcript = find_transcript(session, harness, os.environ, Path.home()) if session and harness else None
+        env_session, env_harness = session_id(os.environ)
+        session, harness = args.session or env_session, args.harness or env_harness
+        transcript = args.transcript or (
+            find_transcript(session, harness, os.environ, Path.home()) if session and harness else None)
         reason, message = "manual", None
     slug = named or branch_slug(repo)
     stage = ledger_last = last_decision = None

@@ -17,7 +17,7 @@ from typing import Callable
 import autonomy  # the scripts folder, on sys.path wherever the board package loads
 import release_rulings
 from notes_path import main_ref
-from status import cherry, detect_feature, rebasing
+from status import cherry, detect_feature, has_glossary, rebasing
 
 from . import sources, state, store
 
@@ -258,14 +258,14 @@ def evicted(dl: ModuleType, notes: Path) -> bool:
 
 def run(dl: ModuleType, repo: Path, notes: Path, home: Path, *, event: str | None, hook_cwd: Path | None,
         hook_session: str | None, claim: str | None, hook_agent: str | None = None,
-        hook_transcript: str | None = None) -> tuple[int, dict]:
+        hook_transcript: str | None = None, notes_refused: bool = False) -> tuple[int, dict]:
     payload: dict = {"notes": [], "removed": [], "board_note": None, "skipped": []}
     top = dl.git(repo, "rev-parse", "--show-toplevel")
     if top is None or not (Path(top) / "dev-loop.json").is_file():
         payload["skipped"].append(skip("no-dev-loop"))
         return 0, payload
     # Stage 0 (the conditions of `detect`, without its scan of every spec): no HEAD, or no glossary.
-    glossary = any((Path(top) / name).is_file() for name in ("GLOSSARY.md", "CONTEXT.md"))
+    glossary = has_glossary(Path(top))
     if dl.git(repo, "rev-parse", "HEAD") is None or not glossary:
         payload["skipped"].append(skip("stage-0"))
         return 0, payload
@@ -288,7 +288,7 @@ def run(dl: ModuleType, repo: Path, notes: Path, home: Path, *, event: str | Non
 
     trees = worktrees(dl, repo)
     notes_real = notes.resolve()
-    if any(inside(notes_real, root) for root in [*trees, common]):
+    if notes_refused or any(inside(notes_real, root) for root in [*trees, common]):
         payload["skipped"].append(skip("notes-in-repo"))
         state.save_last_run(state_dir, now, payload["skipped"])
         return 0, payload

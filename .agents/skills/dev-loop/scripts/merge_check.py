@@ -16,7 +16,7 @@ import devloop
 from devloop import emit, find_plan, frontmatter, git, specs
 from notes_path import NotesPathError, main_ref, resolve
 from seal.skills import listed_names, skill_roots
-from status import rebasing
+from status import branch_pattern, feature_slug, names_branch, rebasing
 import source_dirs
 
 
@@ -44,7 +44,8 @@ def is_ci_config(path: str) -> bool:
 
 def slug_branches(repo: Path, slug: str) -> list[str]:
     names = (git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").splitlines()
-    return sorted(n for n in names if n.lower().endswith(f"/{slug}"))
+    pattern = branch_pattern(repo, slug)
+    return sorted(n for n in names if names_branch(n, pattern))
 
 
 def branch_worktree(repo: Path, branch: str) -> Path | None:
@@ -90,6 +91,14 @@ MERGE_VALUES = ("auto", "human")
 ABSENT = object()
 
 
+TRUSTED_DEFAULTS = {"merge": "auto", "merge_human_paths": [], "file_size_exempt": [], "commands": None,
+                    "walled_skills": [], "source_dirs": ABSENT, "test_time": ABSENT, "inert_paths": []}
+
+
+def trusted_values(config: dict) -> dict:
+    return {k: config.get(k, default) for k, default in TRUSTED_DEFAULTS.items()}
+
+
 def config_shape_ok(config: dict) -> bool:
     """A known `merge`, and `merge_human_paths` items non-empty after strip and not ending in `/` (a directory
     pattern never matches under fnmatchcase: write `src/auth/*`)."""
@@ -119,12 +128,11 @@ def changed_paths(repo: Path, *revs: str) -> list[str]:
     return sorted(p for p in out.split("\0") if p)
 
 
-def patch_id(repo: Path, commit: str) -> str | None:
-    """`git patch-id --verbatim` (stable, whitespace kept) of the commit against its first parent: "" for an empty
-    diff, None when git fails (no first parent, for one). The diff flags keep `.gitattributes` and user config from
-    rendering two different changes the same way."""
-    diff = subprocess.run(["git", "-C", str(repo), "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                           "--no-renames", "--ignore-submodules=none", "-a", f"{commit}^1", commit], capture_output=True)
+DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "-a")
+
+
+def diff_patch_id(repo: Path, *revs: str) -> str | None:
+    diff = subprocess.run(["git", "-C", str(repo), "diff", *DIFF_FLAGS, *revs], capture_output=True)
     if diff.returncode != 0:
         return None
     out = subprocess.run(["git", "-C", str(repo), "patch-id", "--verbatim"], input=diff.stdout,
@@ -132,6 +140,27 @@ def patch_id(repo: Path, commit: str) -> str | None:
     if out.returncode != 0:
         return None
     return out.stdout.split()[0].decode() if out.stdout.split() else ""
+
+
+def patch_id(repo: Path, commit: str) -> str | None:
+    return diff_patch_id(repo, f"{commit}^1", commit)
+
+
+def mode_changes(repo: Path, *revs: str) -> list[tuple[str, str, str]] | None:
+    raw = subprocess.run(["git", "-C", str(repo), "diff", "--raw", "-z", *DIFF_FLAGS, *revs], capture_output=True)
+    if raw.returncode != 0:
+        return None
+    parts = raw.stdout.decode(errors="surrogateescape").split("\0")
+    return sorted((path, meta.split()[0], meta.split()[1])
+                  for meta, path in zip(parts[0::2], parts[1::2]) if meta)
+
+
+def range_matches(repo: Path, ref: str, head: str, reviewed: str) -> bool:
+    landing = diff_patch_id(repo, f"{ref}...{head}")
+    if not landing or landing != diff_patch_id(repo, f"{ref}...{reviewed}"):
+        return False
+    modes = mode_changes(repo, f"{ref}...{head}")
+    return modes is not None and modes == mode_changes(repo, f"{ref}...{reviewed}")
 
 
 def reviewed_head(worktree: Path | None, notes: Path, spec: Path | None) -> str | None:
@@ -166,7 +195,7 @@ def merge_check(args: argparse.Namespace) -> int:
         branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD") or ""
         if not top or "/" not in branch:
             return emit({"error": "no feature: run merge-check on a feature branch or pass --feature"}, 1)
-        worktree, slug = Path(top), branch.rsplit("/", 1)[1].lower()
+        worktree, slug = Path(top), feature_slug(repo, branch.rsplit("/", 1)[1])
     else:
         branches = slug_branches(repo, slug)
         if not branches:
@@ -202,21 +231,12 @@ def merge_check(args: argparse.Namespace) -> int:
     if config is not None:
         patterns = config.get("merge_human_paths", [])
         for path in landing_paths:
-            pattern = next((p for p in patterns if fnmatch.fnmatchcase(path, p)), None)
+            pattern = next((p for p in patterns if fnmatch.fnmatchcase(path, p)
+                            or fnmatch.fnmatchcase(apfs_fold(path), apfs_fold(p))), None)
             if pattern is not None:
                 reasons.append({"reason": "human-path", "path": path, "pattern": pattern})
-        trusted = (config.get("merge"), config.get("merge_human_paths"), config.get("file_size_exempt", []),
-                   config.get("commands"), config.get("walled_skills", []), config.get("source_dirs", ABSENT),
-                   config.get("test_time", ABSENT))
-        branch_config = read_config(repo, head)
-        if branch_config is None:
-            changed = trusted != (None, None, [], None, [], ABSENT, ABSENT)
-        else:
-            changed = (branch_config.get("merge"), branch_config.get("merge_human_paths"),
-                       branch_config.get("file_size_exempt", []), branch_config.get("commands"),
-                       branch_config.get("walled_skills", []), branch_config.get("source_dirs", ABSENT),
-                       branch_config.get("test_time", ABSENT)) != trusted
-        if changed:
+        head_config = read_config(repo, head)
+        if head_config is None or trusted_values(head_config) != trusted_values(config):
             reasons.append({"reason": "config-changed"})
         roots = [apfs_fold(root) for name in listed_names(config) for root in skill_roots(repo, ref, name)]
         reasons.extend({"reason": "walled-skill", "path": p} for p in landing_paths
@@ -227,6 +247,9 @@ def merge_check(args: argparse.Namespace) -> int:
 
     reasons.extend({"reason": "test-time-waived", "commit": w["commit"], "waiver": w["reason"]}
                    for w in ratchet.waivers(repo, ref, head))
+    slow = ratchet.slow_marked(repo, ref, head)
+    if slow:
+        reasons.append({"reason": "slow-marked", "ids": slow})
 
     reviewed = reviewed_head(worktree, notes, spec)
     # Only a sha counts, resolved to the full sha in the feature worktree: a ref name would follow later commits.
@@ -234,9 +257,10 @@ def merge_check(args: argparse.Namespace) -> int:
         reviewed = git(worktree, "rev-parse", "--verify", "-q", f"{reviewed}^{{commit}}") \
             if re.fullmatch(r"[0-9a-f]{7,40}", reviewed) else None
     minor: list[dict] = []
+    reviewed_range = reviewed is not None and range_matches(repo, ref, head, reviewed)
     if reviewed is None:
         reasons.append({"reason": "no-review"})
-    else:
+    elif not reviewed_range:
         base = git(repo, "merge-base", reviewed, ref)
         reviewed_pids = {c: patch_id(repo, c) for c in
                          git_out(repo, "rev-list", "--reverse", f"{base}..{reviewed}" if base else reviewed).split()}
@@ -274,4 +298,4 @@ def merge_check(args: argparse.Namespace) -> int:
             elif commit not in upstream:
                 reasons.append({"reason": "dropped", "commit": commit})
     return emit({"merge": "human" if reasons else "auto", "reasons": reasons, "reviewed": reviewed,
-                 "head": head, "branch": branch, "unreviewed_minor": minor, "feature": slug, "track": track}, 0)
+                 "head": head, "branch": branch, "unreviewed_minor": minor, "reviewed_range": reviewed_range, "feature": slug, "track": track}, 0)

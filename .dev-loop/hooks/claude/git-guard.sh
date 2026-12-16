@@ -180,7 +180,33 @@ has "${G}reset +--hard" && deny "Blocked: git reset --hard discards work. Use gi
 # A release tag push and gh release create also carry the release-check verdict (D14),
 # $2: "; release-check: ..." or empty. A subagent is denied without running the check.
 AGENT_ID=$(printf '%s' "$IN" | jq -r '.agent_id // empty')
-ask() { [ -n "$AGENT_ID" ] && deny "Global rule: $1 needs explicit permission, and a subagent cannot ask for it. Push from the main session."; jq -cn --arg r "Global rule: $1 needs explicit permission each time$2." '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'; exit 0; }
+ask() { [ -n "$AGENT_ID" ] && deny "Global rule: $1 needs explicit permission, and a subagent cannot ask for it. Push from the main session."; [ "${DEVLOOP_BUILD_CHILD:-}" = 1 ] && deny "Global rule: $1 needs explicit permission, and a build child (DEVLOOP_BUILD_CHILD=1) cannot ask for it. Stop and report it."; jq -cn --arg r "Global rule: $1 needs explicit permission each time$2." '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'; exit 0; }
+# #412: a subagent is denied devloop.py push --lease as a raw lease push, in any wrapper.
+if [ -n "$AGENT_ID" ]; then case $(printf '%s' "$CMD" | tr -d '\\\\"'"'"'') in *--l*|*push*|*devloop*) printf '%s' "$CMD" | python3 -I -c 'import os, shlex, sys
+PUNCT = ";&|()<>" + chr(96)
+READ = {"grep", "rg", "cat", "less", "head", "tail", "ls", "find", "echo", "printf"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su"}
+FEEDS = {"xargs", "-exec", "-execdir", "-ok", "-okdir"}
+EXPAND = "*?[$" + chr(96)
+lex = shlex.shlex(sys.stdin.read().replace("\n", ";"), posix=True, punctuation_chars=PUNCT)
+lex.whitespace_split, lex.commenters = True, ""
+words = list(lex)
+fed = any(w in FEEDS for w in words)
+seg = []
+for tok in [*words, ";"]:
+    if not (tok and all(c in PUNCT for c in tok)):
+        seg += tok.split() if seg[:1] and os.path.basename(seg[0]) in SHELLS else [tok]
+        continue
+    read = seg[:1] and not fed and (seg[0] in READ or seg[:2] == ["sed", "-n"]
+                                    or seg[0] == "git" and seg[1:2] in (["grep"], ["log"], ["show"], ["diff"]))
+    if seg and not read:
+        if any(len(w) > 2 and "--lease".startswith(w) for w in seg):
+            sys.exit(1)
+        run = next((i for i, w in enumerate(seg) if "devloop" in w
+                    or ("/" in w or w.endswith(".py")) and any(c in w for c in EXPAND[:-1])), None)
+        if run is not None and any(c in w for w in seg[run + 1:] for c in EXPAND):
+            sys.exit(1)
+    seg = []' 2>/dev/null || deny "Global rule: a force, delete, mirror, all, prune or tag push needs explicit permission, and a subagent cannot ask for it. Push from the main session." ;; esac; fi
 # allow-comment: dependency, the shell joins g''h into gh, so quotes and backslashes go first.
 if printf '%s' "$CMD" | tr -d '\\\\"'"'"'' | grep -Eq -e '(^|[^[:alnum:]_.-])(git|gh)([^[:alnum:]_.-]|$)'; then
   REASON=$(CMD="$CMD" CWD="$CWD" RAW="$RAW" AGENT_ID="$AGENT_ID" python3 -I "$(dirname "$0")/git-guard.py") || REASON="a command the guard failed to check"

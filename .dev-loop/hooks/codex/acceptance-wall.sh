@@ -3,7 +3,17 @@
 # name cannot be listed.
 # agent_id is present only in a subagent call.
 # spec_tester: no path names src/, app/, backend/ or frontend/. Any other subagent: no path names
-# tests/acceptance. Main session: no apply_patch of a file under tests/acceptance/; its Bash stays open.
+# tests/acceptance. Main session: no apply_patch of a file under tests/acceptance/. Its Bash read, search and
+# run rule (#421): in a walled worktree (a linked worktree on a branch with a / whose first segment is not
+# release, dev-loop.json at its top) Bash goes to devloop.py search-wall: no read, search or run of the suite
+# until the first Stage 6 review table of review-save. A release/ branch and the main checkout stay open; the
+# hook cwd is the session cwd, so a session started in the main checkout is open. Read: every word of
+# every command in a simple command is an operand but options, non-path positions and echo/printf words.
+# Run: no word position. Written gaps: a path in a variable or a substitution but $PWD and $HOME, input
+# redirection, git object syntax (git show HEAD:path), a $( ) inside double quotes, paths xargs reads
+# from stdin, a run through a command word of the run exception list (git bisect run), an early
+# review-save, a path into a walled worktree from a cwd outside it.
+# Subagent run rule: every subagent but spec_tester, in every checkout, cannot run the suite.
 # apply_patch (and its Edit, Write aliases): the paths are the patch file headers, never the body.
 # Every caller: no apply_patch of an installed kit file (kit files change only by upgrade).
 # Deny: exit 2 and one stderr line. The path match is deny-path.sh, in this folder.
@@ -16,8 +26,10 @@
 # One exception: after a search-scope block, search again on named source folders or with the suite excluded.
 # Search rule (#91): the Bash of a subagent but spec_tester cannot run a recursive search (grep -r, rg,
 # git grep, find) whose root is tests/acceptance or a folder above it, unless it excludes the
-# suite; the engine is devloop.py search-wall of the kit, skipped when no kit CLI is found, and a
-# CLI error blocks. Not walled: wrappers (xargs, env, command, sh -c, bash -c, eval), and ls -R, tree,
+# suite; the engine is devloop.py search-wall of the main checkout (a bare first entry of git worktree list:
+# the first worktree on branch main, when KIT_ROOT is not set), called on every subagent Bash, and
+# no CLI or a CLI error blocks; with a bare layout and no worktree of main that holds the kit, the line is
+# "Blocked: guard error: search check failed: no worktree of main holds the kit". Not walled: wrappers (xargs, env, command, sh -c, bash -c, eval), and ls -R, tree,
 # fd, ag, ack, git ls-files. The audit path rule backs up the search tools.
 # Tool walls (#97): MCP tools (mcp__*, read_mcp_resource, list_mcp_resources, list_mcp_resource_templates)
 # are denied to implementer and spec_tester; any other subagent gets the name rule on the path fields,
@@ -59,6 +71,40 @@ command -v jq >/dev/null 2>&1 || fail "jq is missing"
 printf '%s' "$input" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "hook input is not a JSON object"
 field() { printf '%s' "$input" | jq -r "$1 // empty"; }
 agent_id=$(field .agent_id) agent_type=$(field .agent_type) tool=$(field .tool_name) cwd=$(field .cwd)
+walled() {
+  [ -n "$cwd" ] || return 1
+  w_git=$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+  w_common=$(cd "$cwd" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || return 1
+  [ "$(cd "$w_git" && pwd -P)" != "$w_common" ] || return 1
+  w_branch=$(git -C "$cwd" symbolic-ref --short -q HEAD 2>/dev/null)
+  if [ -z "$w_branch" ]; then
+    for w_state in rebase-merge rebase-apply; do
+      [ -d "$w_git/$w_state" ] || continue
+      [ -f "$w_git/$w_state/head-name" ] && w_name=$(cat "$w_git/$w_state/head-name") && w_branch=${w_name#refs/heads/}
+      break
+    done
+  fi
+  case "$w_branch" in */*) ;; *) return 1 ;; esac
+  [ "$(printf '%s' "${w_branch%%/*}" | tr 'A-Z' 'a-z')" != release ] || return 1
+  w_top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || return 1
+  [ -f "$w_top/dev-loop.json" ]
+}
+search_check() {
+  main=$KIT_MAIN
+  [ -n "$main" ] || main=$(git -C "$cwd" worktree list --porcelain 2>/dev/null | awk 'NR==1{first=substr($0,10)} /^worktree /{p=substr($0,10);b=""} /^bare$/{bare=1} /^branch /{b=substr($0,8)} /^$/{if(!bare)exit; if(b=="refs/heads/main"){print p;exit}} END{if(!bare)print first}')
+  cli=${KIT_ROOT:-$main}/.agents/skills/dev-loop/scripts/devloop.py
+  if [ ! -f "$cli" ]; then
+    [ -z "$KIT_ROOT" ] && git -C "$cwd" worktree list --porcelain 2>/dev/null | grep -qx bare \
+      && fail "search check failed: no worktree of main holds the kit"
+    fail "search check failed"
+  fi
+  out=$(printf '%s' "$input" | python3 -I "$cli" search-wall 2>/dev/null) || fail "search check failed"
+  printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "search check failed"
+  if [ "$(printf '%s' "$out" | jq -r '.deny')" = true ]; then
+    printf '%s\n' "$(printf '%s' "$out" | jq -r '.reason')" >&2
+    exit 2
+  fi
+}
 
 case "$tool" in
   web*)
@@ -111,6 +157,7 @@ case "$tool" in
   apply_patch|Edit|Write) route=patch ;;
   *) exit 0 ;;
 esac
+[ -z "$agent_id" ] && [ "$tool" = Bash ] && walled && search_check
 if [ "$route" = fields ] && [ -n "$agent_id" ] && [ "$tool" != view_image ] && [ "$tool" != skillsread ]; then
   case "$agent_type" in implementer|spec_tester) echo "Blocked: MCP tools are closed to this agent. Read and search named folders with the file tools or the shell." >&2; exit 2 ;; esac
 fi
@@ -195,17 +242,7 @@ if [ -n "$verdict" ]; then
   echo "$reason" >&2
   exit 2
 fi
-word='(^|[^[:alnum:]_.-])([efr]?grep|rg|find)([^[:alnum:]_.-]|$)'
-main=$KIT_MAIN
-[ -n "$main" ] || main=$(git -C "$cwd" worktree list --porcelain 2>/dev/null | awk 'NR==1{w=substr($0,10)} /^bare$/{w=""} /^$/{exit} END{print w}')
-cli=${KIT_ROOT:-$main}/.agents/skills/dev-loop/scripts/devloop.py
-if [ "$tool" = Bash ] && [ -n "$agent_id" ] && [ "$agent_type" != spec_tester ] && [ -n "$top" ] && [ -f "$cli" ] \
-  && field .tool_input.command | grep -Eq "$word"; then
-  out=$(printf '%s' "$input" | python3 -I "$cli" search-wall 2>/dev/null) || fail "search check failed"
-  printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "search check failed"
-  if [ "$(printf '%s' "$out" | jq -r '.deny')" = true ]; then
-    printf '%s\n' "$(printf '%s' "$out" | jq -r '.reason')" >&2
-    exit 2
-  fi
+if [ "$tool" = Bash ] && [ -n "$agent_id" ] && [ "$agent_type" != spec_tester ]; then
+  search_check
 fi
 exit 0
