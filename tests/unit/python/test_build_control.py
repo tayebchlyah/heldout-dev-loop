@@ -17,7 +17,7 @@ from unittest import mock
 
 import support  # noqa: F401
 from build_fixtures import HANG_SECONDS, BuildSandbox, record
-from build_run import child, control, prepare, runs, supervise, targets
+from build_run import control, prepare, runs, supervise, targets
 from test_devloop import run_cli
 
 
@@ -204,7 +204,7 @@ class ControlTests(BuildSandbox):
         after = self.run_json(run)
         self.assertEqual((after["state"], after["result"]), ("ended", "cancelled"))
         self.assertFalse(runs.alive(data["child_pid"]))
-        gone = child.temp_folder(self.env, run)
+        gone = self.temp_folder(run)
         deadline = time.monotonic() + HANG_SECONDS
         while gone.exists() and time.monotonic() < deadline:
             time.sleep(0.05)

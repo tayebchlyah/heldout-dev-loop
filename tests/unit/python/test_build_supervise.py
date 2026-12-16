@@ -296,7 +296,7 @@ class SuperviseTests(BuildSandbox):
         self.assertEqual((data["state"], data["result"]), ("ended", "failed"))
         self.assertTrue(data["report"].startswith("supervisor error: "), data["report"])
         self.assertFalse((self.run_folder(run) / "nudge.json").exists())
-        self.assertFalse(child.temp_folder(self.env, run).exists())
+        self.assertFalse(self.temp_folder(run).exists())
         self.assertEqual(self.run_json("queued-b")["state"], "running")
         self.assertEqual(json.loads(self.pause_note(run).read_text())["intent"], f"build run {run} ended: failed")
 
@@ -320,13 +320,13 @@ class SuperviseTests(BuildSandbox):
                 self.supervise(run)
                 self.assertEqual(self.run_json(run)["result"], result)
                 self.assertEqual(self.invocations()[-1]["tmp_mode"], "0o700")
-                self.assertFalse(child.temp_folder(self.env, run).exists())
+                self.assertFalse(self.temp_folder(run).exists())
 
     def test_a_leftover_entry_at_the_temp_path_is_replaced(self) -> None:
         for kind, target in (("file", "G1"), ("link", "G2")):
             with self.subTest(kind):
                 run = self.prepared(target, no_issue=True)
-                path = child.temp_folder(self.env, run)
+                path = self.temp_folder(run)
                 if kind == "file":
                     path.write_text("x")
                 else:
@@ -344,7 +344,7 @@ class SuperviseTests(BuildSandbox):
     def test_a_read_only_subfolder_of_the_temp_folder_is_removed(self) -> None:
         self.plan({"exit": 0})
         run = self.prepared("G1", no_issue=True)
-        path = child.temp_folder(self.env, run)
+        path = self.temp_folder(run)
         (path / "ro").mkdir(parents=True)
         (path / "ro" / "x").write_text("x")
         (path / "ro").chmod(0o555)
@@ -422,7 +422,7 @@ class SuperviseTests(BuildSandbox):
     def test_an_unreadable_temp_subfolder_keeps_the_result(self) -> None:
         self.plan({"exit": 0})
         run = self.prepared("G1", no_issue=True)
-        path = child.temp_folder(self.env, run)
+        path = self.temp_folder(run)
         (path / "w" / "x").mkdir(parents=True)
         (path / "w").chmod(0o300)
         self.addCleanup(shutil.rmtree, path, True)
@@ -453,7 +453,7 @@ class SuperviseTests(BuildSandbox):
     def test_a_missing_caller_temp_folder_is_made(self) -> None:
         self.plan({"exit": 0})
         run = self.prepared("G1", no_issue=True)
-        path = child.temp_folder(self.env, run)
+        path = self.temp_folder(run)
         path.parent.rmdir()
         self.supervise(run)
         self.assertEqual(self.invocations()[-1]["tmp_mode"], "0o700")
@@ -465,7 +465,7 @@ class SuperviseTests(BuildSandbox):
         with mock.patch.object(child, "claude_argv", lambda *a, **k: [str(self.root / "missing-binary")]):
             self.supervise_here(run)
         self.assertEqual(self.run_json(run)["result"], "failed")
-        self.assertFalse(child.temp_folder(self.env, run).exists())
+        self.assertFalse(self.temp_folder(run).exists())
 
     def test_a_stop_ends_a_child_that_ignores_sigint_then_sigterm(self) -> None:
         sup = supervise._Supervisor(self.main, self.common, "x")
