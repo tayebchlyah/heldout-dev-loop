@@ -46,23 +46,8 @@ def child_env(env: Mapping[str, str], run_folder: Path, jobs: int, cpus: int | N
 
 def session_env(env: Mapping[str, str], temp: Path) -> dict[str, str]:
     """Environment of the child session: `env` with `TMPDIR` = `temp` and without the filter driver pins of `devloop.py`
-    (a `GIT_CONFIG_*` pair `filter.<name>.<suffix>` with a `devloop.FILTER_PINS` value), the other pairs renumbered."""
-    raw = env.get("GIT_CONFIG_COUNT", "")
-    count = int(raw) if raw.isdigit() else 0
-    names = {f"GIT_CONFIG_{part}_{i}" for i in range(count) for part in ("KEY", "VALUE")}
-    out = {k: v for k, v in env.items() if k not in names}
-    pins = {f".{suffix}": value for suffix, value in devloop.FILTER_PINS}
-    kept = []
-    for i in range(count):
-        key, value = env.get(f"GIT_CONFIG_KEY_{i}", ""), env.get(f"GIT_CONFIG_VALUE_{i}", "")
-        if not (key.startswith("filter.") and pins.get(key[key.rfind("."):]) == value):
-            kept.append((key, value))
-    for i, (key, value) in enumerate(kept):
-        out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"] = key, value
-    if count:
-        out["GIT_CONFIG_COUNT"] = str(len(kept))
-    out["TMPDIR"] = str(temp)
-    return out
+    (`devloop.unpin_filter_drivers`)."""
+    return {**devloop.unpin_filter_drivers(env), "TMPDIR": str(temp)}
 
 
 def temp_folder(env: Mapping[str, str], run: str) -> Path:
