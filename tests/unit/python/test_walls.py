@@ -225,22 +225,26 @@ class DenyWallScopeTests(unittest.TestCase):
             capture_output=True, check=False).returncode == 2
         walls = (lambda p: self.run_claude("deny-acceptance-to-subagents.sh", p).returncode == 2,
                  lambda p: self.run_claude("deny-path.sh", p, held).returncode == 2)
-        allowed = (f"cat > brief.md <<'EOF'\nNever read {held}.\nEOF",
+        read = f"$(cat {held}/a.py)"
+        allowed = (f"cat > brief.md <<'EOF'\nNever read {held}.\nEOF", f'cat <<"EOF"\n{read}\nEOF',
                    f'git commit -m "$(cat <<\'EOF\'\nskip {held}\nEOF\n)"', f"rg --iglob '!{held}' make",
                    f"find . ! -path '*/{held}/*'", f"git grep make -- . ':^{held}'", f"git grep make -- . :^{held}",
                    f"cd src && find . -path ./{held} -prune -o -print")
         blocked = (f"git diff -- . ':!x' {held}/a.py", f"cat > f <<'EOF'\nx\nEOF\ncat {held}/a.py",
                    f"grep -v x {held}/a.py", f"rg -g '{held}/**' make", f"find . -name x -o -path ./{held}",
                    f"cat -- ! -path {held}/test_x.py", f"cat -path {held}/x -prune",
-                   f"find . -path ./{held} -prune -o -print; cat {held}/test_x.py")
-        calls = [(wall, command, deny) for wall in (*walls, codex_wall)
+                   f"find . -path ./{held} -prune -o -print; cat {held}/test_x.py", f"cat <<EOF\n{read}\nEOF",
+                   f"cat <<-EOF\n\t{read}\n\tEOF", f"cat <<-'EOF'\n\t{read}\n\tEOF", f"cat <<\\EOF\n{read}\nEOF",
+                   f'cat <<E"OF"\n{read}\nEOF', f"cat <<'E.F'\n{read}\nE.F", f"cat <<<'EOF'\ncat {held}/a.py\nEOF")
+        codex_path = lambda p: "deny" in self.run_codex(p, held).stdout  # noqa: E731
+        calls = [(wall, command, deny) for wall in (*walls, codex_wall, codex_path)
                  for command, deny in [(c, False) for c in allowed] + [(c, True) for c in blocked]]
         with ThreadPoolExecutor(8) as pool:
             got = list(pool.map(lambda call: call[0]({**self.subagent({"command": call[1]}), "tool_name": "Bash",
                                                       "cwd": top}), calls))
         for (_, command, deny), denied in zip(calls, got):
             self.assertEqual(denied, deny, command)
-        for wall in (*walls, lambda p: "deny" in self.run_codex(p, held).stdout):
+        for wall in (*walls, codex_path):
             for glob, deny in (("!" + held + "/**", False), (held + "/**", True)):
                 payload = {**self.subagent({"pattern": "make", "path": ".", "glob": glob}), "tool_name": "Grep", "cwd": top}
                 self.assertEqual(wall(payload), deny, glob)
