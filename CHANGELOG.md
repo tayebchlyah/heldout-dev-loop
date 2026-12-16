@@ -7,7 +7,7 @@
 1. On each machine that runs Codex on the repo, update Codex to 0.173.0 or later. `check_setup.py --harness codex` fails below it.
 2. Run `npx github:tayebchlyah/heldout-dev-loop#v3.2.0-rc.1 upgrade` on a branch, in one PR, and merge it.
 3. Run `check_setup.py --harness claude|codex --repo .` and fix each line it gives. A bad `models` value fails it; "Codex agent drift" means: run `upgrade` again.
-4. On each machine that runs Codex on the repo, run `/hooks` and trust the changed dev-loop hooks. Codex skips `git-guard.sh` and `acceptance-wall.sh` until then, and `check_setup.py --harness codex` reports `pre_tool_use` untrusted.
+4. On each machine that runs Codex on the repo, run `/hooks` and trust the changed dev-loop hooks. Each dev-loop Codex hook command carries the kit hash, so `upgrade` changes the entry of all 7 events (`session_start`, `pre_tool_use`, `stop`, `subagent_start`, `subagent_stop`, `user_prompt_submit`, `post_tool_use`). Codex skips every dev-loop hook (gate, seal, walls) until then, and `check_setup.py --harness codex` reports each untrusted event.
 
 ### ✨ New Features
 

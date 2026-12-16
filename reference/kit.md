@@ -142,7 +142,7 @@ Kit test rules upgrade (#329): `references/tests.md` extends rule 3 (table rows 
 
 Codex network scope upgrade: Update Codex to 0.165.0 first (`check_setup.py` fails below it). `upgrade` merges `[features]`, `[permissions.dev-workspace.network]` and `[permissions.dev-workspace.network.domains]` key by key: each missing kit key is added, each project value is kept and named in a `kept your own <table> <key>` line. It adds `network_proxy`, `mode`, `allow_local_binding`, the domains and the `dev-docker` tables. Other tables keep the table-level merge.
 
-Codex fail-closed upgrade (#401): Update Codex to 0.173.0 first (`check_setup.py` fails below it). `upgrade` adds `onFailure: "block"` to the Codex `git-guard.sh` and `acceptance-wall.sh` entries in place, so a wall that times out, crashes or is missing blocks the tool call. That changes the hook `trusted_hash`, so Codex skips both walls until `/hooks` trusts them again; `upgrade` prints the `/hooks` line, and `check_setup.py --harness codex` reports `pre_tool_use` untrusted until then.
+Codex fail-closed upgrade (#401): Update Codex to 0.173.0 first (`check_setup.py` fails below it). `upgrade` adds `onFailure: "block"` to the Codex `git-guard.sh` and `acceptance-wall.sh` entries in place, so a wall that times out, crashes or is missing blocks the tool call. Each hook command holds the kit hash, so Codex skips every dev-loop hook until `/hooks` trusts it; `upgrade` prints the `/hooks` line, `check_setup.py --harness codex` reports `pre_tool_use` and 6 other events untrusted.
 
 3.0.0 upgrade (breaking): from 2.1.x, in this order.
 
