@@ -256,7 +256,7 @@ class _Supervisor:
         os.chmod(self.temp, 0o700)
         err = os.open(self.folder / "stderr.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
-            proc = subprocess.Popen(argv, cwd=worktree, env={**os.environ, "TMPDIR": str(self.temp)}, stdin=subprocess.DEVNULL,
+            proc = subprocess.Popen(argv, cwd=worktree, env=child.session_env(os.environ, self.temp), stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=err)
         except OSError:
             self.drop_temp()

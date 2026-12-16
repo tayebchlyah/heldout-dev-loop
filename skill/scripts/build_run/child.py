@@ -1,6 +1,6 @@
 """Child session of `devloop build`: environment, prompts and argv of a headless Claude Code or Codex run, kit setup check.
 
-Public API: `STRIP`, `STRIP_PREFIXES`, `TURN_RULE`, `caller_harness`, `child_env`, `temp_folder`, `account`, `prompt`, `continue_prompt`,
+Public API: `STRIP`, `STRIP_PREFIXES`, `TURN_RULE`, `caller_harness`, `child_env`, `session_env`, `temp_folder`, `account`, `prompt`, `continue_prompt`,
 `claude_argv`, `codex_grants`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
 """
 
@@ -41,6 +41,27 @@ def child_env(env: Mapping[str, str], run_folder: Path, jobs: int, cpus: int | N
     out = {k: v for k, v in env.items() if k not in STRIP and not k.startswith(STRIP_PREFIXES)}
     out["DEVLOOP_TEST_JOBS"] = str(max(2, (cpus or os.cpu_count() or 2) // jobs))
     out["DEVLOOP_BUILD_CHILD"] = "1"
+    return out
+
+
+def session_env(env: Mapping[str, str], temp: Path) -> dict[str, str]:
+    """Environment of the child session: `env` with `TMPDIR` = `temp` and without the filter driver pins of `devloop.py`
+    (a `GIT_CONFIG_*` pair `filter.<name>.<suffix>` with a `devloop.FILTER_PINS` value), the other pairs renumbered."""
+    raw = env.get("GIT_CONFIG_COUNT", "")
+    count = int(raw) if raw.isdigit() else 0
+    names = {f"GIT_CONFIG_{part}_{i}" for i in range(count) for part in ("KEY", "VALUE")}
+    out = {k: v for k, v in env.items() if k not in names}
+    pins = {f".{suffix}": value for suffix, value in devloop.FILTER_PINS}
+    kept = []
+    for i in range(count):
+        key, value = env.get(f"GIT_CONFIG_KEY_{i}", ""), env.get(f"GIT_CONFIG_VALUE_{i}", "")
+        if not (key.startswith("filter.") and pins.get(key[key.rfind("."):]) == value):
+            kept.append((key, value))
+    for i, (key, value) in enumerate(kept):
+        out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    if count:
+        out["GIT_CONFIG_COUNT"] = str(len(kept))
+    out["TMPDIR"] = str(temp)
     return out
 
 

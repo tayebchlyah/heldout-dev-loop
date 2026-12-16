@@ -145,6 +145,15 @@ class StartTests(BuildSandbox):
         self.assertEqual(leaked, [])
         self.assertEqual(self.run_json(run)["account"], "/acc/a")
 
+    def test_the_child_session_gets_no_filter_pin(self) -> None:
+        git(self.repo, "config", "filter.up.clean", "tr a-z A-Z")
+        run = self.start("--no-issue", "G1")["runs"][0]["run"]
+        self.wait_ended(run)
+        env = self.invocations()[0]["env"]
+        keys = [env[f"GIT_CONFIG_KEY_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))]
+        self.assertEqual([key for key in keys if key.startswith("filter.")], [])
+        self.assertIn("core.fsmonitor", keys)
+
     def test_a_queued_run_gets_the_caller_temp_folder(self) -> None:
         first, second = [r["run"] for r in self.start("--no-issue", "--jobs", "1", "G1", "G2")["runs"]]
         self.wait_ended(first)
