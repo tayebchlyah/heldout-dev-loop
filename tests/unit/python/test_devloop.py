@@ -502,15 +502,23 @@ class GateTests(Sandbox):
             ([case("same", "test", f"{top}/a.test.mjs"), case("same", "test", f"{top}/b.test.mjs")],
              (2, ["a.test.mjs::test::same", "b.test.mjs::test::same"], 2, 2)),
             ([case("same", "test", "/w/a.test.mjs")], (1, ["/w/a.test.mjs::test::same"], 1, 1)),
-            ([case("test_x (i=1)", "m.T", None), case("test_x (i=2)", "m.T", None, False)],
-             (1, ["m.T::test_x (i=1)"], 2, 1)),
+            ([case("test_x", "m.T", None, False), case("test_x [msg]", "m.T", None), case("test_x [msg] (i=1)", "m.T", None)],
+             (2, ["m.T::test_x [msg]", "m.T::test_x [msg] (i=1)"], 3, 1)),
+            ([case("renders [primary]", "test", None, False), case("renders [secondary]", "test", None, False)],
+             (0, [], 2, 2)),
+            ([case("test_x[p]", "m.T", None, False), case("test_x[q]", "m.T", None, False)],
+             (0, [], 2, 2)),
+            ([case("test_y (i=1)", "m.T", None, False), case("test_y (i=2)", "m.T", None, False)],
+             (0, [], 2, 2)),
+            ([case("test_x", "m.T", None, False), case("test_x (i=1)", "m.T", None), case("test_x (i=2)", "m.T", None, False)],
+             (1, ["m.T::test_x (i=1)"], 3, 1)),
         ]
         for cases, expected in rows:
             with self.subTest(expected=expected):
                 put(self.root / "j" / "r.xml", f"<testsuite>{''.join(cases)}</testsuite>")
                 self.assertEqual(gate.junit_failures(self.root / "j", top), expected)
         names = [s["name"] for s in gate.slowest(self.root / "j", top)]
-        self.assertEqual(names, ["m.T::test_x (i=1)", "m.T::test_x (i=2)"])
+        self.assertEqual(names, ["m.T::test_x", "m.T::test_x (i=1)", "m.T::test_x (i=2)"])
 
     def test_slowest_from_junit_xml(self) -> None:
         put(self.root / "junit.xml", JUNIT)
