@@ -116,6 +116,7 @@ def git(repo: Path, *args: str) -> str | None:
 
 GIT_ENV_PINS = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}
 GIT_CONFIG_PINS = (("core.fsmonitor", "false"), ("log.showSignature", "false"), ("diff.autoRefreshIndex", "false"))
+FILTER_PINS = (("clean", ""), ("process", ""), ("required", "false"))
 
 
 def pin_git(env: MutableMapping[str, str]) -> None:
@@ -139,7 +140,7 @@ def pin_filter_drivers(repo: Path, env: MutableMapping[str, str]) -> None:
     names = sorted({m.group(1) for line in result.stdout.split("\n") if (m := re.match(r"^filter\.(.*)\.[^.]*$", line))})
     count = int(env["GIT_CONFIG_COUNT"])
     for name in names:
-        for suffix, value in (("clean", ""), ("process", ""), ("required", "false")):
+        for suffix, value in FILTER_PINS:
             env[f"GIT_CONFIG_KEY_{count}"] = f"filter.{name}.{suffix}"
             env[f"GIT_CONFIG_VALUE_{count}"] = value
             count += 1

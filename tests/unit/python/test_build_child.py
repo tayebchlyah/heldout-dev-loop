@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+import devloop
 import support  # noqa: F401
 from build_run import child
 
@@ -33,6 +36,45 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(out["DEVLOOP_TEST_JOBS"], "2")
         self.assertEqual(child.child_env(env, RUN, 3, cpus=12)["DEVLOOP_TEST_JOBS"], "4")
         self.assertEqual(child.child_env(out, RUN, 3, cpus=12), child.child_env(env, RUN, 3, cpus=12))
+
+    def test_session_env_drops_the_filter_pins_and_keeps_the_other_pairs(self) -> None:
+        env = {"PATH": "/bin", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "caller"}
+        devloop.pin_git(env)
+        pinned = int(env["GIT_CONFIG_COUNT"])
+        for suffix, value in devloop.FILTER_PINS:
+            env[f"GIT_CONFIG_KEY_{pinned}"], env[f"GIT_CONFIG_VALUE_{pinned}"] = f"filter.lfs.{suffix}", value
+            pinned += 1
+        env[f"GIT_CONFIG_KEY_{pinned}"], env[f"GIT_CONFIG_VALUE_{pinned}"] = "filter.own.clean", "tr a-z A-Z"
+        env["GIT_CONFIG_COUNT"] = str(pinned + 1)
+        out = child.session_env(env, Path("/t/devloop-build-r1"))
+        count = int(out["GIT_CONFIG_COUNT"])
+        pairs = [(out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"]) for i in range(count)]
+        self.assertEqual(pairs, [("user.name", "caller"), *devloop.GIT_CONFIG_PINS, ("filter.own.clean", "tr a-z A-Z")])
+        self.assertEqual(sorted(k for k in out if k.startswith("GIT_CONFIG_")),
+                         sorted(["GIT_CONFIG_COUNT"] + [f"GIT_CONFIG_{part}_{i}" for i in range(count) for part in ("KEY", "VALUE")]))
+        self.assertEqual({name: out[name] for name in devloop.GIT_ENV_PINS}, devloop.GIT_ENV_PINS)
+        self.assertEqual((out["TMPDIR"], out["PATH"]), ("/t/devloop-build-r1", "/bin"))
+        self.assertEqual(child.session_env({"PATH": "/bin"}, Path("/t/x")), {"PATH": "/bin", "TMPDIR": "/t/x"})
+
+    def test_a_git_add_in_the_session_env_runs_the_repo_clean_filter(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        for argv in (["init", "-q"], ["config", "filter.up.clean", "tr a-z A-Z"]):
+            subprocess.run(["git", *argv], cwd=repo, check=True)
+        (repo / ".gitattributes").write_text("*.txt filter=up\n")
+        (repo / "a.txt").write_text("hello\n")
+        env = dict(os.environ)
+        devloop.pin_git(env)
+        devloop.pin_filter_drivers(repo, env)
+
+        def stored(run_env: dict[str, str]) -> str:
+            subprocess.run(["git", "add", "a.txt"], cwd=repo, env=run_env, check=True)
+            blob = subprocess.run(["git", "cat-file", "-p", ":a.txt"], cwd=repo, capture_output=True, text=True, check=True).stdout
+            subprocess.run(["git", "rm", "-q", "-f", "--cached", "a.txt"], cwd=repo, check=True)
+            return blob
+
+        self.assertEqual(stored(env), "hello\n")
+        self.assertEqual(stored(child.session_env(env, repo)), "HELLO\n")
 
     def test_temp_folder(self) -> None:
         self.assertEqual(child.temp_folder({"TMPDIR": "/t"}, "r1"), Path("/t/devloop-build-r1"))
