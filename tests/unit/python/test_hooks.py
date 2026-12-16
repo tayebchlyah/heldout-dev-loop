@@ -302,7 +302,6 @@ class HookPlantedProgramTests(unittest.TestCase):
                     self.assertIn("gate ran", json.loads(result.stdout)["reason"])
 
     def plant_index_hook(self) -> float:
-        self.env.pop("GIT_OPTIONAL_LOCKS", None)
         write(self.repo / ".husky" / "post-index-change", f"#!/bin/sh\necho x >> {self.marker}\n")
         os.chmod(self.repo / ".husky" / "post-index-change", 0o755)
         self.git("-C", str(self.repo), "config", "core.hooksPath", ".husky")
@@ -354,7 +353,6 @@ class HookPlantedProgramTests(unittest.TestCase):
                 self.assertIn("gate ran", json.loads(self.stop(harness).stdout)["reason"])
 
     def test_the_pin_stops_a_promisor_lazy_fetch(self) -> None:
-        self.env.pop("GIT_NO_LAZY_FETCH", None)
         sub = self.root / "sub"
         self.git("init", "-q", "--bare", str(sub))
         for key, value in [("extensions.partialClone", "origin"), ("remote.origin.promisor", "true"),
