@@ -905,7 +905,8 @@
    "tests/unit/python/test_second_review.py",
    "tests/unit/python/test_skill_hooks.py",
    "tests/unit/python/test_source_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "claude/hooks/deny-ask.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -950,7 +951,8 @@
    "tests/unit/python/test_search_hooks.py",
    "tests/unit/python/test_second_review.py",
    "tests/unit/python/test_source_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "claude/hooks/gate-snapshot.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1015,7 +1017,8 @@
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
    "tests/unit/python/test_second_review.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "claude/hooks/git-guard.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1040,7 +1043,8 @@
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
    "tests/unit/python/test_second_review.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "claude/hooks/git-pin.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1070,7 +1074,8 @@
    "tests/unit/python/test_second_review.py",
    "tests/unit/python/test_skill_hooks.py",
    "tests/unit/python/test_source_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "claude/hooks/pause.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1152,7 +1157,8 @@
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
    "tests/unit/python/test_second_review.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "claude/settings.fragment.json": [
    "tests/unit/node/board-github.test.mjs",
@@ -1369,7 +1375,8 @@
    "tests/unit/python/test_seal_hooks.py",
    "tests/unit/python/test_search_hooks.py",
    "tests/unit/python/test_source_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/board.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1390,7 +1397,8 @@
    "tests/unit/python/test_release.py",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/common.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1411,7 +1419,8 @@
    "tests/unit/python/test_release.py",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/deny-path.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1435,7 +1444,8 @@
    "tests/unit/python/test_seal_hooks.py",
    "tests/unit/python/test_search_hooks.py",
    "tests/unit/python/test_source_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/gate.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1455,7 +1465,8 @@
    "tests/unit/python/test_release.py",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/git-guard.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1479,7 +1490,8 @@
    "tests/unit/python/test_release_guard.py",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/git-guard.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1503,7 +1515,8 @@
    "tests/unit/python/test_release_guard.py",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/git-pin.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1532,7 +1545,8 @@
    "tests/unit/python/test_seal_hooks.py",
    "tests/unit/python/test_search_hooks.py",
    "tests/unit/python/test_source_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/macos.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1553,7 +1567,8 @@
    "tests/unit/python/test_release.py",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/macos_policy.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1577,7 +1592,8 @@
    "tests/unit/python/test_seal_hooks.py",
    "tests/unit/python/test_skill_text.py",
    "tests/unit/python/test_upstream_watch.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/sandbox.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1597,7 +1613,8 @@
    "tests/unit/python/test_release.py",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/hooks/seal.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1637,7 +1654,8 @@
    "tests/unit/python/test_release.py",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "codex/rules/default.rules": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3060,7 +3078,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/board/__init__.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3105,7 +3124,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/board/board-note.md": [
    "tests/unit/node/board-note.test.mjs",
@@ -3279,7 +3299,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/board/state.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3322,7 +3343,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/board/store.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3367,7 +3389,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/board/writer.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3410,7 +3433,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/capabilities.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3454,7 +3478,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/capture.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3512,7 +3537,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/ci.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3548,7 +3574,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/ci_skip.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3611,7 +3638,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/cleanup.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3726,7 +3754,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/drive.mjs": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3878,7 +3907,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/metrics.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3918,7 +3948,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/mutation/__init__.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -3958,7 +3989,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/mutation/adapter.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4063,7 +4095,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/mutation/setup.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4098,7 +4131,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/mutation/stryker.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4345,7 +4379,8 @@
    "tests/unit/python/test_upstream_watch.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/ratchet.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4440,7 +4475,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/release_carry.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4503,7 +4539,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/release_rulings.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4566,7 +4603,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/retro.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4698,7 +4736,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/seal/audit.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4747,7 +4786,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/seal/check.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4810,7 +4850,8 @@
    "tests/unit/python/test_skill_hooks.py",
    "tests/unit/python/test_skill_wall.py",
    "tests/unit/python/test_source_audit.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/seal/search.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4861,7 +4902,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/seal/skills.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4935,7 +4977,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/seal/value.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -4970,7 +5013,8 @@
    "tests/unit/python/test_skill_hooks.py",
    "tests/unit/python/test_skill_wall.py",
    "tests/unit/python/test_source_audit.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/seal/weakened.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -5034,7 +5078,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/security_skill.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -5070,7 +5115,8 @@
    "tests/unit/python/test_upstream_watch.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/size.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -5119,7 +5165,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/source_dirs.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -5204,7 +5251,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/source_wall.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -5268,7 +5316,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/status.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -5346,7 +5395,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skill/scripts/verify.py": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -5382,7 +5432,8 @@
    "tests/unit/python/test_support.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "skills/continue/SKILL.md": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -6124,7 +6175,8 @@
    "tests/unit/python/test_upstream_watch.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "tests/unit/python/test_audit_brief.py": [
    "tests/unit/node/payload.test.mjs",
@@ -6429,7 +6481,8 @@
    "tests/unit/python/test_suite_lock.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "tests/unit/python/test_feature_gate.py": [
    "tests/unit/node/payload.test.mjs",
@@ -6844,7 +6897,8 @@
    "tests/unit/python/test_source_audit.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "tests/unit/python/test_seal_check.py": [
    "tests/unit/node/payload.test.mjs",
@@ -6870,7 +6924,8 @@
    "tests/unit/python/test_skill_wall.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "tests/unit/python/test_seal_patch.py": [
    "tests/unit/node/payload.test.mjs",
@@ -6907,7 +6962,8 @@
    "tests/unit/python/test_skill_wall.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "tests/unit/python/test_second_review.py": [
    "tests/unit/node/payload.test.mjs",
@@ -7084,7 +7140,17 @@
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_verify.py",
    "tests/unit/python/test_verify_playwright.py",
-   "tests/unit/python/test_walls.py"
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
+  ],
+  "tests/unit/python/test_worktree_wall.py": [
+   "tests/unit/node/payload.test.mjs",
+   "tests/unit/python/test_repo_docs.py",
+   "tests/unit/python/test_repo_rules.py",
+   "tests/unit/python/test_verify.py",
+   "tests/unit/python/test_verify_playwright.py",
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "upstream.json": [
    "tests/unit/node/payload.test.mjs",

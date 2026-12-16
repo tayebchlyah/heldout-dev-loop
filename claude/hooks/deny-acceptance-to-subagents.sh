@@ -301,7 +301,24 @@ CANDIDATES=$(echo "$IN" | jq -r '
   # name a path without reaching it.
   def find_clean: gsub("(?<o>(^|[ \t])-(path|ipath|wholename|name|iname) +)[^ \t\n;|&]+(?= +-prune)"; "\(.o)")
     | gsub("(?<o>(^|[ \t])(-not|!) +-path +)[^ \t\n;|&]+"; "\(.o)");
-  def clean: gsub("(?<!<)<<[ \t]*(?<q>[\u0027\"])(?<d>[A-Za-z_][A-Za-z0-9_]*)\\k<q>(?<r>[^\n]*)\n(?:[^\n]*\n)*?\\k<d>(?=\n|$)"; "<<\(.d)\(.r)")
+  def hd_rx: "<<[ \t]*(?<q>[\u0027\"])(?<d>[A-Za-z_][A-Za-z0-9_]*)\\k<q>";
+  def hd: . as $t | ($t | split("\n")) as $l | ($l | length) as $n
+    | def go($i; $o):
+        if $i >= $n then $o
+        else $l[$i] as $s
+          | if ($s | contains("<<") | not) then go($i + 1; $o + [$s])
+            elif ($o | join("\n") | test("[\u0027\"`()\\\\<]"))
+              or ($s | test("^[ \t]*(cat|tee)(?:[ \t]+(?:<<[ \t]*([\u0027\"])[A-Za-z_][A-Za-z0-9_]*\\2|[A-Za-z0-9_./>@%+,:=~-]+))*[ \t]*$") | not) then null
+            else [$s | match(hd_rx; "g") | .captures[] | select(.name == "d") | .string] as $ds
+              | (reduce $ds[] as $d ($i + 1;
+                  if . == null then null
+                  else (first(range(.; $n) | select($l[.] == $d)) // null) as $k
+                    | if $k == null then null else $k + 1 end end)) as $j
+              | if $j == null then null else go($j; $o + [$s | gsub(hd_rx; "")]) end
+            end
+        end;
+    go(0; []) | if . == null then $t else join("\n") end;
+  def clean: hd
     | gsub("(:!|:\\^|:\\([^)]*exclude[^)]*\\)|--exclude-dir=)[^ \t\n;|&]*"; "")
     | gsub("(?<g>grep( +-[A-Za-z]+)* +-[A-Za-z]*v[A-Za-z]*) +[^ \t\n;|&]+"; "\(.g)")
     | gsub("(?<o>(^|[ \t])(-g|--glob|--iglob)(=| *)[\u0027\"]?)![^ \t\n;|&\u0027\"]*"; "\(.o)")
