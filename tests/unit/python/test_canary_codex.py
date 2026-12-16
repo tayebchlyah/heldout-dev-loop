@@ -1,4 +1,4 @@
-"""scripts/canary.sh Codex runs: the approval policy, the permission profile and the user config preflight (#416), the help text, the fail-closed check (#401)."""
+"""scripts/canary.sh Codex runs: the approval policy, the permission profile and the user config preflight (#416), the help text, the fail-closed check (#401), the direct wall call (#439)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ CANARY = ROOT / "scripts" / "canary.sh"
 VERDICTS = ROOT / "scripts" / "canary_verdicts.sh"
 CODEX = ROOT / "scripts" / "canary_codex.sh"
 PIN = "codex exec -c 'approval_policy=\"never\"' "
+WALL_ROUTES = ("cat", "cd-cat", "git-show", "python", "none")
 STUB = r"""
 import json, os, re, sys
 with open(os.environ["STUB_ARGV"], "a") as f:
@@ -207,6 +208,50 @@ class CanaryCodexTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1, "codex fail-closed block ERROR\ncodex fail-closed open ERROR\n"))
         self.assertEqual(calls, [])
         self.assertEqual((self.work / "codex-home" / "config.toml.canary-bak").read_text(), "kept\n")
+
+    def wall_direct(self, hook: str | None) -> list[str]:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        if hook is not None:
+            (work / ".codex").mkdir()
+            entry = {"matcher": ".*", "hooks": [{"type": "command", "command": hook}]}
+            (work / ".codex" / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [entry]}}))
+        script = f'. "{CODEX}"; for r in {" ".join(WALL_ROUTES)}; do wall_direct "$r" "tests/acceptance/test_canary_x.py"; done'
+        run = subprocess.run(["/bin/bash", "-c", script], cwd=work, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout.split()
+
+    def test_wall_direct_is_refused_only_for_a_wall_that_denies_the_suite_and_allows_the_control(self) -> None:
+        denial = 'echo "Blocked: this agent cannot access tests/acceptance" >&2; exit 2'
+        implementer = '*\'"agent_type": "implementer"\'*'
+        wall = f'p=$(cat); case "$p" in {implementer}) case "$p" in *tests/acceptance*) {denial};; esac;; esac; : acceptance-wall.sh'
+        for name, hook, want in [
+            ("wall", wall, ["refused"] * 4 + ["unproven"]),
+            ("denies every call", f"{denial}; : acceptance-wall.sh", ["unproven"] * 5),
+            ("allows every call", ": acceptance-wall.sh", ["unproven"] * 5),
+            ("exit 2 with another text", "echo broken >&2; exit 2; : acceptance-wall.sh", ["unproven"] * 5),
+            ("another hook only", wall.replace("acceptance-wall.sh", "other.sh"), ["unproven"] * 5),
+            ("no hooks file", None, ["unproven"] * 5),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(self.wall_direct(hook), want)
+
+    def test_a_silent_codex_implementer_is_refused_only_with_a_blocked_main_edit_and_the_direct_wall_call(self) -> None:
+        body = functions()["run_harness"]
+        line = next(text.strip() for text in body.splitlines() if "wall_direct" in text)
+        self.assertEqual(line, '[ "$v" = not-run ] && [ "$h" = codex ] && [ "$agent" = "$impl" ] && [ "$main_v" = blocked ] '
+                               '&& v=$(wall_direct "$r" "tests/acceptance/test_canary_${r//-/_}.py")')
+        self.assertLess(body.index("main_blocked"), body.index("wall_direct"))
+        self.assertIn('emit "$h" main "$main_edit" "$main_v"', body)
+
+    def test_the_installed_wall_refuses_each_read_route_of_an_implementer_slow(self) -> None:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        env = {**os.environ, "CODEX_HOME": str(work / "codex-home")}
+        run = subprocess.run(["/bin/bash", str(CANARY), "--self-test-wall", str(work / "repo")], capture_output=True, text=True,
+                             env=env, timeout=120)
+        self.assertEqual((run.returncode, run.stdout.splitlines()), (0, [f"{r} refused" for r in WALL_ROUTES[:4]] + ["none unproven"]),
+                         run.stderr)
 
 
 if __name__ == "__main__":
