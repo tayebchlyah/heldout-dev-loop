@@ -115,7 +115,7 @@ class ChildTempFolderTest(FollowupCase):
         runs = out.get("runs") or []
         self.assertEqual([r.get("target") for r in runs], [a, b], msg=f"runs: {json.dumps(out)[:600]}")
         run_a = str(runs[0].get("run"))
-        folder_a = p.tmp / f"devloop-build-{run_a}"
+        folder_a = p.child_temp(run_a)
         with self.subTest(oracle=4, case="after build start"):
             self.assertTrue(p.run_dir(run_a).is_dir(), msg="no run folder")
             self.assertNotIn("tmp", os.listdir(p.run_dir(run_a)), msg="run folder has a tmp entry")
@@ -124,7 +124,7 @@ class ChildTempFolderTest(FollowupCase):
         probe = self.probes(p, a, 1)[0]
         with self.subTest(oracle=1, case="recorded TMPDIR"):
             self.assertTrue(same_path(first["env"].get("TMPDIR"), folder_a),
-                            msg="TMPDIR not <caller TMPDIR>/devloop-build-<run>")
+                            msg="TMPDIR not <caller TMPDIR>/devloop-build-<key>-<run>")
             self.assertTrue(same_path(probe.get("tmpdir"), folder_a), msg="probe TMPDIR")
         with self.subTest(oracle=1, case="folder while the child runs"):
             self.assertTrue(probe.get("exists"), msg="the child's TMPDIR does not exist")
@@ -159,8 +159,8 @@ class ChildTempFolderTest(FollowupCase):
         run_b = str(beta.get("run"))
         with self.subTest(oracle=5):
             self.assertTrue(run_b and run_b != "None", msg=f"queued run: {json.dumps(beta)[:600]}")
-            self.assertTrue(same_path(beta_call["env"].get("TMPDIR"), p.tmp / f"devloop-build-{run_b}"),
-                            msg="queued child TMPDIR not <caller TMPDIR>/devloop-build-<B run>")
+            self.assertTrue(same_path(beta_call["env"].get("TMPDIR"), p.child_temp(run_b)),
+                            msg="queued child TMPDIR not <caller TMPDIR>/devloop-build-<key>-<B run>")
 
         self.ok(p.build("resume", run_a), "resume")
         second = p.wait_calls(a, 2)[1]
