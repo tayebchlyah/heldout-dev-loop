@@ -51,7 +51,7 @@ SOFTWARE.
 
 ## Code volume
 
-Source: Ponytail v5.3.3 `AGENTS.md` (https://github.com/DietrichGebert/ponytail, commit `7801d06`), copied verbatim, first-person ponytail-repo line dropped, bug-fix line scoped to named folders.
+Source: Ponytail v5.4.0 `AGENTS.md` (https://github.com/DietrichGebert/ponytail, commit `4b36f09`), copied verbatim, first-person ponytail-repo line dropped, bug-fix line scoped to named folders.
 
 ### Before you write
 

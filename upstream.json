@@ -25,8 +25,8 @@
       "name": "superpowers",
       "repo": "obra/superpowers",
       "signal": "release",
-      "pin": "v7.0.2",
-      "version": "7.0.2",
+      "pin": "v7.1.0",
+      "version": "7.1.0",
       "paths": [
         "skills/brainstorming/builder-check-prompt.md",
         "skills/executing-plans/",
@@ -41,8 +41,8 @@
       "name": "agent-skills",
       "repo": "addyosmani/agent-skills",
       "signal": "release",
-      "pin": "0.6.19",
-      "version": "0.6.19",
+      "pin": "0.6.20",
+      "version": "0.6.20",
       "paths": ["skills/doubt-driven-development/SKILL.md", "skills/security-and-hardening/SKILL.md"],
       "local": ["skill/references/spec.md"]
     },
@@ -50,8 +50,8 @@
       "name": "ponytail",
       "repo": "DietrichGebert/ponytail",
       "signal": "release",
-      "pin": "v5.3.3",
-      "version": "v5.3.3",
+      "pin": "v5.4.0",
+      "version": "v5.4.0",
       "paths": ["AGENTS.md"],
       "local": ["skill/references/building.md"]
     },
@@ -81,8 +81,8 @@
       "name": "codex-sandbox",
       "repo": "openai/codex",
       "signal": "release",
-      "pin": "rust-v0.174.0",
-      "version": "rust-v0.174.0",
+      "pin": "rust-v0.179.0",
+      "version": "rust-v0.179.0",
       "paths": [
         "codex-rs/sandboxing/src/seatbelt_base_policy.sbpl",
         "codex-rs/sandboxing/src/seatbelt_network_policy.sbpl",
@@ -99,6 +99,7 @@
       "tree": "ccbc33ed119b28c3ef7b44a7e2081ab191ad63af",
       "pin": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
       "version": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+      "ignored": "bf3bd9717224b862e74f370be9d34b163c6e3d67",
       "paths": ["skills/security-audit/"],
       "local": ["reference/kit.md", "README.md", "docs/usage.md", "skill/scripts/security_skill.py", "reference/cli/audit-run.md"]
     }
