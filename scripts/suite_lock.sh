@@ -93,7 +93,10 @@ except BlockingIOError:
         sys.exit(3)
     holder = lines[0] if lines and lines[0] else "an unknown worktree"
     if first:
-        holder = (queue / first[0]).read_text().strip() or holder
+        try:
+            holder = (queue / first[0]).read_text().strip() or holder
+        except OSError:
+            pass
     shell, ticket, mine = os.getppid(), None, None
     if queue:
         ticket = queue / f"{arrived:020d}-{shell}"

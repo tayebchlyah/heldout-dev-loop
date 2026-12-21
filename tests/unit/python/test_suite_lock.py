@@ -187,6 +187,24 @@ class SuiteLockTests(unittest.TestCase):
         self.assertEqual(wait_line(taker.stderr, "waiting"),
                          "suite lock: waiting for the suite run in /planted/worktree (queue place 2)")
 
+    def test_a_first_ticket_that_cannot_be_read_keeps_the_lock_holder_name(self) -> None:
+        self.queue_dir().mkdir(parents=True)
+        planted = self.session(
+            sys.executable, "-c",
+            "import fcntl, os, sys, time\n"
+            "q = sys.argv[1] + '/.planting'\n"
+            "os.mkdir(q)\n"
+            "fd = os.open(q, os.O_RDONLY)\n"
+            "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+            "os.rename(q, sys.argv[1] + f'/{1:020d}-{os.getpid()}')\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(60)\n",
+            str(self.queue_dir()))
+        self.assertEqual(wait_line(planted.stdout, "ready"), "ready")
+        taker = self.spawn(TAKE)
+        self.assertEqual(wait_line(taker.stderr, "waiting"),
+                         "suite lock: waiting for the suite run in an unknown worktree (queue place 2)")
+
     def test_a_waiter_whose_shell_is_killed_exits_and_removes_its_ticket(self) -> None:
         self.hold(self.main)
         proc = self.waiter("A", self.main.parent / "order.txt")
