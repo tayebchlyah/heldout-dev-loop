@@ -538,6 +538,10 @@ class Project:
     def wt_git_dir(self, run: str) -> Path:
         return self.common / "worktrees" / run
 
+    def child_temp(self, run: str, tmp: Path | None = None) -> Path:
+        """`<caller TMPDIR>/devloop-build-<key>-<run>` of this repository (spec: 20261221 Build Child Temp Key)."""
+        return (tmp or self.tmp) / f"devloop-build-{repo_key(self.common)}-{run}"
+
     def status_of(self, run: str) -> dict:
         code, out = self.build("status", "--run", run)
         found = [r for r in out.get("runs") or [] if r.get("run") == run]
@@ -681,6 +685,11 @@ class BuildCase(unittest.TestCase):
             return False
         state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
         return not state.strip().startswith("Z")
+
+
+def repo_key(common: Path) -> str:
+    """D2 of the Build Child Temp Key spec: the first 8 hex digits of the SHA-256 of the resolved common dir path."""
+    return hashlib.sha256(str(Path(common).resolve()).encode("utf-8")).hexdigest()[:8]
 
 
 def same_path(a: object, b: Path) -> bool:
