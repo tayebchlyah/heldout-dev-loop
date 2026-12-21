@@ -128,7 +128,7 @@ class TempLinkTest(GuardCase):
         self.assertEqual(ended.get("result"), "stopped", msg=f"run: {json.dumps(ended)[:600]}")
         self.assertTrue([r for r in jsonl(p.fakes / "links.jsonl") if r.get("target") == a],
                         msg="the fake planted no link")
-        temp = p.tmp / f"devloop-build-{run}"
+        temp = p.child_temp(run)
         deadline = time.time() + 15
         while os.path.lexists(temp) and time.time() < deadline:
             time.sleep(0.2)
