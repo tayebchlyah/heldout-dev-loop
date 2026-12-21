@@ -106,6 +106,7 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(child.temp_folder({"TMPDIR": "/t"}, one, "r1"), Path(f"/t/devloop-build-{key}-r1"))
         for env in ({}, {"TMPDIR": ""}):
             self.assertEqual(child.temp_folder(env, one, "r1"), Path(tempfile.gettempdir()) / f"devloop-build-{key}-r1")
+        self.assertEqual(child.temp_folder({"TMPDIR": "/t"}, Path("/devloop-key-pin/.git"), "r1"), Path("/t/devloop-build-64ea35d5-r1"))
         self.assertNotEqual(child.temp_folder({"TMPDIR": "/t"}, one, "r1"), child.temp_folder({"TMPDIR": "/t"}, two, "r1"))
         self.assertEqual(child.temp_folder({"TMPDIR": "/t"}, repos / "one" / "x" / ".." / ".git", "r1"),
                          child.temp_folder({"TMPDIR": "/t"}, one, "r1"))
