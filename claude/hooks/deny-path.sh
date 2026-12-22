@@ -136,7 +136,7 @@ CANDIDATES=$(echo "$IN" | jq -r '
         end;
     go(0; []) | if . == null then $t else join("\n") end;
   def clean: hd
-    | gsub("(:!|:\\^|:\\([^)]*exclude[^)]*\\)|--exclude-dir=)[^ \t\n;|&]*"; "")
+    | gsub("(:!|:\\^|:\\([^)]*exclude[^)]*\\)|--(?:exclude-dir|extend-exclude|exclude|ignore|ignore-glob|testPathIgnorePatterns)=)[^ \t\n;|&]*"; "")
     | gsub("(?<g>grep( +-[A-Za-z]+)* +-[A-Za-z]*v[A-Za-z]*) +[^ \t\n;|&]+"; "\(.g)")
     | gsub("(?<o>(^|[ \t])(-g|--glob|--iglob)(=| *)[\u0027\"]?)![^ \t\n;|&\u0027\"]*"; "\(.o)")
     | gsub("(?<s>(^|[;&|\n(])[ \t]*find([ \t][^;&|\n]*)?)"; "\(.s | find_clean)");

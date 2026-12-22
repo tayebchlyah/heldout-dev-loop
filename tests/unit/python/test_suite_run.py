@@ -13,8 +13,8 @@ from pathlib import Path
 from test_devloop import git, put
 from test_seal_hooks import ROOT  # noqa: F401
 
-from seal.search import suites, walk  # noqa: E402
-from seal.suite_run import LEVELS, carrier, collects_suite, command_strings, mapped_argvs, peeled, suite_run  # noqa: E402
+from seal.search import walk  # noqa: E402
+from seal.suite_run import LEVELS, carrier, command_strings, mapped_argvs, peeled, suite_run  # noqa: E402
 
 D = "python3 .agents/skills/dev-loop/scripts/devloop.py"
 CONFIG = {"version": "3.0.0", "commands": {"acceptance": "make acceptance", "acceptance_failed": "make acceptance-failed"}}
@@ -224,46 +224,6 @@ class SuiteRunTests(unittest.TestCase):
         assigned: list[tuple[str, str]] = []
         walk("A='a b' B=c cat x; cd t; D=e; (F=g ls)", "/r", "/h", assigned)
         self.assertEqual(assigned, [("a b", "/r"), ("c", "/r"), ("e", "/r/t"), ("g", "/r/t")])
-
-
-class CollectsSuiteTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(tmp.cleanup)
-        cls.top = scratch_repo(Path(tmp.name).resolve() / "repo")
-        for path in ("tests/acceptance/test_a.py", "tests/unit/test_u.py", "src/a.ts", "internal/a/a.go"):
-            put(cls.top / path, "x\n")
-        cls.tops = suites([str(cls.top)])
-
-    def check(self, commands: tuple[str, ...], expected: bool) -> None:
-        for command in commands:
-            with self.subTest(command=command):
-                self.assertEqual(collects_suite(command, str(self.top), "/nonexistent", self.tops), expected)
-
-    def test_a_runner_over_the_suite_collects_it(self) -> None:
-        self.check(("pytest", "pytest tests", "python3 -m pytest tests", "python -mpytest -q", "py.test .", ".venv/bin/pytest",
-                    "pytest tests/acceptance", "pytest tests/acceptance --ignore=tests/acceptance", "pytest -k login",
-                    "pytest --cov src", "pytest -n 4 --junitxml src/a.ts", "pytest --ignore=tests/unit", "pytest --co tests",
-                    "uv run --with pytest pytest", "timeout -v 60 poetry run pytest tests/", "cd tests && pytest", "cd $X && pytest",
-                    "pytest $T", "pytest tests/unit tests", "bash -c 'cd tests; pytest'", "coverage run -m pytest", "X=$(pytest tests)",
-                    "python3 -m unittest", "python3 -m unittest discover -s tests", "python3 -m unittest tests.acceptance.test_a",
-                    "npx vitest run", "npx vitest run login", "vitest run --exclude tests/acceptance", "npx jest --coverage",
-                    "go test ./...", "go test ./tests/...", "go test ./tests/acceptance", "go test -run X ./...",
-                    "cat > f <<EOF\nx\nEOF\npython3 -m pytest tests 2>&1 | tail -5"), True)
-
-    def test_a_runner_outside_the_suite_does_not(self) -> None:
-        self.check(("pytest tests/unit", "python3 -m pytest tests/unit/test_u.py::T::test_x -q", "pytest tests/unit/test_new.py",
-                    "pytest --lf tests/unit", "pytest --ignore=tests/acceptance", "pytest tests --ignore tests/acceptance/",
-                    "pytest -k tests tests/unit", "cd tests/unit && pytest", "cd $X && pytest tests/unit", "pytest tests/unit/$T",
-                    "pytest $PWD/tests/unit", "pytest --version", "uv run --with pytest pytest tests/unit",
-                    "python3 -m unittest discover -s tests/unit", "python3 -m unittest tests.unit.test_u", "python3 -m unittest test_u",
-                    'npx vitest run --exclude "tests/acceptance/**"', "npx vitest run src/a.ts --coverage", "vitest related src/a.ts",
-                    "npx jest --testPathIgnorePatterns=tests/acceptance", "go test ./internal/...", "go test", "go test .",
-                    "go test $(go list ./... | grep -v /tests/acceptance)", "go build ./...", "pip install pytest", "uv add --dev pytest",
-                    "command -v pytest", "grep -n pytest pyproject.toml", 'git commit -m "run pytest"', "python3 -c 'import pytest; x()'",
-                    "cat > tests/unit/test_new.py <<EOF\nimport pytest\nEOF\npytest tests/unit/test_new.py 2>&1", "make test",
-                    "python3 - <<'PY'\nimport pytest\nprint('pytest tests')\nPY"), False)
 
 
 if __name__ == "__main__":

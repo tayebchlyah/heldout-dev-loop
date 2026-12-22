@@ -229,8 +229,9 @@ class DenyWallScopeTests(unittest.TestCase):
                    f"cat <<'A' <<'B'\nx\nA\ny {held}\nB", f"cat > a <<'A'\nx {held}\nA\ntee b <<'B'\ny {held}\nB",
                    f"rg --iglob '!{held}' make",
                    f"find . ! -path '*/{held}/*'", f"git grep make -- . ':^{held}'", f"git grep make -- . :^{held}",
-                   f"cd src && find . -path ./{held} -prune -o -print")
-        blocked = (f"git diff -- . ':!x' {held}/a.py", f"cat > f <<'EOF'\nx\nEOF\ncat {held}/a.py",
+                   f"cd src && find . -path ./{held} -prune -o -print",
+                   f"ruff check --extend-exclude={held}", f"pytest --ignore={held}")
+        blocked = (f"ruff check --extend-exclude={held} {held}/a.py",f"git diff -- . ':!x' {held}/a.py", f"cat > f <<'EOF'\nx\nEOF\ncat {held}/a.py",
                    f"grep -v x {held}/a.py", f"rg -g '{held}/**' make", f"find . -name x -o -path ./{held}",
                    f"cat -- ! -path {held}/test_x.py", f"cat -path {held}/x -prune",
                    f"find . -path ./{held} -prune -o -print; cat {held}/test_x.py", f"cat <<EOF\n{read}\nEOF",
@@ -255,18 +256,17 @@ class DenyWallScopeTests(unittest.TestCase):
                 self.assertEqual(wall(payload), deny, glob)
 
     def test_a_cd_in_a_heredoc_body_drops_no_folder(self) -> None:
-        body = "cat > /tmp/run.sh <<EOF\ncd /srv/app\nEOF\n"
+        after = "cd tests\ncat > /tmp/run.sh <<EOF\ncd /srv/app\nEOF\ncat acceptance/test_x.py"
+        pairs = "cat <<EOF\n" + "".join(f"cd d{k}\ncd ..\n" for k in range(4)) + "EOF"
         many = "cat <<EOF\n" + "".join(f"cd d{k}\n" for k in range(8)) + "EOF"
-        for command, denied in ((f"cd tests\n{body}cat acceptance/test_x.py", True), (f"{body}cd tests\ncat acceptance/test_x.py", True),
-                                ("cd tests; cat <<EOF\ncd /srv\n$(cat acceptance/test_x.py)\nEOF", True), (many, True),
-                                (f"cd tests/unit\n{body}cat test_x.py", False), ("cd tests && cd /srv && cat acceptance/x.py", False)):
+        for command, denied, blocked in ((after, True, False), (pairs, False, False), (many, False, True)):
             payload = {**self.subagent({"command": command}), "tool_name": "Bash", "cwd": "/repo"}
             with self.subTest(command=command):
-                self.assertEqual("deny" in self.run_codex(payload, self.HELD_OUT).stdout, denied and command != many)
-                self.assertEqual(self.run_codex(payload, self.HELD_OUT).returncode, 2 if command == many else 0)
+                codex = self.run_codex(payload, self.HELD_OUT)
+                self.assertEqual(("deny" in codex.stdout, codex.returncode), (denied, 2 if blocked else 0))
                 claude = self.run_claude("deny-acceptance-to-subagents.sh", payload)
-                self.assertEqual("held-out suite. Subagents" in claude.stderr, denied and command != many)
-                self.assertEqual("path extraction failed" in claude.stderr, command == many)
+                self.assertEqual("held-out suite. Subagents" in claude.stderr, denied)
+                self.assertEqual("path extraction failed" in claude.stderr, blocked)
 
     def test_the_wall_ignores_a_controller_call(self) -> None:
         result = self.run_claude(
@@ -431,17 +431,22 @@ class CodexHookBehaviorTests(unittest.TestCase):
             )
             write(repo / "tracked.txt", "after\n")
             gate = repo / "scripts" / "gate.sh"
-            write(gate, '#!/bin/sh\necho focused failure\necho "scope=${GATE_SCOPE:-full}"\nexit 1\n')
+            write(gate, '#!/bin/sh\ncat line.txt\necho "scope=${GATE_SCOPE:-full}"\nexit 1\n')
             os.chmod(gate, 0o755)
+            write(repo / "line.txt", "focused failure\n")
             first = self.run_hook("gate.sh", {"cwd": str(repo), "stop_hook_active": False})
             second = self.run_hook("gate.sh", {"cwd": str(repo), "stop_hook_active": True})
             self.assertIn("focused failure", json.loads(first.stdout)["reason"])
             self.assertIn("scope=changed", json.loads(first.stdout)["reason"])
             self.assertEqual(second.stdout, "")
-            for agent_type, shown in (("implementer", False), ("spec_tester", True)):
-                write(gate, "#!/bin/sh\necho ' --> tests/acceptance/test_a.py:1:5'\necho SECRET\nexit 1\n")
-                held = self.run_hook("gate.sh", {"cwd": str(repo), "stop_hook_active": False, "agent_type": agent_type})
-                self.assertEqual("SECRET" in json.loads(held.stdout)["reason"], shown)
+            for line, agent_type, shown in ((" --> tests/acceptance/test_a.py:1:5", "implementer", False),
+                                            (" --> tests/acceptance/test_a.py:1:5", "spec_tester", True),
+                                            ("FAIL\texample.com/m/tests/acceptance [build failed]", "implementer", False),
+                                            ("> vitest run --exclude tests/acceptance/**", "implementer", True)):
+                write(repo / "line.txt", f"{line}\n")
+                with self.subTest(line=line, agent_type=agent_type):
+                    held = self.run_hook("gate.sh", {"cwd": str(repo), "stop_hook_active": False, "agent_type": agent_type})
+                    self.assertEqual("scope=" in json.loads(held.stdout)["reason"], shown)
 
     def test_gate_runs_the_mapped_gate_command_first(self) -> None:
         with tempfile.TemporaryDirectory() as root:

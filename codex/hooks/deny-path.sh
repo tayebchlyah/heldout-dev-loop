@@ -52,7 +52,7 @@ candidates=$(printf '%s' "$input" | jq -r '
         end;
     go(0; []) | if . == null then $t else join("\n") end;
   def clean: hd
-    | gsub("(:!|:\\^|:\\([^)]*exclude[^)]*\\)|--exclude-dir=)[^ \t\n;|&]*"; "")
+    | gsub("(:!|:\\^|:\\([^)]*exclude[^)]*\\)|--(?:exclude-dir|extend-exclude|exclude|ignore|ignore-glob|testPathIgnorePatterns)=)[^ \t\n;|&]*"; "")
     | gsub("(?<g>grep( +-[A-Za-z]+)* +-[A-Za-z]*v[A-Za-z]*) +[^ \t\n;|&]+"; "\(.g)")
     | gsub("(?<o>(^|[ \t])(-g|--glob|--iglob)(=| *)[\u0027\"]?)![^ \t\n;|&\u0027\"]*"; "\(.o)")
     | gsub("(?<s>(^|[;&|\n(])[ \t]*find([ \t][^;&|\n]*)?)"; "\(.s | find_clean)");
@@ -72,20 +72,29 @@ candidates=$(printf '%s' "$input" | jq -r '
   # token not starting with - (options, --) its target, absolute or joined to the folder, and a folder
   # reached; any other token is joined to the folder at that point.
   # Subshell scope is not tracked: after (cd x && ...), a later token still joins to x.
-  # #457: after a << a cd adds a folder, never drops one. Over 64 folders: an error, a block.
+  # https://github.com/tayebchlyah/heldout-dev-loop/issues/457 (after a << a cd only adds a folder; over 32: a block)
   # Mirrors the Claude wall, deny-acceptance-to-subagents.sh.
   def relative($all):
-    def toks: splits("[\\s;|&()<>\\x27\"`=]+") | select(length > 0);
+    def toks: explode | map(if IN(9, 10, 11, 12, 13, 32, 34, 38, 39, 40, 41, 59, 60, 61, 62, 96, 124) then 32 else . end)
+      | implode | split(" ")[] | select(length > 0);
+    def folder: "/(?!\\.\\.(?:/|$))[^/]+/\\.\\.(?=/|$)" as $up
+      | gsub("/\\.(?=/|$)"; "") | until(test($up) | not; sub($up; "")) | sub("^(/\\.\\.)+(?=/|$)"; "");
+    def step($t; $add):
+      .out = []
+      | if .cd and ($t | startswith("-")) then .
+        elif .cd then [.ws[] | (if $t | startswith("/") then $t else . + "/" + $t end) | folder] as $to
+          | .ws = (if $add then .ws + $to | unique else $to end) | .cd = false | .out = $to
+          | if (.ws | length) > 32 then error("folders") else . end
+        elif $t == "cd" or $t == "pushd" then .cd = true
+        elif $add then .
+        else .out = [.ws[] + "/" + $t] end;
     if (.cwd // "") == "" then [] else
       .cwd as $c
-      | [$c] + [ $all[] | (split("<<") | [.[0] // "" | toks | [., false]] + [.[1:][] | toks | [., true]])
-          | foreach .[] as [$t, $add] ({ws: [$c], cd: false};
-            .out = [] | if .cd and ($t | startswith("-")) then .
-            elif .cd then [.ws[] | if $t | startswith("/") then $t else . + "/" + $t end] as $to
-              | .ws = (if $add then .ws + $to | unique else $to end) | .cd = false | .out = $to
-              | if (.ws | length) > 64 then error("folders") else . end
-            elif $t == "cd" or $t == "pushd" then .cd = true
-            else .out = [.ws[] + "/" + $t] end; .out[]) ]
+      | {ws: [$c], cd: false} as $start
+      | [$c] + [ $all[] | split("<<") | [.[0] // "" | toks] as $head | [.[1:][] | toks] as $tail
+          | (foreach $head[] as $t ($start; step($t; false); .out[])),
+            (reduce $head[] as $t ($start; step($t; false)) | reduce $tail[] as $t (.; step($t; true))
+              | .ws[], (($tail | unique[]) as $t | .ws[] + "/" + $t)) ]
     end;
   (fields + joins) as $all | $all[], relative($all)[]' 2>/dev/null) || fail "path extraction failed"
 candidates=$(printf '%s' "$candidates" \

@@ -12,8 +12,9 @@ from pathlib import Path
 from autonomy import checked_out_branch, is_feature_worktree
 from devloop import emit, git
 from seal.search import SEARCH_BLOCK_MESSAGE, search_denied, suites
+from seal.suite_collect import collects_suite
 from seal.suite_read import read_denied
-from seal.suite_run import collects_suite, mapped_argvs, suite_run
+from seal.suite_run import mapped_argvs, suite_run
 
 READ_BLOCK = ("Blocked: held-out suite. In a feature worktree the main session reads tests/acceptance only after the first "
               "Stage 6 review table (review-save). Build from the spec, not the tests.")

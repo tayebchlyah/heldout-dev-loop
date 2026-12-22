@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
-from support import SKILL_ROOT
+from support import SKILL_ROOT, write
 
 import source_dirs
 import stacks
@@ -88,6 +92,26 @@ class PresetsTests(unittest.TestCase):
                 with self.subTest(preset=p["name"], key=key):
                     folders = f'{p["source_dirs"][0].rstrip("/")} {(p["test_dir"] or "").rstrip("/")}' if p["source_dirs"] else None
                     self.assertTrue("tests/acceptance" in p[key] or p[key].endswith(f" {folders}"), p[key])
+                    self.assertNotRegex(p[key], r"exclude[\w-]* ")
+
+    def test_go_steps_run_nothing_on_an_empty_list_and_keep_a_spaced_path(self) -> None:
+        go = next(p for p in stacks.load_presets()["presets"] if p["name"] == "go")
+        record = 'printf "<%s>" "$@" >>"$OUT"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "go", f'#!/bin/sh\nif [ "$1" = list ]; then printf %s "$LIST"; else {record}fi\n')
+            write(root / "golangci-lint", f"#!/bin/sh\n{record}")
+            for name in ("go", "golangci-lint"):
+                os.chmod(root / name, 0o755)
+            for key, listed, ran in (("lint", "", ""), ("typecheck", "", ""),
+                                     ("lint", "/a b/x\n/r/tests/acceptance\n", "<run></a b/x>"),
+                                     ("typecheck", "m/x\nm/tests/acceptance\n", "<vet><m/x>")):
+                out = root / "out"
+                out.unlink(missing_ok=True)
+                env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "LIST": listed, "OUT": str(out)}
+                with self.subTest(key=key, listed=listed):
+                    subprocess.run(["sh", "-c", go[key]], env=env, check=True, capture_output=True)
+                    self.assertEqual(out.read_text() if out.exists() else "", ran)
 
     def test_presets_path_is_beside_the_skill(self) -> None:
         self.assertEqual(stacks.PRESETS, SKILL_ROOT / "presets.json")

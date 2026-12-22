@@ -62,13 +62,18 @@ class ClaudeGateTests(unittest.TestCase):
     def test_output_that_names_a_held_out_file_is_withheld(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             repo = self.repo(root)
+            write(repo / "scripts" / "gate.sh", "#!/bin/sh\ncat line.txt\necho SECRET\nexit 1\n")
             for line, agent_type, shown in ((" --> tests/acceptance/test_a.py:1:5", "implementer", False),
                                             (" --> tests/acceptance/test_a.py:1:5", "spec-tester", True),
+                                            ("FAIL\texample.com/m/tests/acceptance [build failed]", "implementer", False),
+                                            ("ok  \texample.com/m/tests/acceptance\t0.1s", "implementer", False),
+                                            ("# example.com/m/tests/acceptance/api", "implementer", False),
                                             ("> vitest run --exclude tests/acceptance/**", "implementer", True)):
-                write(repo / "scripts" / "gate.sh", f"#!/bin/sh\necho '{line}'\necho SECRET\nexit 1\n")
+                write(repo / "line.txt", f"{line}\n")
                 with self.subTest(line=line, agent_type=agent_type):
                     result = self.hook("gate.sh", repo, {"hook_event_name": "SubagentStop", "agent_id": "a1", "agent_type": agent_type})
-                    self.assertEqual("SECRET" in json.loads(result.stdout)["reason"], shown)
+                    reason = json.loads(result.stdout)["reason"]
+                    self.assertEqual(("SECRET" in reason, "Never read the gate log" in reason), (shown, not shown))
 
     def test_a_read_only_subagent_runs_no_gate(self) -> None:
         with tempfile.TemporaryDirectory() as root:
