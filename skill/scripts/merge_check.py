@@ -109,7 +109,7 @@ def config_shape_ok(config: dict) -> bool:
 
 
 class GitFailed(Exception):
-    """A merge-check git call failed: the command exits 1 with `error`, no `merge` value (fail closed)."""
+    """A git call failed (fail closed): `merge-check` exits 1 with `error`, `release-check` counts a code change."""
 
 
 def git_out(repo: Path, *args: str) -> str:
@@ -124,11 +124,11 @@ def git_out(repo: Path, *args: str) -> str:
 def changed_paths(repo: Path, *revs: str) -> list[str]:
     """`git diff --name-only --no-renames`, sorted: a rename counts as both paths. `--ignore-submodules=none`: a
     `.gitmodules` or user `ignore = all` cannot hide a submodule pointer move."""
-    out = git_out(repo, "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", *revs)
+    out = git_out(repo, "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "--no-relative", "-z", *revs)
     return sorted(p for p in out.split("\0") if p)
 
 
-DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "-a")
+DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "--no-relative", "-a")
 
 
 def diff_patch_id(repo: Path, *revs: str) -> str | None:

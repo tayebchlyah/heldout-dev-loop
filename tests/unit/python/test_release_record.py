@@ -553,6 +553,19 @@ class HiddenChangeTests(WaveRepo):
                          {"error": "foreign-commit", "commits": [{"sha": hidden, "subject": "hidden"}]})
         self.assertEqual(release.stale_paths(self.repo, self.a, hidden, True), [])
 
+    def test_unreadable_log_is_no_wave(self) -> None:
+        self.commit("hidden", {"src/app.py": "hidden"})
+        middle = self.commit("middle", {"src/app.py": "middle"})
+        self.commit("#7: fix")
+        self.git("commit-graph", "write", "--reachable")
+        (self.repo / ".git" / "objects" / middle[:2] / middle[2:]).unlink()
+        self.assertEqual(release.wave_check(self.repo, self.a, "HEAD", [7]), {"error": "foreign-commit", "commits": []})
+
+    def test_relative_diff_config_hides_no_path(self) -> None:
+        target = self.commit("code", {"docs/a.md": "a", "src/app.py": "moved"})
+        self.git("config", "diff.relative", "true")
+        self.assertIn("src/app.py", release.stale_paths(self.repo / "docs", self.a, target, False))
+
 
 class WaveCheckTests(WaveRepo):
     def setUp(self) -> None:

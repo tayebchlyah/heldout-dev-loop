@@ -126,6 +126,23 @@ class AuditSeedTests(AuditRunCase):
         (unit,) = self.ledger()
         self.assertEqual((unit["status"], unit["unresolved"]), ("out_of_scope", ["outside the run scope"]))
 
+    def test_diff_scope_has_a_hidden_submodule_move_and_paths_outside_the_folder(self) -> None:
+        (self.repo / "vendor").mkdir()
+        (self.repo / ".gitmodules").write_text('[submodule "vendor"]\n\tpath = vendor\n\turl = ./vendor\n\tignore = all\n')
+        pointer = ("update-index", "--add", "--cacheinfo")
+        self.git(*pointer, f"160000,{'1' * 40},vendor")
+        base = self.commit("docs/a.md", "a")
+        (self.notes / "Project Note.md").write_text(f"## Release audits\n{RECORD.format(sha=base)}\n")
+        self.prior_run(1, "complete", [self.prior_unit("u3", "covered", paths=("a.py",))], [], base)
+        self.git(*pointer, f"160000,{'2' * 40},vendor")
+        self.commit("a.py", "changed")
+        self.git("config", "diff.relative", "true")
+        self.release_plan()
+        out, code = self.devloop("audit-run", "seed", "--run", str(self.run_dir), "--repo", str(self.repo / "docs"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.state()["scope"]["paths"], ["a.py", "vendor"])
+        self.assertEqual([t["paths"] for t in out["touched"]], [["a.py"]])
+
     def test_touched_path_with_space_and_non_ascii(self) -> None:
         start = self.commit("d i/é.py", "1")
         u8 = self.prior_unit("u8", "covered", paths=("d i/é.py",))

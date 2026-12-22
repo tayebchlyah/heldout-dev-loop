@@ -167,6 +167,16 @@ class CiSkipTests(unittest.TestCase):
         _, out = self.check({**RELEASE, **UPGRADE})
         self.assertEqual((out["skip"], out["blocking"]), (False, [KIT_A, KIT_B, ".dev-loop/MANIFEST.json"]))
 
+    def test_ignored_submodule_pointer_blocks(self) -> None:
+        (self.repo / "vendor").mkdir()
+        pointer = ("update-index", "--add", "--cacheinfo")
+        self.git(*pointer, f"160000,{'1' * 40},vendor")
+        base = self.commit({**BASE, ".gitmodules": '[submodule "vendor"]\n\tpath = vendor\n\turl = ./vendor\n\tignore = all\n'})
+        self.git(*pointer, f"160000,{'2' * 40},vendor")
+        self.commit({"CHANGELOG.md": RELEASED})
+        _, out = self.run_skip("--base", base)
+        self.assertEqual((out["skip"], out["blocking"]), (False, ["vendor"]))
+
     def test_no_change(self) -> None:
         self.base = self.commit(BASE)
         code, out = self.run_skip("--base", self.base)

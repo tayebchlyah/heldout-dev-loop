@@ -267,6 +267,17 @@ class PromotedCommandTests(RulesRepo):
         git(self.repo, "commit", "-q", "-m", "🔖(release) v3.0.0")
         return run_rules(self.repo, "promoted", "--tag", "v3.0.0", *args)
 
+    def test_hidden_submodule_move_in_kit_source_fails(self) -> None:
+        (self.repo / "skill" / "vendor").mkdir(parents=True)
+        pointer = ("update-index", "--add", "--cacheinfo")
+        git(self.repo, *pointer, f"160000,{'1' * 40},skill/vendor")
+        modules = '[submodule "v"]\n\tpath = skill/vendor\n\turl = ./v\n\tignore = all\n'
+        self.release("v3.0.0-rc.2", {".gitmodules": modules, "package.json": RC_PACKAGE})
+        git(self.repo, *pointer, f"160000,{'2' * 40},skill/vendor")
+        self.release("v3.0.0", {"package.json": FINAL_PACKAGE})
+        code, out = self.promoted("v3.0.0")
+        self.assertEqual((code, out["violations"]), (1, ["skill/vendor"]))
+
     def test_promoted_sha_before_the_tag(self) -> None:
         code, out = self.sha_run({}, "--sha", "HEAD")
         self.assertEqual((code, out["ok"], out["candidate"]), (0, True, "v3.0.0-rc.2"))
