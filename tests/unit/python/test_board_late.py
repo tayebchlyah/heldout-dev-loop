@@ -71,7 +71,7 @@ class LostPortTests(Board):
         put(self.home / ".config" / "dev-loop" / f"board-server.{self.port}.pid", f"{os.getpid()}\n")
         winner = server.make_server(self.port, VERSION, [self.vault], "x", "y")
         self.addCleanup(winner.server_close)
-        serve = threading.Timer(0.5, winner.serve_forever)
+        serve = threading.Timer(1, winner.serve_forever)
         serve.start()
         self.addCleanup(serve.join)
         self.addCleanup(winner.shutdown)

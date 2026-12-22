@@ -122,21 +122,21 @@ class BoardRobustTests(Board):
 
     def test_catch_up_pass_writes_a_worktree_made_while_the_holder_writes(self) -> None:
         wt, _ = self.stage5("alpha", "Alpha Report")
-        holder = self.held_holder(wt)
+        holder = self.slow_holder(wt)
         self.spec("beta", "Beta Report")
         self.worktree("beta")
         self.queue_stop()
         self.finish(holder)
         self.assertEqual(self.note("beta")["stage"], 3)
 
-    def held_holder(self, cwd: Path, *args: str) -> subprocess.Popen:
-        held_bin, lock = self.root / "held-bin", self.repo / ".git" / "dev-loop" / "board.lock"
-        put(held_bin / "git",f'#!/bin/sh\nif [ -e "{lock}" ]; then\n  : > "{self.root}/held"\n'
+    def slow_holder(self, cwd: Path, *args: str) -> subprocess.Popen:
+        slow_bin, lock = self.root / "slow-bin", self.repo / ".git" / "dev-loop" / "board.lock"
+        put(slow_bin / "git", f'#!/bin/sh\nif [ -e "{lock}" ]; then\n  : > "{self.root}/held"\n'
                               f'  until [ -e "{self.root}/go" ]; do sleep 0.05; done\nfi\n'
                               f'exec "{shutil.which("git")}" "$@"\n')
-        (held_bin / "git").chmod(0o755)
+        (slow_bin / "git").chmod(0o755)
         holder = subprocess.Popen([sys.executable, str(DEVLOOP), "board", "--no-serve", *args], cwd=cwd,
-                                  env={**self.env, "PATH": f"{held_bin}{os.pathsep}{self.env['PATH']}"},
+                                  env={**self.env, "PATH": f"{slow_bin}{os.pathsep}{self.env['PATH']}"},
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: holder.poll() is None and holder.kill())
         self.addCleanup(put, self.root / "go")
@@ -190,7 +190,7 @@ class BoardRobustTests(Board):
         """A per-feature skip seen by two passes is listed once in the payload and in last_run."""
         self.worktree("tiny", prefix="fix")
         put(self.board_dir / "Features" / f".{note_name(MACHINE['id'], PROJECT, 'tiny')}.icloud", "")
-        holder = self.held_holder(self.repo)
+        holder = self.slow_holder(self.repo)
         self.queue_stop()
         out = self.finish(holder)
         want = [{"feature": "tiny", "reason": "placeholder"}]
