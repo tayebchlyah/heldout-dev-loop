@@ -24,7 +24,8 @@ A temp file goes under `$TMPDIR` with a unique name (`mktemp`), never at a fixed
 SKILL.md Stage 5, Tracks M and L, controller: after the last task, before Stage 6.
 
 1. Closing sections. The brief of the last task can stop at the first plan-level heading after that task, so no task ran what follows. Read `Plan.md` from that heading to its end, run each check it names, compare the output with its `Expected:` line. Notes on writing or handing off the plan (self-review, execution handoff) are not checks. A failure is a fix round, as a failing step: Track M inline, Track L a fresh `implementer`. Then run the check again.
-2. Deferred minors. Git does not keep the ledger. Add each line of `progress.md` that holds `minor (deferred` to `## Gardener` of the project note, one item per line: `- <YYYY-MM-DD>, <slug> build (Task <N>): <text>`. A security item goes to `## Deferred`: `- <date> (security, needs-validation, <slug>): <text>`, with the one unresolved fact and a safe check. Skip a line the note already holds.
+2. Deferred minors. Git does not keep the ledger. Add each line of `progress.md` that holds `minor (deferred` to `## Gardener` of the project note, one item per line: `- <YYYY-MM-DD>, <slug> build (Task <N>): <text>`. A security item goes to `## Deferred`, in the needs-validation form of SKILL.md Stage 6, Security verifier. Skip a line the note already holds.
+3. Mark. After steps 1 and 2, and after each `Ruling:` line is logged with `decide`, append the line `Plan close: done` to `progress.md`.
 
 ## Merge danger
 

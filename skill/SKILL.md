@@ -115,10 +115,10 @@ Taint: an implementer or spec-tester read what its wall hides (audit at Subagent
 Only the controller runs the held-out suite (`scripts/devloop.py acceptance`, `commands.acceptance`), after the first review table. A brief never grants it; a hook denies it to every subagent but `spec-tester`.
 File size: the task whose change makes a file grow above 40,000 bytes, or grow while above it, splits it in the same task, at the `seam` of the gate `size` key. The brief covers a new file split from a file it names.
 Each implementer final report ends with a `Discoveries` list; the controller logs each line (`scripts/devloop.py decide --kind discovery`), own surprises too.
-Other deferred findings: note `## Deferred`, not the ledger.
+Deferred findings other than ledger minors: note `## Deferred`, not the ledger.
 
 ## 6 Feature gate
-Start: `git fetch origin`, `git rebase origin/main`. Fresh stack: `commands.stack_reset`, else `docker compose --profile test up -d --build --force-recreate --wait` when the repo has a compose test profile. `GATE_SHA` = HEAD. `commands.<key>` = key of `commands` in `dev-loop.json`.
+Start: Tracks M and L, no `Plan close: done` ledger line: Plan close (Stage 5) first. `git fetch origin`, `git rebase origin/main`. Fresh stack: `commands.stack_reset`, else `docker compose --profile test up -d --build --force-recreate --wait` when the repo has a compose test profile. `GATE_SHA` = HEAD. `commands.<key>` = key of `commands` in `dev-loop.json`.
 Run the route's feature gate. Order: review wave, triage, fix wave, drive, acceptance loop, oracle copies. Each step is one real skill, agent, tool or command invocation.
 Track S: review wave, triage, fix wave and drive only. No acceptance loop, no ledger line. After the drive: `scripts/devloop.py review-save --done`. Then Stage 7.
 Review wave: the route's three reviewers, whole branch against `origin/main`. Review wave runs once per feature, before any acceptance run, all reviewers pinned to `GATE_SHA`. Never rerun it. A fix never reruns a reviewer.
