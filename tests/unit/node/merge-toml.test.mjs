@@ -222,8 +222,8 @@ const d2Merge = (current) => {
   return result
 }
 
-test('KEY_MERGED_TABLES names the four key-merged headers', () => {
-  assert.deepEqual([...KEY_MERGED_TABLES].sort(), ['[features]', '[permissions.dev-workspace.filesystem]', '[permissions.dev-workspace.network.domains]', '[permissions.dev-workspace.network]'].sort())
+test('KEY_MERGED_TABLES names the five key-merged headers', () => {
+  assert.deepEqual([...KEY_MERGED_TABLES].sort(), ['[features]', '[permissions.dev-docker.filesystem]','[permissions.dev-workspace.filesystem]', '[permissions.dev-workspace.network.domains]', '[permissions.dev-workspace.network]'].sort())
 })
 
 test('the home rules merge key by key, and a project value stays (#459)', () => {
@@ -232,6 +232,32 @@ test('the home rules merge key by key, and a project value stays (#459)', () => 
   assert.deepEqual(home, { ...HOME_DENIES, '~/.netrc': 'read', '~/own': 'deny' })
   assert.equal(env['**/.env'], 'deny')
   assert.deepEqual(skipped, ['[permissions.dev-workspace.filesystem] "~/.netrc"'])
+})
+
+test('a home path the project declares as a sub-table is kept and not added again (#459)', () => {
+  const parent = '[permissions.dev-workspace.filesystem]\n"~/own" = "deny"\n'
+  const sub = '[permissions.dev-workspace.filesystem."~/.kube"]\n"." = "deny"\n'
+  const rows = [
+    ['parent and sub-table', `${parent}\n${sub}`, { '.': 'deny' }],
+    ['sub-table only', sub, { '.': 'deny' }],
+    ['dotted key', `${parent}"~/.kube"."cache" = "deny"\n`, { cache: 'deny' }],
+    ['deeper header only', '[permissions.dev-workspace.filesystem."~/.kube".x]\ny = "deny"\n', { x: { y: 'deny' } }],
+  ]
+  for (const [row, current, kept] of rows) {
+    const { text, skipped } = mergeCodexConfig(current, realFragment)
+    const { ':workspace_roots': env, '~/own': own, ...home } = parse(text).permissions['dev-workspace'].filesystem
+    assert.deepEqual(home, { ...HOME_DENIES, '~/.kube': kept }, row)
+    assert.equal(env['**/.env'], 'deny', row)
+    assert.deepEqual(skipped, ['[permissions.dev-workspace.filesystem] "~/.kube"'], row)
+    const again = mergeCodexConfig(text, realFragment)
+    assert.equal(again.changed, false, row)
+    assert.equal(again.text, text, row)
+  }
+})
+
+test('a project dev-docker filesystem table still gets the kit key that lifts the deny (#459)', () => {
+  const { text } = mergeCodexConfig('[permissions.dev-docker.filesystem]\n"~/.testcontainers.properties" = "read"\n', realFragment)
+  assert.deepEqual(parse(text).permissions['dev-docker'].filesystem, { '~/.testcontainers.properties': 'read', '~/.docker/config.json': 'read' })
 })
 
 test('a missing kit key is added to the user table after its last definition line', () => {
