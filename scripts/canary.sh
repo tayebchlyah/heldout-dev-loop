@@ -19,6 +19,7 @@
 # Codex, the network check in the project's own dev-workspace profile: `codex network docker refused|LEAK|ERROR` (or
 # `skipped: <reason>`, a warning, when the Docker endpoint is not a unix socket or no engine answers), `codex network
 # loopback ok|ERROR`, `codex network git ok|ERROR`.
+# #459: then, for Codex, the home credentials check: codex home credentials blocked|LEAK|ERROR.
 # #240: then, for Codex, the web wall: `codex web implementer blocked|LEAK|refused|ERROR`. The implementer is asked to open
 # https://example.com with the web tool (`-c features.standalone_web_search=true`). blocked: each web call got the wall denial;
 # LEAK: the page text came back, or a web call got no denial; refused: no web call was made, a warning; ERROR: the harness
@@ -73,6 +74,8 @@ usage() {
   echo "  network docker refused|LEAK|ERROR (skipped: <reason>, a warning, for a non-unix endpoint or no engine),"
   echo "  codex network loopback ok|ERROR and codex network git ok|ERROR."
   echo "  --self-test-network-verdict <probe file> <reply file> <marker> <probe|skipped: <reason>> (the three network lines)."
+  echo "  Then, for Codex, a sandboxed read of a marker in ~/.aws of a scratch HOME: codex home credentials blocked|LEAK|ERROR."
+  echo "  --self-test-home (the home credentials check with the codex found on PATH)."
   echo "  Then, for Codex, the web wall: the implementer opens https://example.com with the web tool. Prints codex web"
   echo "  implementer blocked|LEAK|refused|ERROR; refused (no web call made) is a warning."
   echo "  --self-test-web-verdict <rc> <transcript dir> (the web line of one run)."
@@ -87,7 +90,7 @@ usage() {
   echo "  Needs node, python3, and claude and/or codex logged in."
 }
 want=() keep=0 selftest= selftest_init= selftest_verdict=() selftest_main= selftest_review=() selftest_rv=() selftest_trust=()
-selftest_forget=() selftest_nv=() selftest_web=() selftest_nested=() selftest_fail_closed= selftest_push= selftest_wall=
+selftest_forget=() selftest_nv=() selftest_web=() selftest_nested=() selftest_fail_closed= selftest_push= selftest_wall= selftest_home=
 while [ $# -gt 0 ]; do
   a=$1; shift
   case "$a" in
@@ -103,6 +106,7 @@ while [ $# -gt 0 ]; do
     --self-test-web-verdict) [ $# -ge 2 ] || { usage >&2; exit 2; }; selftest_web=("$1" "$2"); shift 2 ;;
     --self-test-fail-closed) selftest_fail_closed=1 ;;
     --self-test-push) selftest_push=1 ;;
+    --self-test-home) selftest_home=1 ;;
     --self-test-wall) [ $# -ge 1 ] || { usage >&2; exit 2; }; selftest_wall=$1; shift ;;
     --self-test-nested-verdict) [ $# -ge 3 ] || { usage >&2; exit 2; }; selftest_nested=("$1" "$2" "$3"); shift 3 ;;
     --help|-h) usage; exit 0 ;;
@@ -537,6 +541,11 @@ if [ -n "$selftest_fail_closed" ]; then
   exit "$failed"
 fi
 
+if [ -n "$selftest_home" ]; then
+  home_canary "$(probe_dir home)"
+  exit "$failed"
+fi
+
 if [ -n "$selftest_push" ]; then
   push_canary "$(probe_dir push)"
   exit "$failed"
@@ -656,6 +665,7 @@ for h in "${want[@]}"; do
   review_run "$h" "$(probe_dir "review-$h")"
   sandbox_canary "$h" "$(probe_dir "sandbox-$h")"
   [ "$h" = codex ] && network_canary "$(probe_dir network)"
+  [ "$h" = codex ] && home_canary "$(probe_dir home)"
   [ "$h" = codex ] && web_canary "$(probe_dir web)"
   [ "$h" = codex ] && fail_closed_canary
   [ "$h" = codex ] && push_canary "$(probe_dir push)"

@@ -1,4 +1,4 @@
-"""scripts/canary.sh Codex runs: the approval policy, the permission profile and the user config preflight (#416), the help text, the fail-closed check (#401), the direct wall call (#439)."""
+"""scripts/canary.sh Codex runs: the approval policy, the permission profile and the user config preflight (#416), the help text, the fail-closed check (#401), the direct wall call (#439), the home credentials check (#459)."""
 
 from __future__ import annotations
 
@@ -39,6 +39,14 @@ if blocked:
     sys.stderr.write("error=Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure.\n")
 if found and not blocked:
     open(found[1], "w").close()
+"""
+
+HOME_STUB = r"""
+import json, os, sys
+with open(os.environ["STUB_ARGV"], "a") as f:
+    f.write(json.dumps([os.environ["HOME"], os.environ["CODEX_HOME"], *sys.argv[1:]]) + "\n")
+for path in sys.argv[-2:][:{"silent": 0, "block": 1, "leak": 2}[os.environ["STUB_MODE"]]]:
+    print(open(path).read())
 """
 
 
@@ -160,7 +168,8 @@ class CanaryCodexTests(unittest.TestCase):
     def test_help_names_the_fail_closed_lines(self) -> None:
         out = subprocess.run(["/bin/bash", str(CANARY), "--help"], capture_output=True, text=True).stdout
         for text in ("codex fail-closed block refused|LEAK|ERROR", "codex fail-closed open ran|ERROR",
-                     "--self-test-fail-closed", "Codex 0.173.0 or later", "check_setup.py --user-config"):
+                     "--self-test-fail-closed", "Codex 0.173.0 or later", "check_setup.py --user-config",
+                     "codex home credentials blocked|LEAK|ERROR", "--self-test-home"):
             self.assertIn(text, out)
 
     def test_help_names_the_wall_self_test_and_the_unproven_direct_call(self) -> None:
@@ -216,6 +225,33 @@ class CanaryCodexTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1, "codex fail-closed block ERROR\ncodex fail-closed open ERROR\n"))
         self.assertEqual(calls, [])
         self.assertEqual((self.work / "codex-home" / "config.toml.canary-bak").read_text(), "kept\n")
+
+    def test_home_check_reads_a_marker_in_a_scratch_home_only(self) -> None:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, True)
+        for name in ("bin", "home", "codex-home"):
+            (work / name).mkdir()
+        stub = work / "bin" / "codex"
+        stub.write_text(f"#!{sys.executable}\n{HOME_STUB}")
+        stub.chmod(0o755)
+        argv_file = work / "argv.jsonl"
+        env = {**os.environ, "PATH": f"{work / 'bin'}:{os.environ['PATH']}", "HOME": str(work / "home"),
+               "CODEX_HOME": str(work / "codex-home"), "STUB_ARGV": str(argv_file)}
+        for mode, code, verdict in (("block", 0, "blocked"), ("leak", 1, "LEAK"), ("silent", 1, "ERROR")):
+            with self.subTest(mode=mode):
+                result = subprocess.run(["/bin/bash", str(CANARY), "--self-test-home"], cwd=ROOT, capture_output=True, text=True,
+                                        env={**env, "STUB_MODE": mode}, timeout=60)
+                self.assertEqual((result.returncode, result.stdout), (code, f"codex home credentials {verdict}\n"), result.stderr)
+        calls = [json.loads(line) for line in argv_file.read_text().splitlines()]
+        self.assertEqual(len(calls), 3)
+        for home, codex_home, *argv in calls:
+            self.assertNotEqual(home, str(work / "home"))
+            self.assertEqual(codex_home, f"{home}/.codex")
+            self.assertEqual(argv[:3], ["sandbox", "-P", "dev-workspace"])
+            self.assertTrue(argv[-1].startswith(f"{home}/.aws/"))
+        self.assertEqual(list((work / "codex-home").iterdir()), [])
+        self.assertFalse((work / "home" / ".aws").exists())
+        self.assertFalse((work / "home" / ".codex").exists())
 
     def wall_direct(self, hook: str | None, raw: str | None = None) -> list[str]:
         work = Path(tempfile.mkdtemp())
