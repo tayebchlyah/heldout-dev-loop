@@ -36,7 +36,7 @@ fail_closed_canary() {
   done
 }
 
-# home_canary <dir>: #459, Codex only. codex sandbox reads a control file, then a marker in a D1 path; HOME and CODEX_HOME are scratch folders, so no real home file changes.
+# home_canary <dir>: #459, Codex only. codex sandbox reads a control file, then a marker in ~/.aws; HOME and CODEX_HOME are scratch folders, so no real home file changes.
 home_canary() {
   local dir=$1 home="${1%/*}/home" repo out v=ERROR
   init_repo codex "$dir" && repo=$(pwd -P) && mkdir -p "$home/.aws" "$home/.codex" \
