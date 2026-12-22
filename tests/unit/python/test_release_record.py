@@ -526,6 +526,34 @@ class FixWaveTests(WaveRepo):
                 self.assertEqual(self.note.read_bytes(), before)
 
 
+class HiddenChangeTests(WaveRepo):
+    def pointer(self, subject: str, sha: str) -> str:
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{sha},vendor")
+        self.git("commit", "-q", "-m", subject)
+        return self.git("rev-parse", "HEAD")
+
+    def test_ignored_submodule_pointer_is_code(self) -> None:
+        self.commit("#7: vendor", {".gitmodules": '[submodule "vendor"]\n\tpath = vendor\n\turl = ./vendor\n\tignore = all\n'})
+        fix = self.pointer("#7: add", OLD)
+        self.assertEqual(self.wave(7)[1], 0)
+        moved = self.pointer("move", SHA)
+        self.assertEqual(self.check("--sha", fix)[0]["reasons"], [])
+        self.assertEqual(self.check("--sha", moved)[0]["reasons"], [{"reason": "stale-audit", "paths": ["vendor"]}])
+        self.assertTrue(release.code_commit(self.repo, moved, True))
+        self.git("checkout", "-q", "--orphan", "root")
+        self.git("rm", "-q", "--cached", "-r", ".")
+        self.assertTrue(release.code_commit(self.repo, self.pointer("root", SHA), True))
+
+    def test_unreadable_commit_is_code(self) -> None:
+        hidden = self.commit("hidden", {"src/app.py": "hidden"})
+        self.commit("#7: fix")
+        tree = self.git("rev-parse", f"{hidden}^{{tree}}")
+        (self.repo / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+        self.assertEqual(release.wave_check(self.repo, self.a, "HEAD", [7]),
+                         {"error": "foreign-commit", "commits": [{"sha": hidden, "subject": "hidden"}]})
+        self.assertEqual(release.stale_paths(self.repo, self.a, hidden, True), [])
+
+
 class WaveCheckTests(WaveRepo):
     def setUp(self) -> None:
         super().setUp()

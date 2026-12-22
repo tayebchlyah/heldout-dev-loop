@@ -27,7 +27,7 @@ import ci_skip
 import release_carry
 from autonomy import write_atomic
 from devloop import AUDITS, emit, old_layout, security_audit_dir
-from merge_check import is_test_or_doc, read_config
+from merge_check import GitFailed, changed_paths, is_test_or_doc, read_config
 from notes_path import NotesPathError, resolve
 from release_rulings import FINGERPRINT_RE, TAG_RE, deferred_items, section, security_items  # noqa: F401
 
@@ -81,11 +81,13 @@ def code_commit(repo: Path, sha: str, build: bool) -> bool:
     non-test, non-doc path."""
     parent = run_git(repo, "rev-parse", "--verify", "--quiet", f"{sha}^1")
     if parent.returncode != 0:
-        listed = run_git(repo, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha)
-        return bool(listed.stdout.strip("\0"))
+        listed = run_git(repo, "diff-tree", "--root", "--no-commit-id", "--name-only", "--ignore-submodules=none", "-r", "-z", sha)
+        return listed.returncode != 0 or bool(listed.stdout.strip("\0"))
     base = parent.stdout.strip()
-    diff = run_git(repo, "diff", "--name-only", "-z", "--no-renames", base, sha)
-    paths = [p for p in diff.stdout.split("\0") if p]
+    try:
+        paths = changed_paths(repo, base, sha)
+    except GitFailed:
+        return True
     code = [p for p in paths if not is_test_or_doc(p)]
     if not code:
         return False
@@ -134,10 +136,10 @@ def stale_paths(repo: Path, record_sha: str, target: str, build: bool) -> list[s
     that installer's `upgrade` merges into them (#206). `build` false: no kit build, kit copies and merged config files
     stay code paths."""
     ancestor = run_git(repo, "merge-base", "--is-ancestor", record_sha, target).returncode == 0
-    diff = run_git(repo, "diff", "--name-only", "-z", "--no-renames", record_sha, target)
-    if diff.returncode != 0:  # the record commit is unknown here
-        diff = run_git(repo, "ls-tree", "-r", "--name-only", "-z", target)
-    paths = [p for p in diff.stdout.split("\0") if p]
+    try:
+        paths = changed_paths(repo, record_sha, target)
+    except GitFailed:
+        return [p for p in run_git(repo, "ls-tree", "-r", "--name-only", "-z", target).stdout.split("\0") if p]
     if not ancestor:
         return paths
     code = [p for p in paths if not is_test_or_doc(p)]
