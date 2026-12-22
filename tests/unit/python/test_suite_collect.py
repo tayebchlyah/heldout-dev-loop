@@ -41,7 +41,7 @@ class CollectsSuiteTests(unittest.TestCase):
                     "uv run --with pytest pytest", "timeout -v 60 poetry run pytest tests/", "cd tests && pytest", "cd $X && pytest",
                     "pytest $T", "pytest tests/unit tests", "bash -c 'cd tests; pytest'", "coverage run -m pytest", "X=$(pytest tests)",
                     "python3 -m unittest", "python3 -m unittest discover -s tests", "python3 -m unittest tests.acceptance.test_a",
-                    "npx vitest run", "vitest run --exclude tests/acceptance", "npx jest --coverage",
+                    "npx vitest run", "vitest run --exclude tests/acceptance", "npx jest --coverage", "npx -p vitest vitest run", "time -p pytest",
                     "go test ./...", "go test ./tests/...", "go test ./tests/acceptance", "go test -run X ./...",
                     "cat > f <<EOF\nx\nEOF\npython3 -m pytest tests 2>&1 | tail -5"), True)
 
