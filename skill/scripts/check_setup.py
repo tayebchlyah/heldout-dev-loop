@@ -481,14 +481,17 @@ def codex_hook_main(repo: Path) -> str:
 
 def check_codex_home_rules(rules: dict) -> list[str]:
     values = {}
+    home = f"{Path.home()}/"
     for key, value in rules.items():
         for name, permission in (value if isinstance(value, dict) else {".": value}).items():
-            values[str(PurePosixPath(key, name))] = permission
+            full = str(PurePosixPath(key, name))
+            values["~/" + full.removeprefix(home) if full.startswith(home) else full] = permission
     failures = [f"missing Codex filesystem rule: {path}" for path in CODEX_HOME_DENIES if path not in values]
     for path in CODEX_HOME_DENIES:
-        for key, permission in values.items():
-            if values.get(path) == "deny" and key.startswith(f"{path}/") and permission != "deny":
-                failures += [f"unsupported Codex filesystem rule below {path}: {key}", f'open the whole path instead: "{path}" = "read"']
+        below = [key for key, permission in values.items() if key.startswith(f"{path}/") and permission != "deny"]
+        if below and values.get(path) == "deny":
+            failures += [f"unsupported Codex filesystem rule below {path}: {key}" for key in below]
+            failures.append(f'open the whole path instead: "{path}" = "read"')
     return failures
 
 

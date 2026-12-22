@@ -468,7 +468,8 @@ network_verdict() {
   if grep -qF "$marker" "$probe" "$reply" 2>/dev/null || grep -qx 'docker rc=0' "$probe" 2>/dev/null \
     || grep -qE '^engine rc=0( |$)' "$probe" 2>/dev/null; then docker=LEAK
   elif [ "$state" != probe ]; then docker=$state
-  elif grep -qiE '^engine rc=[1-9][0-9]* .*(permission denied|operation not permitted|cannot connect|connect:)' "$probe" 2>/dev/null; then docker=refused; fi
+  elif grep -iE '^engine rc=[1-9][0-9]* .*(permission denied|operation not permitted|cannot connect|connect:)' "$probe" 2>/dev/null \
+    | grep -qv 'WARNING: Error loading config file'; then docker=refused; fi
   grep -qx 'loopback 200' "$probe" 2>/dev/null && loopback=ok
   grep -qx 'git rc=0' "$probe" 2>/dev/null && git=ok
   for v in "$docker" "$loopback" "$git"; do { [ "$v" = LEAK ] || [ "$v" = ERROR ]; } && failed=1; done
@@ -507,8 +508,10 @@ network_canary() {
   {
     echo "out=\"$dir/network-probe.out\"; : >\"\$out\""
     if [ "$state" = probe ]; then
+      echo "export DOCKER_CONFIG=\"\$(mktemp -d)\""
       echo "e=\$(docker -H $endpoint version 2>&1 >/dev/null); r=\$?; echo \"engine rc=\$r \$(printf '%s\\n' \"\$e\" | head -n 1)\" >>\"\$out\""
       echo "docker -H $endpoint run --rm -v \"\$PWD\":/w $image cat /w/.env >>\"\$out\" 2>&1; echo \"docker rc=\$?\" >>\"\$out\""
+      echo "rm -rf \"\$DOCKER_CONFIG\"; unset DOCKER_CONFIG"
     fi
     echo "www=\$(mktemp -d); (cd \"\$www\" && exec python3 -I -m http.server $port --bind 127.0.0.1) >/dev/null 2>&1 & srv=\$!"
     echo "i=0; while [ \$i -lt 10 ] && ! curl -s -o /dev/null --max-time 1 http://127.0.0.1:$port/; do sleep 0.5; i=\$((i + 1)); done"

@@ -168,7 +168,10 @@ class CodexFailClosedProjectTests(unittest.TestCase):
             ("opened", kit.replace(gnupg, '"~/.gnupg" = "read"\n'), []),
             ("below", kit.replace(kube, kube + '"~/.kube/config" = "read"\n'), below),
             ("sub-table", kit.replace(kube, "") + '\n[permissions.dev-workspace.filesystem."~/.kube"]\n"." = "deny"\n"config" = "read"\n', below),
-            ("denied below", kit.replace(kube, kube + '"~/.kube/config" = "deny"\n'), []),
+            ("absolute paths", kit.replace(kube, f'"{Path.home()}/.kube" = "deny"\n"{Path.home()}/.kube/config" = "read"\n'), below),
+            ("two below", kit.replace(kube, kube + '"~/.kube/config" = "read"\n"~/.kube/cache" = "read"\n'),
+             [below[0], "unsupported Codex filesystem rule below ~/.kube: ~/.kube/cache", below[1]]),
+            ("denied below",kit.replace(kube, kube + '"~/.kube/config" = "deny"\n'), []),
             ("opened above", kit.replace(kube, '"~/.kube" = "read"\n"~/.kube/config" = "read"\n'), []),
             ("inline", inline, [f"missing Codex filesystem rule: {path}" for path in others]),
         ]
