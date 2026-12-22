@@ -292,7 +292,7 @@ def run(dl: ModuleType, repo: Path, notes: Path, home: Path, *, event: str | Non
         payload["skipped"].append(skip("notes-in-repo"))
         state.save_last_run(state_dir, now, payload["skipped"])
         return 0, payload
-    state_dir.mkdir(parents=True, exist_ok=True)
+    state_dir.mkdir(exist_ok=True)
     state_fd, reason = state.open_dir(state_dir)  # #239: opened once; a folder swapped for a link later is not followed.
     if state_fd is None:
         payload["skipped"].append(skip(reason))

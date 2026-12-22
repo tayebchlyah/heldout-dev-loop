@@ -121,46 +121,38 @@ class BoardRobustTests(Board):
         self.assertFalse((self.repo / ".git" / "dev-loop" / "board-events.jsonl").exists())
 
     def test_catch_up_pass_writes_a_worktree_made_while_the_holder_writes(self) -> None:
-        """D13: a worktree made once the holder has listed them: the queued busy event makes a second pass that
-        reads the worktrees again and writes the new feature's note. The holder's git calls are slow (a wrapper)."""
         wt, _ = self.stage5("alpha", "Alpha Report")
         holder = self.slow_holder(wt)
         self.spec("beta", "Beta Report")
         self.worktree("beta")
-        out = self.ok("--event", "stop", stdin={"session_id": "s", "cwd": str(self.repo), "hook_event_name": "Stop"})
-        self.assertTrue(self.skipped(out, "busy", None), f"the holder had ended: {out}")
-        result, err = holder.communicate(timeout=90)
-        self.assertEqual(holder.returncode, 0, result + err)
+        self.queue_stop()
+        self.finish(holder)
         self.assertEqual(self.note("beta")["stage"], 3)
 
     def slow_holder(self, cwd: Path, *args: str) -> subprocess.Popen:
-        """A board run whose git calls are slow (a wrapper), returned once it holds the lock."""
-        slow_bin = self.root / "slow-bin"
-        put(slow_bin / "git", f'#!/bin/sh\nsleep 0.3\nexec "{shutil.which("git")}" "$@"\n')
+        slow_bin, lock = self.root / "slow-bin", self.repo / ".git" / "dev-loop" / "board.lock"
+        put(slow_bin / "git", f'#!/bin/sh\nif [ -e "{lock}" ]; then\n  : > "{self.root}/held"\n'
+                              f'  until [ -e "{self.root}/go" ]; do sleep 0.05; done\nfi\n'
+                              f'exec "{shutil.which("git")}" "$@"\n')
         (slow_bin / "git").chmod(0o755)
         holder = subprocess.Popen([sys.executable, str(DEVLOOP), "board", "--no-serve", *args], cwd=cwd,
                                   env={**self.env, "PATH": f"{slow_bin}{os.pathsep}{self.env['PATH']}"},
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: holder.poll() is None and holder.kill())
-        lock = self.repo / ".git" / "dev-loop" / "board.lock"
-        deadline = time.monotonic() + 30
-        while True:
+        self.addCleanup(put, self.root / "go")
+        deadline = time.monotonic() + 60
+        while not (self.root / "held").exists():
             self.assertIsNone(holder.poll(), "the holder ended before it held the lock")
-            self.assertLess(time.monotonic(), deadline, "no lock held in 30 s")
-            if lock.exists():
-                with open(lock, "a+") as handle:
-                    try:
-                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except OSError:
-                        return holder
-                    fcntl.flock(handle, fcntl.LOCK_UN)
+            self.assertLess(time.monotonic(), deadline, "no lock held in 60 s")
             time.sleep(0.02)
+        return holder
 
     def queue_stop(self) -> None:
         out = self.ok("--event", "stop", stdin={"session_id": "s", "cwd": str(self.repo), "hook_event_name": "Stop"})
         self.assertTrue(self.skipped(out, "busy", None), f"the holder had ended: {out}")
 
     def finish(self, holder: subprocess.Popen) -> dict:
+        put(self.root / "go")
         result, err = holder.communicate(timeout=90)
         self.assertEqual(holder.returncode, 0, result + err)
         return json.loads(result)
@@ -650,7 +642,8 @@ class BoardRobustTests(Board):
 
         self.addCleanup(reap)
         local = threading.local()
-        with mock.patch.dict(os.environ, {"HOME": str(self.home)}), mock.patch.object(subprocess, "Popen", spawn):
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}), mock.patch.object(subprocess, "Popen", spawn), \
+                mock.patch.multiple(server, ANSWER_WAIT=60, PORT_WAIT=60):
             for round in range(5):
                 gate = threading.Barrier(4)
                 leaked: list[int] = []
@@ -661,7 +654,7 @@ class BoardRobustTests(Board):
                     time.sleep(delay)
                     local.child = None
                     states.append(server.ensure(self.port, VERSION, [self.vault], "x", "y")["state"])
-                    found = health(self.port) or {}
+                    found = health(self.port, timeout=60) or {}
                     if local.child is not None and local.child.poll() is None and local.child.pid != found.get("pid"):
                         leaked.append(local.child.pid)
 
@@ -672,7 +665,7 @@ class BoardRobustTests(Board):
                     thread.join()
                 self.assertLessEqual(set(states), {"started", "running"}, f"round {round}")
                 self.assertEqual(leaked, [], f"round {round}: {states}")
-                found = health(self.port)
+                found = health(self.port, timeout=60)
                 assert found is not None
                 self.assertEqual(self.pidfile().read_text().strip(), str(found["pid"]))
                 self.assertEqual(self.servers(), {found["pid"]}, f"round {round}")

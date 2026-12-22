@@ -29,6 +29,7 @@ One file per subject. A new test file adds its line here.
 - `test_canary_push.py`: `scripts/canary.sh` Codex push probe: its `build-driver` grants, its stub run and verdict, the approval policy (#412).
 - `test_board_robust.py`, `test_notes_migrate.py`, `test_notes_migrate_apply.py`: board robustness; `notes-migrate`.
 - `test_board_shipped.py`: board shipped notes kept, `board.shipped_kept`.
+- `test_board_late.py`: a late board run: a deleted home, git or kit folder, a port another run holds (#463).
 - `test_board_links.py`: board no-follow: state files, server log, linked specs and plans.
 - `test_board_github.py`: board GitHub keys `issue`, `pr`, `repo` and their readers.
 - `test_board_layout.py`, `test_board_tasks.py`, `test_verify.py`, `test_capture.py`: board folders, names; task state, subagents, hook filter; `verify-init`, `drive`, verify checks; `capture`.

@@ -215,6 +215,7 @@ print(json.dumps({**result,'stop':stopped['state']}))
               'from pathlib import Path\nPath('+repr(str(self.marker))+').write_text("child startup")\n')
         env = {**self.env, 'HOME':str(self.root/'home'), 'TMPDIR':str(self.root)}
         env.pop('PYTHONPATH', None)
+        (self.root/'home').mkdir(exist_ok=True)
         for isolated, loaded in ((True, False), (False, True)):
             with self.subTest(isolated=isolated):
                 self.marker.unlink(missing_ok=True)

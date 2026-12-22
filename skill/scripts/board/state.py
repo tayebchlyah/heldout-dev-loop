@@ -103,10 +103,10 @@ def save(folder: Path, data: dict, fd: int | None = None) -> None:
 
 def save_last_run(folder: Path, at: str, skipped: list[dict]) -> None:
     """D5: save `last_run` only, every other key kept. The caller holds the lock or needs none. An unsafe folder
-    (#239) gets nothing."""
+    (#239) gets nothing. A git folder that is gone is not made again: FileNotFoundError (#463)."""
     if unsafe(folder):
         return
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(exist_ok=True)
     with contextlib.suppress(store.LinkError), _opened(folder, None) as opened:
         data = load(folder, opened)
         data["last_run"] = {"at": at, "skipped": skipped}
