@@ -18,6 +18,18 @@ GLOBAL_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-e
 # Earlier commands in the same line that change what a later push resolves to.
 MOVES_HEAD = {"checkout", "switch", "reset", "rebase", "worktree", "init", "clone", "branch"}
 CHANGES_REFS = {"config", "remote", "tag", "update-ref", "symbolic-ref"}
+# #100: the forms of those commands that cannot write, one word a line. Any other word or option counts as a write.
+READS = re.compile(r"""config\n--get\n.*
+|config(\n(--global|--local|--system|--worktree|--includes|--show-origin|--show-scope|--null|-z|--bool|--int|--path|--type=\w+))*
+ \n(--list|-l|list|(--get-all\n|--get-regexp\n|get\n)?[A-Za-z][\w-]*\.[^\s${}*?[`~]+)
+|symbolic-ref(\n(-q|--quiet|--short|--no-recurse))*\n[A-Za-z][\w./-]*
+|remote(\n(-v|--verbose))?|remote\nget-url\n.*
+|worktree\nlist(\n(-v|--verbose|--porcelain|-z))*
+|branch\n--show-current
+|branch(\n(-a|--all|-r|--remotes|-vv?|--verbose|--no-color|--(sort|format|color|column|abbrev)=[^\n$`]*))*
+ (\n(--list|--(no-)?contains|--(no-)?merged|--points-at)(\n[\w./@^~*?-]+)*)?
+|tag(\n(-n\d*|--(sort|format|color|column)=[^\n$`]*))*
+ (\n(-l|--list|--(no-)?contains|--(no-)?merged|--points-at)(\n([\w./@^~*?-]+|--(sort|format)=[^\n$`]*))*)?""", re.S | re.X)
 FEEDERS = {"xargs", "parallel", "find", "fd"}
 RELEASE_TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-rc\.[1-9]\d*)?")
 # gh release create options that take a value.
@@ -550,7 +562,7 @@ def check_git(args, cwds, drift, fed):
         if sub and "push" in " ".join(aliases + [git(START if r is None else r, "config", "--get", f"alias.{sub}")[1]
                                                  for r in repos]):
             ask("a git alias that pushes")
-        reads = re.match(r"branch --show-current$|config --get |remote (get-url |-v$)", " ".join(args[i:]))
+        reads = READS.fullmatch("\n".join(args[i:]))
         if sub in MOVES_HEAD and not reads:
             drift.add("head")
         if sub in CHANGES_REFS and not reads or config:
