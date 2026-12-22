@@ -13,7 +13,7 @@ from autonomy import checked_out_branch, is_feature_worktree
 from devloop import emit, git
 from seal.search import SEARCH_BLOCK_MESSAGE, search_denied, suites
 from seal.suite_read import read_denied
-from seal.suite_run import mapped_argvs, suite_run
+from seal.suite_run import collects_suite, mapped_argvs, suite_run
 
 READ_BLOCK = ("Blocked: held-out suite. In a feature worktree the main session reads tests/acceptance only after the first "
               "Stage 6 review table (review-save). Build from the spec, not the tests.")
@@ -21,6 +21,9 @@ MAIN_RUN_BLOCK = ("Blocked: held-out suite run. In a feature worktree the main s
                   "Stage 6 review table (review-save).")
 SUBAGENT_RUN_BLOCK = ("Blocked: held-out suite run. Only the controller runs the acceptance suite, at Stage 6. "
                       "Stop and report the run you need.")
+COLLECT_BLOCK = ("Blocked: this test run collects the held-out suite tests/acceptance. Run it again with the unit test folder "
+                 "named right after the runner (pytest tests/unit, python3 -m unittest discover -s tests/unit, "
+                 "vitest run tests/unit, go test ./internal/...).")
 NOT_OBJECT = "Blocked: guard error: hook input is not a JSON object"
 TESTERS = ("spec-tester", "spec_tester")
 ALLOW = {"deny": False, "reason": None}
@@ -66,6 +69,8 @@ def decide(hook: object, env: Mapping[str, str]) -> dict:
         return block(SUBAGENT_RUN_BLOCK if agent_id else MAIN_RUN_BLOCK)
     if not agent_id and tops and read_denied(tool, tool_input, folder, home, tops):
         return block(READ_BLOCK)
+    if isinstance(command, str) and tops and collects_suite(command, folder, home, tops):
+        return block(COLLECT_BLOCK)
     if tool != "Read" and tops and search_denied(tool, tool_input, folder, home, tops):
         return block(SEARCH_BLOCK_MESSAGE)
     return ALLOW

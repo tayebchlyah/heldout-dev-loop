@@ -25,12 +25,17 @@ main=$KIT_MAIN
 [ -n "$main" ] || main=$(git -C "$cwd" worktree list --porcelain 2>/dev/null | awk 'NR==1{w=substr($0,10)} /^bare$/{w=""} /^$/{exit} END{print w}')
 # The gate writes to an unnamed temp file this hook holds open (#200): no path for the confined gate to swap, and a
 # child it leaves running neither holds the hook nor adds to the status, the launcher's own exit.
-reason=$(GATE_SCOPE=changed python3 -I -c 'import subprocess, sys, tempfile
+# https://github.com/tayebchlyah/heldout-dev-loop/issues/457
+agent=$(printf '%s' "$input" | jq -r '.agent_type // empty' 2>/dev/null)
+reason=$(GATE_SCOPE=changed python3 -I -c 'import re, subprocess, sys, tempfile
 with tempfile.TemporaryFile() as out:
-    code = subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=out, stderr=out).returncode
-    out.seek(max(0, out.tell() - 3000))
-    sys.stdout.buffer.write(out.read())
-sys.exit(code)' python3 -I "$(dirname "$0")/sandbox.py" "$main" "$cwd" -- "$@")
+    code = subprocess.run(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=out, stderr=out).returncode
+    out.seek(0)
+    text = out.read()
+    if sys.argv[1] != "spec_tester" and re.search(rb"tests/acceptance/[^\s\"\x27*]*\.[a-z0-9]", text, re.I):
+        text = b"The output names a file of the held-out suite tests/acceptance, so it is withheld. Run python3 .agents/skills/dev-loop/scripts/devloop.py gate --summary --changed and read only its failures key, not the log. A lint, type check or test step that reads tests/acceptance: make it exclude the suite."
+    sys.stdout.buffer.write(text[-3000:])
+sys.exit(code)' "$agent" python3 -I "$(dirname "$0")/sandbox.py" "$main" "$cwd" -- "$@")
 status=$?
 if [ "$status" -eq 0 ]; then
   board

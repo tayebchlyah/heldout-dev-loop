@@ -13,6 +13,15 @@ Remove the 1.4 global install first: `npx github:tayebchlyah/heldout-dev-loop#<t
 
 Upgrade notes per version (board, seal, 3.0.0): [`reference/kit.md`](../reference/kit.md) `## Upgrade`.
 
+## Upgrade to 3.2.0
+
+`upgrade` does not edit your `scripts/gate.sh`. Lint and type check steps written from the older presets read `tests/acceptance/`, and their output reaches the implementer.
+
+- Compare the steps with the `commands` that `devloop.py stack-detect` prints, and change them.
+- `tsc` and `dotnet build` have no option for this: exclude `tests/acceptance` in `tsconfig.json` or in the project file.
+- Until then, the Stop gate withholds a failed output that names a held-out file.
+- A bare `pytest`, `vitest`, `jest` or `go test ./...` of an agent is now denied. Name the unit test folder: `pytest tests/unit`.
+
 ## Upgrade to 2.0.0
 
 2.0.0 breaks these:

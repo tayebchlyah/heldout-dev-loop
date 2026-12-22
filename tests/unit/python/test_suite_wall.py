@@ -15,7 +15,7 @@ from test_devloop import DEVLOOP, git, put
 from test_search_wall import D8, HELD
 from test_seal_hooks import ROOT
 
-from seal.suite_wall import MAIN_RUN_BLOCK, NOT_OBJECT, READ_BLOCK, SUBAGENT_RUN_BLOCK, decide  # noqa: E402
+from seal.suite_wall import COLLECT_BLOCK, MAIN_RUN_BLOCK, NOT_OBJECT, READ_BLOCK, SUBAGENT_RUN_BLOCK, decide  # noqa: E402
 
 READ = READ_BLOCK
 MAIN_RUN = MAIN_RUN_BLOCK
@@ -109,6 +109,14 @@ class SuiteWallTests(unittest.TestCase):
         (self.wt.parent / "outside.md").unlink(missing_ok=True)
         git(self.wt, "checkout", "-q", "-B", "feat/x")
         subprocess.run(["git", "-C", str(self.wt), "branch", "-D", "Release/v2"], capture_output=True)
+
+    def test_a_test_runner_over_the_suite(self) -> None:
+        implementer = {"agent_id": "a", "agent_type": "implementer"}
+        for caller, command, expected in ((implementer, "pytest", deny(COLLECT_BLOCK)), ({}, "pytest tests", deny(COLLECT_BLOCK)),
+                                          (implementer, "pytest tests/unit", ALLOWED),
+                                          ({"agent_id": "a", "agent_type": "spec-tester"}, "pytest tests", ALLOWED)):
+            with self.subTest(caller=caller, command=command):
+                self.assertEqual(call(self.wt, "Bash", {"command": command}, **caller), expected)
 
     def check_walled(self, cwd: Path, step: int = 1) -> None:
         for tool, tool_input in READ_SET[::step]:

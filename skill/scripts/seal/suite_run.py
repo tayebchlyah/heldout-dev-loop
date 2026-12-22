@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
 import shlex
 from pathlib import Path
 
 from notes_path import main_ref
-from seal import run_git
-from seal.search import ASSIGNMENT, absolute, norm, shell_tokens, simple_commands, strip_heredocs, walk
+from seal import ACCEPTANCE_DIR, run_git
+from seal.search import (ASSIGNMENT, SUITE_NAMES, UNKNOWN_DIR, absolute, ancestor, norm, shell_tokens, simple_commands,
+                         strip_heredocs, walk, worst)
 
 MAPPED_KEYS = ("acceptance", "acceptance_failed")
 ENV_FLAGS = ("-i", "-0", "--ignore-environment", "--null")
@@ -21,6 +23,19 @@ SHELLS = ("bash", "sh", "zsh")
 READERS = ("cat", "head", "tail", "less", "more", "bat", "grep", "rg", "sed", "awk", "wc", "ls", "diff", "git", "chmod", "shellcheck")
 CARRIERS = ("git", "gh", "echo", "printf")
 LEVELS = 4
+RUNNER_SHORT = {"pytest": "kmpcoWrn", "unittest": "kspt", "vitest": "tcr", "jest": "tcw"}
+RUNNER_VERBS = ("run", "watch", "dev", "related", "bench", "list", "discover")
+NOT_A_RUN = frozenset("install add i remove uninstall upgrade import from which type show info view why".split())
+NO_TESTS = frozenset(("--version", "--help", "-h"))
+EXCLUDES = ("--ignore", "--ignore-glob", "--exclude", "--testPathIgnorePatterns")
+SWITCHES = frozenset("""--lf --last-failed --ff --failed-first --nf --new-first --sw --stepwise --pdb --co --collect-only
+    --no-header --no-summary --no-cov --exitfirst --quiet --verbose --showlocals --strict-markers --strict-config
+    --disable-warnings --cache-clear --setup-show --doctest-modules --cov-append --cov-branch --runxfail --failfast --catch
+    --buffer --locals --run --watch --watchAll --coverage --ui --update --globals --passWithNoTests --silent --ci
+    --runInBand --bail --updateSnapshot --findRelatedTests --onlyChanged --onlyFailures --detectOpenHandles --forceExit
+    --runTestsByPath --typecheck""".split())
+LAUNCHERS = re.compile(r"(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:env|nohup|time|exec|command|timeout\s+\S+|uv\s+run|poetry\s+run|npx"
+                       r"|pnpm(?:\s+exec)?|yarn|\S*python[\d.]*\s+-m)\s+)*")
 
 
 def mapped_argvs(top: Path) -> list[list[str]]:
@@ -268,3 +283,118 @@ def text_run(command: str, argvs: list[list[str]]) -> bool:
         return bool(re.search(".*?".join(rf"(?<![\w-]){re.escape(word)}(?![\w-])" for word in words), command, re.S))
 
     return holds(["acceptance.sh"]) or holds(["devloop.py", "acceptance"]) or any(argv and holds(peel(argv)[0]) for argv in argvs)
+
+
+def runner_name(words: list[str], i: int) -> str | None:
+    word = words[i].removeprefix("-m")
+    name = posixpath.basename(word) if "bin/" in word else word
+    if name == "go":
+        return name if words[i + 1:i + 2] == ["test"] else None
+    if name == "unittest":
+        return name if words[i] != word or words[i - 1:i] == ["-m"] else None
+    name = "pytest" if name == "py.test" else name
+    return name if name in RUNNER_SHORT else None
+
+
+def runner_at(words: list[str]) -> int | None:
+    i = next((k for k in reversed(range(len(words))) if runner_name(words, k)), None)
+    return None if i is None or NOT_A_RUN & set(words[:i]) or words[i - 1:i] in (["--with"], ["--from"], ["-v"]) else i
+
+
+def runner_operands(name: str, args: list[str]) -> tuple[list[str], list[str]]:
+    paths: list[str] = []
+    skips: list[str] = []
+    i = 0
+    while i < len(args):
+        word = args[i]
+        i += 1
+        if word == "--":
+            return paths + args[i:], skips
+        if not word.startswith("-"):
+            paths.append(word)
+            continue
+        option, eq, value = word.partition("=")
+        takes = option not in SWITCHES and not option.startswith("--no-")
+        if not word.startswith("--"):
+            k = next((k for k, letter in enumerate(word) if letter in RUNNER_SHORT[name]), 0)
+            option, eq, value, takes = "-" + word[k], word[k + 1:], word[k + 1:], bool(k)
+        if takes and not eq and i < len(args) and not args[i].startswith("-"):
+            value, i = args[i], i + 1
+        if option in EXCLUDES:
+            skips.append(value)
+        elif name == "unittest" and option in ("-s", "--start-directory"):
+            paths.append(value)
+    return paths, skips
+
+
+def runner_root(word: str, folder: str, home: str, modules: bool) -> str:
+    word = re.sub(r"\$PWD(?!\w)|\$\{PWD\}", lambda _: folder, word.split("::")[0])
+    word = re.sub(r"\$HOME(?!\w)|\$\{HOME\}", lambda _: home, word)
+    if re.search(r"[$`]", word):
+        return re.split(r"[$`]", word)[0].rpartition("/")[0] or "."
+    if "/" in word or os.path.lexists(absolute(word, folder, home)):
+        return word
+    return word.replace(".", "/") if modules else "."
+
+
+def skips_suite(name: str, value: str, folder: str, home: str, suite: str) -> bool:
+    if name == "jest":
+        return ACCEPTANCE_DIR in value
+    path = re.sub(r"(/\*\*/\*|/\*\*|/)$", "", value)
+    if name == "vitest" and not value.endswith(("/**", "/**/*")):
+        return False
+    if path.startswith("**/"):
+        return path[3:] in SUITE_NAMES
+    where = norm(absolute(path, folder, home))
+    return where == suite or ancestor(where, suite)
+
+
+def runner_collects(words: list[str], i: int, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+    name, args = runner_name(words, i) or "", words[i + 1:]
+    if NO_TESTS & set(args):
+        return False
+    for top, suite in tops:
+        where = top if folder == UNKNOWN_DIR else folder
+        if name == "go":
+            for word in args[1:]:
+                kind = "none" if re.search(r"[$`]", word) else worst([word.removesuffix("...") or "."], where, home, suite)
+                if kind == "inside" or (kind == "ancestor" and word.endswith("...")):
+                    return True
+            continue
+        paths, skips = runner_operands(name, args)
+        modules = name == "unittest" and "discover" not in paths
+        paths = paths[1:] if paths and paths[0] in RUNNER_VERBS else paths
+        kind = worst([runner_root(word, where, home, modules) for word in paths or ["."]], where, home, suite)
+        if kind == "inside" or (kind == "ancestor" and not any(skips_suite(name, value, where, home, suite) for value in skips)):
+            return True
+    return False
+
+
+def text_collects(command: str, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+    for part in re.split(r"[\n;|&()]+", re.sub(r"\d*[<>]+&?[ \t]*\S*", " ", command)):
+        words = [word.strip("'\"") if k else word for k, word in enumerate(part.split())]
+        i = runner_at(words)
+        if i is not None and i == len(LAUNCHERS.match(part.strip()).group().split()) and runner_collects(words, i, folder, home, tops):
+            return True
+    return False
+
+
+def collects_suite(command: str, folder: str, home: str, tops: list[tuple[str, str]], level: int = 0) -> bool:
+    """True when a test runner in `command`, or in a command string of it, collects the held-out suite: its root is in or above the suite, with no exclusion."""
+    assigned: list[tuple[str, str]] = []
+    try:
+        commands = walk(command, folder, home, assigned) if level <= LEVELS else None
+    except ValueError:
+        commands = None
+    if commands is None:
+        return text_collects(command, folder, home, tops)
+    for words, where in commands:
+        inner = peeled(words)
+        if carrier(words) or (inner and posixpath.basename(inner[0]) in READERS):
+            continue
+        i = runner_at(words)
+        if i is not None and runner_collects(words, i, where, home, tops):
+            return True
+        if any(collects_suite(text, where, home, tops, level + 1) for text in command_strings(words)):
+            return True
+    return any(collects_suite(value, where, home, tops, level + 1) for value, where in assigned if command_strings([value]))
