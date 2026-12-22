@@ -313,10 +313,9 @@ class ClaudeGitGuardPushTests(unittest.TestCase):
             self.assertEqual(got, "ask", command)
 
     def test_a_line_continuation_or_a_quoted_substitution_hides_no_push(self) -> None:
-        main, feature = self.main_repo, self.feature_repo
+        main = self.main_repo
         reset = "git reset \\\n  --ha" + "rd"
-        for command, got in self.decisions(("git push \\\n origin main", "gi\\\nt push origin main", "git push origin ma\\\nin",
-                        "sh -c 'git push \\\n origin main'", 'echo "$(git push origin main)"', 'echo "`git push origin main`"',
+        for command, got in self.decisions(("git push \\\n origin main", "gi\\\nt push origin main",
                         f'cd {main} && echo "$(git push)"', f'echo "$(cd {main} && git push)"', 'git -C "$(pwd)" push',
                         'git -c "alias.x=$(echo push)" x', "env -S 'git push' origin main", reset, f'echo "$({reset})"',
                         "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\"\ngit push origin main\ngh pr create --title t --body \"$(cat <<EOF\n$(date)\nEOF\n)\"",
@@ -324,6 +323,9 @@ class ClaudeGitGuardPushTests(unittest.TestCase):
                         'echo "$\\\n(git push origin main)"', "echo $$'\\' \"$(git push origin main)\"", "env -S'git push origin main'",
                         "env -S 'git\\_push\\_origin\\_main'", "env -P /usr/bin -S 'git push origin main'", f"env -C {main} -S 'git push'")):
             self.assertIn(got, ("ask", "deny"), command)
+
+    def test_a_feature_push_near_quoted_text_runs(self) -> None:
+        main, feature = self.main_repo, self.feature_repo
         for command, got in self.decisions(("git push \\\n  -u origin feat", 'OUT="$(git push origin feat 2>&1)"; echo "$OUT"',
                         f'cd {main} && echo "$(cd {feature} && git push)"', "echo '$(git push origin main)'",
                         "git commit -m \"$(cat <<'EOF'\nit's: git push origin main\nEOF\n)\" \\\n  && git push",

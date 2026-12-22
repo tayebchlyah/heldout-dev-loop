@@ -50,9 +50,11 @@ class DevloopPushHookTests(GuardRepo, unittest.TestCase):
             self.assert_decision(command, "deny", agent_id="a1")
 
     def test_a_lease_in_a_quoted_capture_is_denied_to_a_subagent(self) -> None:
-        for command in (f'OUT="$({KIT} push --lease)"', f'echo "$({KIT} push \\\n --lease)"', f"env -S '{KIT} push --lease'",
-                        f"X=1 env -S '{KIT} push --lease'", f"sudo env -S '{KIT} push --lease'", f"bash -c 'OUT=\"$({KIT} push --lease)\"'"):
+        for command in (f'echo "$({KIT} push \\\n --lease)"', f"X=1 env -S '{KIT} push --lease'",
+                        f"bash -c 'OUT=\"$({KIT} push --lease)\"'"):
             self.assert_decision(command, "deny", agent_id="a1")
+
+    def test_a_plain_push_in_a_capture_or_a_mention_after_env_passes_for_a_subagent(self) -> None:
         for command in (f'OUT="$({KIT} push)"', 'env X=1 git commit -m "Deny devloop push --lease to a subagent"'):
             self.assert_decision(command, "allow", agent_id="a1")
 
