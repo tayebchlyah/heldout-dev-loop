@@ -573,11 +573,6 @@
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_stacks_setup.py"
   ],
-  ".dev-loop/hooks/claude/shell_text.py": [
-   "tests/unit/node/payload.test.mjs",
-   "tests/unit/python/test_repo_rules.py",
-   "tests/unit/python/test_stacks_setup.py"
-  ],
   ".dev-loop/hooks/claude/tree-hash.sh": [
    "tests/unit/node/payload.test.mjs",
    "tests/unit/python/test_repo_rules.py",
@@ -649,11 +644,6 @@
    "tests/unit/python/test_stacks_setup.py"
   ],
   ".dev-loop/hooks/codex/session-start.sh": [
-   "tests/unit/node/payload.test.mjs",
-   "tests/unit/python/test_repo_rules.py",
-   "tests/unit/python/test_stacks_setup.py"
-  ],
-  ".dev-loop/hooks/codex/shell_text.py": [
    "tests/unit/node/payload.test.mjs",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_stacks_setup.py"
