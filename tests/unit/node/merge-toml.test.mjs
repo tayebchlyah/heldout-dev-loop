@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { KEY_MERGED_TABLES, mergeCodexConfig, splitToml } from '../../../lib/merge-toml.mjs'
-import { assertValidToml, packageRoot } from './helpers.mjs'
+import { assertValidToml, HOME_DENIES, packageRoot } from './helpers.mjs'
 
 const realFragment = readFileSync(`${packageRoot}/codex/config.permissions.toml`, 'utf8')
 
@@ -222,8 +222,16 @@ const d2Merge = (current) => {
   return result
 }
 
-test('KEY_MERGED_TABLES names the three D2 headers', () => {
-  assert.deepEqual([...KEY_MERGED_TABLES].sort(), ['[features]', '[permissions.dev-workspace.network.domains]', '[permissions.dev-workspace.network]'].sort())
+test('KEY_MERGED_TABLES names the four key-merged headers', () => {
+  assert.deepEqual([...KEY_MERGED_TABLES].sort(), ['[features]', '[permissions.dev-workspace.filesystem]', '[permissions.dev-workspace.network.domains]', '[permissions.dev-workspace.network]'].sort())
+})
+
+test('the home rules merge key by key, and a project value stays (#459)', () => {
+  const { text, skipped } = mergeCodexConfig('[permissions.dev-workspace.filesystem]\n"~/.netrc" = "read"\n"~/own" = "deny"\n', realFragment)
+  const { ':workspace_roots': env, ...home } = parse(text).permissions['dev-workspace'].filesystem
+  assert.deepEqual(home, { ...HOME_DENIES, '~/.netrc': 'read', '~/own': 'deny' })
+  assert.equal(env['**/.env'], 'deny')
+  assert.deepEqual(skipped, ['[permissions.dev-workspace.filesystem] "~/.netrc"'])
 })
 
 test('a missing kit key is added to the user table after its last definition line', () => {

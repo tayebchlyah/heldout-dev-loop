@@ -10,6 +10,16 @@ unified_exec_tty = false
 description = "Workspace editing with environment files unreadable."
 extends = ":workspace"
 
+[permissions.dev-workspace.filesystem]
+"~/.aws" = "deny"
+"~/.azure" = "deny"
+"~/.config/gcloud" = "deny"
+"~/.kube" = "deny"
+"~/.gnupg" = "deny"
+"~/.netrc" = "deny"
+"~/.docker/config.json" = "deny"
+"~/.npmrc" = "deny"
+
 [permissions.dev-workspace.filesystem.":workspace_roots"]
 ".env" = "deny"
 ".env.*" = "deny"
@@ -38,6 +48,9 @@ allow_local_binding = true
 [permissions.dev-docker]
 description = "Workspace editing plus every local unix socket (Docker): a full bypass of the socket limit."
 extends = "dev-workspace"
+
+[permissions.dev-docker.filesystem]
+"~/.docker/config.json" = "read"
 
 [permissions.dev-docker.network]
 dangerously_allow_all_unix_sockets = true
