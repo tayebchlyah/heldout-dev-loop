@@ -362,6 +362,17 @@ class SkillStackContractTests(unittest.TestCase):
         for value in ["superpowers:executing-plans", "`tdd`", "`diagnosing-bugs`"]:
             self.assertIn(value, self.codex)
 
+    def test_stage_5_closes_the_plan(self) -> None:
+        stage = stage_text(5)
+        for value in ["closing sections", "`minor (deferred)`", "(references/building.md#plan-close)"]:
+            with self.subTest(value=value):
+                self.assertIn(value, stage)
+        close = section(SKILL_ROOT / "references" / "building.md", "## Plan close")
+        for value in ["Tracks M and L", "`Expected:`", "fix round", "`minor (deferred`", "`## Gardener`",
+                      "`## Deferred`", "(security, needs-validation, <slug>)"]:
+            with self.subTest(value=value):
+                self.assertIn(value, close)
+
     def test_stage_7_is_dev_loop_own_with_pr(self) -> None:
         stage = stage_text(7)
         self.assert_only_denied("superpowers:finishing-a-development-branch")

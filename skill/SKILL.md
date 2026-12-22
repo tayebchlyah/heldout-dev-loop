@@ -107,7 +107,7 @@ Smart zone rule. Each task fits one smart zone: a fresh agent finishes it from i
 Track S: no plan, no executor. Build in the feature worktree yourself, test-first, then the Stage 6 review wave, triage and fix wave, then Stage 7.
 Track S bug fix: reproduce with a failing test first, paste its fail output, fix, paste the pass output. Both go in the PR body. The failing test is not committed alone: no red `main` commit.
 Tracks M and L: executor by spec `track:`. Track M: `superpowers:executing-plans`. Track L: `superpowers:subagent-driven-development`. Work in the feature worktree: the executor's worktree step reuses it and creates none.
-Skip executor's final review, finish (Stage 6 replaces both). Keep workspace; `decide` each unlogged `Ruling:` line.
+Skip executor's final review, finish (Stage 6 replaces both). Keep workspace; `decide` each unlogged `Ruling:` line. After the last task: the plan's closing sections, each `minor (deferred)` ledger line: [references/building.md](references/building.md#plan-close).
 Whoever writes code reads [references/building.md](references/building.md) and [references/tests.md](references/tests.md) first. A test that needs a running stack: `commands.stack_up`, else `docker compose --profile test up -d --wait`. Test-first: the route's `tdd` skill. A bug or a failing test with no clear cause: the route's `diagnosing-bugs` skill.
 Time ratchet: a red `ratchet` of `gate --summary` is a red gate: [references/tests.md](references/tests.md#time-ratchet).
 Track L: the route's implementer and reviewer roles. Claude Code: `subagent_type: implementer`; Codex: custom agent `implementer`. Task numbers 1, 2, 3, no suffixes.
@@ -115,7 +115,7 @@ Taint: an implementer or spec-tester read what its wall hides (audit at Subagent
 Only the controller runs the held-out suite (`scripts/devloop.py acceptance`, `commands.acceptance`), after the first review table. A brief never grants it; a hook denies it to every subagent but `spec-tester`.
 File size: the task whose change makes a file grow above 40,000 bytes, or grow while above it, splits it in the same task, at the `seam` of the gate `size` key. The brief covers a new file split from a file it names.
 Each implementer final report ends with a `Discoveries` list; the controller logs each line (`scripts/devloop.py decide --kind discovery`), own surprises too.
-Deferred findings: note `## Deferred`, not the ledger.
+Other deferred findings: note `## Deferred`, not the ledger.
 
 ## 6 Feature gate
 Start: `git fetch origin`, `git rebase origin/main`. Fresh stack: `commands.stack_reset`, else `docker compose --profile test up -d --build --force-recreate --wait` when the repo has a compose test profile. `GATE_SHA` = HEAD. `commands.<key>` = key of `commands` in `dev-loop.json`.

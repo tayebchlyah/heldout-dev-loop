@@ -1,6 +1,6 @@
 # Building rules
 
-Read before writing code. Four parts: principles, code volume, scope for your harness, test rules in [tests.md](tests.md). Section Merge danger is for the Stage 7 merge rule.
+Read before writing code. Four parts: principles, code volume, scope for your harness, test rules in [tests.md](tests.md). Two sections are for the controller only: Plan close (end of Stage 5), Merge danger (Stage 7 merge rule).
 
 ## Principles
 
@@ -18,6 +18,13 @@ Source: pstack 0.15.51 principle skills (https://github.com/cursor/plugins/tree/
 ## Temp files
 
 A temp file goes under `$TMPDIR` with a unique name (`mktemp`), never at a fixed path.
+
+## Plan close
+
+SKILL.md Stage 5, Tracks M and L, controller: after the last task, before Stage 6.
+
+1. Closing sections. The brief of the last task can stop at the first plan-level heading after that task, so no task ran what follows. Read `Plan.md` from that heading to its end, run each check it names, compare the output with its `Expected:` line. Notes on writing or handing off the plan (self-review, execution handoff) are not checks. A failure is a fix round, as a failing step: Track M inline, Track L a fresh `implementer`. Then run the check again.
+2. Deferred minors. Git does not keep the ledger. Add each line of `progress.md` that holds `minor (deferred` to `## Gardener` of the project note, one item per line: `- <YYYY-MM-DD>, <slug> build (Task <N>): <text>`. A security item goes to `## Deferred`: `- <date> (security, needs-validation, <slug>): <text>`, with the one unresolved fact and a safe check. Skip a line the note already holds.
 
 ## Merge danger
 
