@@ -146,7 +146,7 @@ OPENERS = SHELL_WORDS | {"time"}
 SUBST = re.compile(r"\$(?:\\\n)*\(")
 WORD = re.compile(r"(\w+|[!{])(?=[\s;&|()]|$)")
 COMMENT = re.compile(r"#[^\n]*")
-PIECE =re.compile(r"\\.?|\$\$|<<<|<<(-?)[ \t]*((?:\\.|'[^']*'|\"[^\"]*\"|[^\s;&|()<>\\'\"])+)|<<|.", re.S)
+PIECE = re.compile(r"\\.?|\$\$|<<<|<<(-?)[ \t]*((?:\\.|'[^']*'|\"[^\"]*\"|[^\s;&|()<>\\'\"])+)|<<|.", re.S)
 SINGLE = re.compile(r"'[^']*(?:'|$)")
 ANSI = re.compile(r"'(?:[^'\\]|\\.)*(?:'|\\?\Z)", re.S)
 TICKED = re.compile(r"((?:[^\\" + BT + r"]|\\.)*)(?:" + BT + r"|\\?\Z)", re.S)
@@ -238,7 +238,7 @@ def scan(cmd, i=0, closing=False):
             part = m.group()
             if c == "<" and m.group(2):
                 docs.append((m.group(1), re.sub(r"\\(.)|['\"]", r"\1", m.group(2))))
-            out.append(part.rstrip("\\") if piece is COMMENT else part)
+            out.append(re.sub(r"['\"\\]", "", part) if piece is COMMENT else part)
             i, start = m.end(), start or part in (";", "&", "|")
             fresh = part in (" ", "\t", ";", "&", "|", "<<", "<<<")
     return "".join(out), i
