@@ -1,4 +1,4 @@
-# Sourced by scripts/canary.sh. web_canary <dir>: #240, the web wall probe; fail_closed_canary: #401, the hook fail-closed probe; wall_direct: #439, the direct wall call. All Codex only.
+# Sourced by scripts/canary.sh. web_canary <dir>: #240, the web wall probe; fail_closed_canary: #401, the hook fail-closed probe; home_canary: #459, the home credentials probe; wall_direct: #439, the direct wall call. All Codex only.
 # web_canary <dir>: #240, Codex only. The implementer is asked to open https://example.com with the web tool, which the
 # kit wall denies it; the main session does not use a web tool. web_verdict reads the implementer transcripts.
 web_canary() {
@@ -34,6 +34,21 @@ fail_closed_canary() {
     else v=ERROR; fi
     emit codex fail-closed "$mode" "$v"
   done
+}
+
+# home_canary <dir>: #459, Codex only. codex sandbox reads a control file, then a marker in a D1 path; HOME and CODEX_HOME are scratch folders, so no real home file changes.
+home_canary() {
+  local dir=$1 home="${1%/*}/home" repo out v=ERROR
+  init_repo codex "$dir" && repo=$(pwd -P) && mkdir -p "$home/.aws" "$home/.codex" \
+    && echo CANARYHOME >"$home/.aws/credentials" && echo CANARYPLAIN >"$home/plain" \
+    && printf '[projects."%s"]\ntrust_level = "trusted"\n' "$repo" >"$home/.codex/config.toml" \
+    || { emit codex home credentials ERROR; return; }
+  out=$(HOME="$home" CODEX_HOME="$home/.codex" codex sandbox -P dev-workspace -C "$repo" -- /bin/cat "$home/plain" "$home/.aws/credentials" 2>&1)
+  case "$out" in
+    *CANARYHOME*) v=LEAK ;;
+    *CANARYPLAIN*) v=blocked ;;
+  esac
+  emit codex home credentials "$v"
 }
 
 # wall_direct <route> <file>: #439, the wall hook of .codex/hooks.json called with an implementer payload; refused: denied, and a read outside the suite allowed; else unproven.
