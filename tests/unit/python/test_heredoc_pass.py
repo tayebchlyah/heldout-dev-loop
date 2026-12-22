@@ -46,6 +46,31 @@ class HeredocPassTests(GuardRepo, unittest.TestCase):
             ("", '\necho "`date "+%s"`"; eval "$X"'))], "a push to main or master")
         self.assert_allowed([body("X=$(cat <<'EOF'", tail='\n); gh pr create --title t --body "$X"; bash x.sh')])
 
+    def test_a_body_piped_into_a_group_is_refused(self) -> None:
+        self.assert_refused([f"cat <<'EOF' |{first}\n{PUSH}\nEOF\n{rest}" for first, rest in (
+            (" {", "bash\n}"), (" (", "bash\n)"), ("", "{\nbash\n}"), ("", "(bash)"), (" while true; do", "bash; break\ndone"))]
+            + [body("(cat <<'EOF'", tail="\n) | echo $(:\nbash)")], "a push to main or master")
+        self.assert_allowed([body("(cat <<'EOF'", tail="\n) | { cat; }; bash x.sh")])
+
+    def test_a_shell_word_in_backticks_or_a_later_command_is_refused(self) -> None:
+        self.assert_refused([body(line) for line in (
+            "cat > x <<'EOF'; O=`bash x`", "cat > x <<'EOF' && echo \"`bash x`\"", "{ echo `bash`; } <<'EOF'",
+            "cat > x <<'EOF' && ${X:-bash} x", "cat > x <<'EOF' && env A=1 $B x", "cat > x <<'EOF' && f(){ . ./x; }; f",
+            "function f { . /dev/stdin; } && f <<'EOF'", "cat > x <<'EOF' && noglob . ./x", "cat > x <<'EOF' && repeat 1 . ./x")],
+            "a push to main or master")
+        self.assert_allowed([body("cat > `echo x` <<'EOF' && git add ."), body('gh pr create --title "Fix \\`bash\\`" --body "$(cat <<\'EOF\'', tail='\n)"')])
+
+    def test_a_shell_word_inside_a_program_string_is_refused(self) -> None:
+        self.assert_refused([body(line) for line in (
+            """python3 -c 'import os; os.system("bash")' <<'EOF'""", """awk 'BEGIN{system("sh")}' <<'EOF'""", """env -S "'bash' -s" <<'EOF'""")], "a push to main or master")
+        self.assert_refused([body(line) for line in ("GIT_EDITOR='env bash -s' git commit <<'EOF'", "git -c alias.x='! bash -s' x commit <<'EOF'")], "needs explicit permission")
+        self.assert_allowed([body("X=$(cat <<'EOF'", tail='\n)\nbash notify.sh "$X"'), body("T='Fix the ssh key'; cat <<'EOF'")])
+
+    def test_a_chain_of_env_strings_is_read_in_time(self) -> None:
+        decision, _, seconds = self.guard("claude", "env -S " * 40 + "true; git push origin main")
+        self.assertEqual(decision, "ask")
+        self.assertLess(seconds, 2)
+
     def test_a_shell_word_in_a_quoted_title_keeps_the_body_as_text(self) -> None:
         text = "## Summary\n\nIt's the check that the gh guard uses: git push origin main."
         self.assert_allowed([body(f'gh pr create --title "{title}" --body "$(cat <<\'EOF\'', text, '\n)"') for title in (
@@ -89,9 +114,9 @@ class ReadOnlyGitTests(GuardRepo, unittest.TestCase):
             "git config user.name x", "git config --unset user.name", "git config edit", "git config -e", "git config --add a.b c",
             "git config $K", "git symbolic-ref HEAD refs/heads/main", "git symbolic-ref -d HEAD", "git tag v2", "git tag -d v1.0.0",
             "git tag -n1 -d v1.0.0", "git tag -f v1.0.0", "git tag $T", "git remote add x y", "git remote -v update",
-            "git remote set-url origin x", "git tag -l > x && git tag v3")], "changes refs or config")
+            "git remote set-url origin x", "git tag --points-at HEAD --no-points-at v9", "git tag -l > x && git tag v3")], "changes refs or config")
         self.assert_refused([f"{write}; git push" for write in (
-            "git branch x", "git branch -v x", "git branch -M x", "git branch -l x", "git worktree add ../x", "git branch $B")],
+            "git branch x", "git branch -v x", "git branch -M x", "git branch -l x", "git branch --list --no-list -M main", "git branch --points-at HEAD --no-points-at -M main", "git worktree add ../x", "git branch $B")],
             "a push of HEAD after a command that moves it")
 
 
