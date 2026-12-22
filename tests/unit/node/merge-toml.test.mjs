@@ -231,7 +231,7 @@ test('the home rules merge key by key, and a project value stays (#459)', () => 
   const { ':workspace_roots': env, ...home } = parse(text).permissions['dev-workspace'].filesystem
   assert.deepEqual(home, { ...HOME_DENIES, '~/.netrc': 'read', '~/own': 'deny' })
   assert.equal(env['**/.env'], 'deny')
-  assert.deepEqual(skipped, ['[permissions.dev-workspace.filesystem] "~/.netrc"'])
+  assert.deepEqual(skipped, ['[permissions.dev-workspace.filesystem] ~/.netrc'])
 })
 
 test('a home path the project declares as a sub-table is kept and not added again (#459)', () => {
@@ -248,7 +248,7 @@ test('a home path the project declares as a sub-table is kept and not added agai
     const { ':workspace_roots': env, '~/own': own, ...home } = parse(text).permissions['dev-workspace'].filesystem
     assert.deepEqual(home, { ...HOME_DENIES, '~/.kube': kept }, row)
     assert.equal(env['**/.env'], 'deny', row)
-    assert.deepEqual(skipped, ['[permissions.dev-workspace.filesystem] "~/.kube"'], row)
+    assert.deepEqual(skipped, ['[permissions.dev-workspace.filesystem] ~/.kube'], row)
     const again = mergeCodexConfig(text, realFragment)
     assert.equal(again.changed, false, row)
     assert.equal(again.text, text, row)
