@@ -215,7 +215,7 @@ def probe(port: int) -> tuple[str, dict]:
 
 def failure(kind: str, url: str, port: int) -> dict:
     if kind == "stalled":
-        return {"state": "stalled", "url": url, "message": f"port {port} accepts but does not answer in 2 s"}
+        return {"state": "stalled", "url": url, "message": f"port {port} accepts but does not answer in {ANSWER_WAIT} s"}
     return {"state": "port-busy", "url": url, "message": f"port {port} is used by something that is not the board"}
 
 
