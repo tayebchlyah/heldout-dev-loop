@@ -4,113 +4,237 @@
 # --flat: prints CMD, continuations joined, new lines as ;, then each quoted substitution.
 import os, re, sys
 
-RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su", "source", ".", "xargs", "$SHELL"}
+RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su", "source", "xargs"}
+SHELL_NAME = re.compile(r"\$\{?(SHELL|BASH)\b.*", re.S)
+PREFIXES = {"sudo", "doas", "command", "builtin", "exec", "env", "timeout", "nice", "nohup", "time", "stdbuf", "caffeinate", "setsid"}
+# #100: a quoted word of these commands is text; for git, with one of MESSAGES.
+TEXT = {"gh", "echo", "printf"}
+MESSAGES = {"commit", "tag", "merge", "notes"}
+OPENING = {"while", "until", "for", "select", "if", "case", "{"}
+CLOSING = {"}", "done", "fi", "esac"}
 SQ, DQ, BS, BT, DL = chr(39), chr(34), chr(92), chr(96), chr(36)
 NAME = r"([A-Za-z_][\w.-]*)"
 HEREDOC = re.compile("<<(-?)[ \t]*(?:" + SQ + NAME + SQ + "|" + DQ + NAME + DQ + "|" + NAME + r")(?=$|[\s;&|()<>])")
 UNMODELLED = (BT, DL + "{", "((", DL + "((")
-PLAIN = re.compile(r"\$\{\w+\}")
-# #100: words and redirections that can stand before a command word.
-LEADS = re.compile(r"[A-Za-z_]\w*=.*|[{!]|if|then|do|else|elif|while|until|time|command|builtin|\d*[<>].*")
+# #100: an expansion that closes on its line and holds no quote, backslash or heredoc.
+SUM = r"[^()<'\"`\\$#]|<(?!<)|\$\w|\$\{\w+\}"
+CLOSED = re.compile(r"\$\{(?![\s|])(?:[^{}'\"`\\$]|\$\w)+\}|`(?:[^'\"`\\<]|<(?!<))*`"
+                    r"|\$?\(\((?:" + SUM + r"|\((?:" + SUM + r")*\))*\)\)")
+REDIRECTION = re.compile(r"&>>?|>>?[&|]?|<[&>]?")
+# #100: words that can stand before a command word.
+LEADS = re.compile(r"[A-Za-z_]\w*\+?=.*|[{!]|if|then|do|else|elif|while|until", re.S)
 
 
-def operators(line, stack):
-    marks, k, dollar = [], 0, False
+class Command:
+    # #100: words hold [text without quotes, a part was quoted]; target: the next word is a redirection target.
+    def __init__(self, piped=False):
+        self.words, self.word, self.target, self.piped = [], None, False, piped
+
+    def put(self, text, quote=False):
+        if self.word is None:
+            self.word = ["", False]
+            if not self.target:
+                self.words.append(self.word)
+            self.target = False
+        self.word[0] += text
+        self.word[1] |= quote
+
+    def redirect(self):
+        if self.word and self.word[0].isdigit() and self.words[-1:] == [self.word]:
+            self.words.pop()
+        self.word, self.target = None, True
+
+    def leads(self):
+        # #100: the words that can be the command word; after sudo or env, an option and its value count too.
+        prefixed = option = False
+        for text, _ in self.words:
+            if LEADS.fullmatch(text):
+                continue
+            if os.path.basename(text) in PREFIXES:
+                prefixed = True
+                continue
+            yield text
+            if not prefixed or not (option or re.match(r"-|[\d.]+[smhd]?$", text)):
+                return
+            option = text.startswith("-")
+
+    def variable(self):
+        return any(DL in w or BT in w for w in self.leads())
+
+    def shell(self):
+        leads = list(self.leads())
+        name = os.path.basename(leads[-1]) if leads else "echo"
+        plain = name in TEXT or name == "git" and MESSAGES & {w for w, _ in self.words}
+        for text, quote in self.words:
+            if quote and plain or LEADS.fullmatch(text):
+                continue
+            if SHELL_NAME.fullmatch(text) or any(os.path.basename(w) in RUNNERS for w in text.split()):
+                return True
+        return "." in leads
+
+
+def operators(line, stack, frames, commands):
+    marks, k, dollar, joined = [], 0, False, False
+
+    def start(piped=False):
+        frames[-1] = Command(piped)
+        commands.append(frames[-1])
+
     while k < len(line):
-        c, top, was_dollar, dollar = line[k], stack[-1] if stack else "", dollar, False
+        c, top, was_dollar, dollar, here = line[k], stack[-1] if stack else "", dollar, False, frames[-1]
         if top in (SQ, DL + SQ):
             if c == BS and top == DL + SQ:
+                here.put(line[k:k + 2], True)
                 k += 1
             elif c == SQ:
                 stack.pop()
+            else:
+                here.put(c, True)
         elif c == BS:
+            joined = k + 1 == len(line)
+            here.put(line[k + 1:k + 2])
             k += 1
-        elif PLAIN.match(line, k):
-            k = PLAIN.match(line, k).end() - 1
+        elif CLOSED.match(line, k):
+            here.put(CLOSED.match(line, k).group(), top == DQ)
+            k = CLOSED.match(line, k).end() - 1
         elif line.startswith(UNMODELLED, k):
             return None
+        elif line.startswith(DL + "(", k):
+            here.put(DL + "(", top == DQ)
+            stack.append("(")
+            frames.append(None)
+            start()
+            k += 1
         elif top == DQ:
             if c == DQ:
                 stack.pop()
-            elif line.startswith(DL + "(", k):
-                stack.append("(")
-                k += 1
+            else:
+                here.put(c, True)
         elif c == "#" and (k == 0 or line[k - 1] in " \t;&|()"):
             break
         elif c in (SQ, DQ):
+            here.put("", True)
             stack.append(DL + SQ if c == SQ and was_dollar else c)
         elif c == "(":
+            here.target = False
+            here.word = None
+            here.put("(")
             stack.append("(")
+            frames.append(None)
+            start()
         elif c == ")":
             if top != "(":
                 return None
             stack.pop()
+            frames.pop()
+            if frames[-1].word and frames[-1].word[0] == "(":
+                frames[-1].word = None
             for mark in marks:
                 mark[3] = mark[3] or mark[4] > len(stack)
         elif line.startswith("<<<", k):
+            here.redirect()
+            here.target = False
             k += 2
         elif line.startswith("<<", k):
-            marks.append([k, bool(stack) and stack[-1] == "(", len(stack) > 1 and stack[-2] == DQ, False, len(stack)])
-            k += 1
+            marks.append([k, bool(stack) and stack[-1] == "(", len(stack) > 1 and stack[-2] == DQ, False, len(stack), list(frames)])
+            here.redirect()
+            here.target = False
+            m = HEREDOC.match(line, k)
+            k = m.end() - 1 if m else k + 1
+        elif REDIRECTION.match(line, k):
+            here.redirect()
+            k = REDIRECTION.match(line, k).end() - 1
+        elif c in ";&|":
+            operator = re.compile(r"&&|\|\||\|&|.").match(line, k).group()
+            start(operator in ("|", "|&"))
+            k += len(operator) - 1
+        elif c in " \t":
+            here.word = None
         else:
+            here.put(c)
             dollar = c == DL
         k += 1
+    if stack and stack[-1] != "(":
+        frames[-1].put("\n", True)
+    elif not joined:
+        frames[-1].word = None
+        if frames[-1].words:
+            start()
     return marks
 
 
-def runs(word):
-    return os.path.basename(word.replace(SQ, "").replace(DQ, "")) in RUNNERS
+def group(commands, last):
+    # #100: a loop or a group hands its heredoc to each command in it.
+    at = next(i for i, c in enumerate(commands) if c is last)
+    names = [w for w, _ in last.words[:1]]
+    if names == ["("]:
+        return commands[at:]
+    depth = 0
+    for i in range(at, -1, -1) if CLOSING & set(names) else ():
+        words = [w for w, quote in commands[i].words if not quote]
+        depth += bool(CLOSING & set(words[:1])) - sum(w in OPENING for w in words)
+        if depth <= 0:
+            return commands[i:at]
+    return commands[:at] if depth else []
 
 
-def feeds_shell(line):
-    # #100: the . builtin counts only as a command word, in git add . it is a path.
-    for segment in re.split(r"[;&|()]+", line):
-        lead = True
-        for word in segment.split():
-            if runs(word) and (lead or word.strip(SQ + DQ) != "."):
-                return True
-            lead = lead and bool(LEADS.fullmatch(word))
+def runs_piped(text):
+    for part in re.split(r"\|&?", text)[1:]:
+        words = re.sub(r"['\"\\(){}]", " ", re.split(r"[;&\n]", part.lstrip())[0]).split()
+        if words[:1] and words[0][0] in DL + BT or any(os.path.basename(w) in RUNNERS for w in words):
+            return True
     return False
 
 
 def strip_heredocs(cmd):
-    lines, out, i, stack = cmd.split("\n"), [], 0, []
+    lines, out, i, stack, commands = cmd.split("\n"), [], 0, [], [Command()]
+    frames, held = [commands[0]], []
+
+    def result(rest=""):
+        if any(c.piped and (c.shell() or c.variable()) for c in commands) or runs_piped(rest):
+            return cmd
+        # #100: a shell can run a body that a variable holds.
+        uses = re.compile(r"\$\{?(" + "|".join(held or [r"\Z."]) + r")\b")
+        if any((c.shell() or c.variable()) and any(uses.search(w) for w, _ in c.words) for c in commands) or uses.search(rest):
+            return cmd
+        return "\n".join(out + [rest] if rest else out)
+
     while i < len(lines):
-        line = lines[i]
-        marks = operators(line, stack)
+        line, first = lines[i], len(commands)
+        marks = operators(line, stack, frames, commands)
         if marks is None or marks and ((stack and stack[-1] != "(") or line.endswith(BS) or any(m[3] for m in marks)):
-            return "\n".join(out + lines[i:])
+            return result("\n".join(lines[i:]))
         at, cuts = len(out), []
         out.append(line)
         i += 1
-        feeds = feeds_shell(line)
-        for k, framed, in_dq, _, _ in marks:
+        for k, framed, in_dq, _, _, chain in marks:
             m = HEREDOC.match(line, k)
             if not m:
-                return "\n".join(out + lines[i:])
+                return result("\n".join(lines[i:]))
             dash, end = m.group(1), m.group(2) or m.group(3) or m.group(4)
             j = i
             while j < len(lines) and (lines[j].lstrip("\t") if dash else lines[j]) != end:
                 j += 1
             if j == len(lines):
-                return "\n".join(out + lines[i:])
+                return result("\n".join(lines[i:]))
             if framed and (any(ln.lstrip("\t").startswith(end + ")") for ln in lines[i:j + 1])
                            or not in_dq and any(")" in ln for ln in lines[i:j])):
-                return "\n".join(out + lines[i:])
+                return result("\n".join(lines[i:]))
             plain = [re.sub(r"\\.", "", ln) for ln in lines[i:j]]
+            takers = chain + group(commands, chain[-1])
+            feeds = any(c.shell() for c in takers + commands[first - 1:]) or any(c.variable() for c in takers)
             if feeds or m.group(4) and any(DL + "(" in ln or BT in ln for ln in plain):
                 out += lines[i:j + 1]
             else:
                 # #100: a removed body takes its marker with it, the right one of a line first.
                 cuts.insert(0, m.span())
+                held += [n[1] for c in chain for w, _ in c.words for n in [re.match(r"(\w+)\+?=.*\$\(", w, re.S)] if n]
                 left = line
                 for a, b in cuts:
                     left = left[:a] + left[b:]
                 out[at] = left
             i = j + 1
-    text = "\n".join(out)
-    sinks = re.split(r"(?<!\|)\|(?!\|)", text)[1:]
-    return cmd if any(runs(w) for sink in sinks for w in sink.replace("(", " ").replace("{", " ").split()[:1]) else text
+    return result()
 
 
 SHELL_WORDS = {"!", "{", "if", "then", "elif", "else", "do", "while", "until"}

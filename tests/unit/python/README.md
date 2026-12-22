@@ -20,6 +20,7 @@ One file per subject. A new test file adds its line here.
 - `test_size.py`, `test_seal_hooks.py`: `size-check`, seams, `gate` and `seal` size; seal hooks, guard, spec-tester.
 - `test_codex_wall.py`: Codex `acceptance-wall.sh`: walls by agent type, tool walls, web tools, the role tool list, the matcher and its texts.
 - `test_kit_walls.py`, `test_walls.py`, `test_worktree_wall.py`, `test_git_guard.py`, `test_push_spellings.py`, `test_gh_guard.py`: path, kit, `cd` walls, canary script, Codex trust warning; deny walls, Codex hooks, git guard for subagents; worktree wall; git and gh guard.
+- `test_heredoc_pass.py`: both `git-guard.sh` copies: which heredoc body is text and which one a command runs, the read-only git forms before a push (#100).
 - `test_push_hooks.py`: both `git-guard.sh` copies on `devloop.py push`: the subagent lease deny and its spellings, the plain and main-session pass (#412).
 - `test_frontmatter_walls.py`: the settings twin of each agent frontmatter wall.
 - `test_canary_nested.py`: `scripts/canary.sh` nested route verdict and run, the #273 upgrade note.
