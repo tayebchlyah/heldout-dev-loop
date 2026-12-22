@@ -573,6 +573,11 @@
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_stacks_setup.py"
   ],
+  ".dev-loop/hooks/claude/shell_text.py": [
+   "tests/unit/node/payload.test.mjs",
+   "tests/unit/python/test_repo_rules.py",
+   "tests/unit/python/test_stacks_setup.py"
+  ],
   ".dev-loop/hooks/claude/tree-hash.sh": [
    "tests/unit/node/payload.test.mjs",
    "tests/unit/python/test_repo_rules.py",
@@ -644,6 +649,11 @@
    "tests/unit/python/test_stacks_setup.py"
   ],
   ".dev-loop/hooks/codex/session-start.sh": [
+   "tests/unit/node/payload.test.mjs",
+   "tests/unit/python/test_repo_rules.py",
+   "tests/unit/python/test_stacks_setup.py"
+  ],
+  ".dev-loop/hooks/codex/shell_text.py": [
    "tests/unit/node/payload.test.mjs",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_stacks_setup.py"
@@ -1117,6 +1127,32 @@
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
    "tests/unit/python/test_second_review.py"
+  ],
+  "claude/hooks/shell_text.py": [
+   "tests/unit/node/codex-kit-copy.test.mjs",
+   "tests/unit/node/kit.test.mjs",
+   "tests/unit/node/payload.test.mjs",
+   "tests/unit/node/project-hooks.test.mjs",
+   "tests/unit/node/project-init.test.mjs",
+   "tests/unit/node/project-upgrade.test.mjs",
+   "tests/unit/python/test_board_tasks.py",
+   "tests/unit/python/test_check_setup.py",
+   "tests/unit/python/test_gardener.py",
+   "tests/unit/python/test_gh_guard.py",
+   "tests/unit/python/test_git_guard.py",
+   "tests/unit/python/test_hooks.py",
+   "tests/unit/python/test_kit_contracts.py",
+   "tests/unit/python/test_kit_reference.py",
+   "tests/unit/python/test_kit_walls.py",
+   "tests/unit/python/test_mutation.py",
+   "tests/unit/python/test_push_spellings.py",
+   "tests/unit/python/test_release.py",
+   "tests/unit/python/test_release_guard.py",
+   "tests/unit/python/test_repo_rules.py",
+   "tests/unit/python/test_seal_hooks.py",
+   "tests/unit/python/test_second_review.py",
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
   ],
   "claude/hooks/tree-hash.sh": [
    "tests/unit/node/codex-kit-copy.test.mjs",
@@ -1652,6 +1688,31 @@
    "tests/unit/python/test_kit_walls.py",
    "tests/unit/python/test_mutation.py",
    "tests/unit/python/test_release.py",
+   "tests/unit/python/test_repo_rules.py",
+   "tests/unit/python/test_seal_hooks.py",
+   "tests/unit/python/test_walls.py",
+   "tests/unit/python/test_worktree_wall.py"
+  ],
+  "codex/hooks/shell_text.py": [
+   "tests/unit/node/codex-kit-copy.test.mjs",
+   "tests/unit/node/kit.test.mjs",
+   "tests/unit/node/payload.test.mjs",
+   "tests/unit/node/project-hooks.test.mjs",
+   "tests/unit/node/project-init.test.mjs",
+   "tests/unit/node/project-upgrade.test.mjs",
+   "tests/unit/python/test_board_tasks.py",
+   "tests/unit/python/test_check_setup.py",
+   "tests/unit/python/test_codex_trusted_checks.py",
+   "tests/unit/python/test_gardener.py",
+   "tests/unit/python/test_gh_guard.py",
+   "tests/unit/python/test_git_guard.py",
+   "tests/unit/python/test_hooks.py",
+   "tests/unit/python/test_kit_contracts.py",
+   "tests/unit/python/test_kit_reference.py",
+   "tests/unit/python/test_mutation.py",
+   "tests/unit/python/test_push_spellings.py",
+   "tests/unit/python/test_release.py",
+   "tests/unit/python/test_release_guard.py",
    "tests/unit/python/test_repo_rules.py",
    "tests/unit/python/test_seal_hooks.py",
    "tests/unit/python/test_walls.py",
