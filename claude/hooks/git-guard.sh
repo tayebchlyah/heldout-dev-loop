@@ -128,6 +128,12 @@ print(strip_heredocs(os.environ["CMD"]), end="")
 PY
 ) && CMD=$BODYLESS || RAW=1 ;; esac
 
+# #100: the text rules below read CMD flat (continuations joined, quoted substitutions as lines), git-guard.py reads LINE.
+LINE=$CMD
+NL='
+'
+case "$CMD" in *\\"$NL"*|*\"*'$('*|*\"*'`'*) CMD=$(CMD="$CMD" CWD="$CWD" python3 -I "$(dirname "$0")/git-guard.py" --flat) || fail "command scan failed" ;; esac
+
 # 0b. Who runs the seal (D5, D11), on the text without heredoc bodies. The spec-tester's commit
 # counts in command position only: the line start or after ; & | (. Any other caller: a
 # command segment with a shell word seal (quotes removed, as the shell does) after a word
@@ -185,7 +191,7 @@ ask() { [ -n "$AGENT_ID" ] && deny "Global rule: $1 needs explicit permission, a
 if [ -n "$AGENT_ID" ]; then case $(printf '%s' "$CMD" | tr -d '\\\\"'"'"'') in *--l*|*push*|*devloop*) printf '%s' "$CMD" | python3 -I -c 'import os, shlex, sys
 PUNCT = ";&|()<>" + chr(96)
 READ = {"grep", "rg", "cat", "less", "head", "tail", "ls", "find", "echo", "printf"}
-SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su", "env"}
 FEEDS = {"xargs", "-exec", "-execdir", "-ok", "-okdir"}
 EXPAND = "*?[$" + chr(96)
 lex = shlex.shlex(sys.stdin.read().replace("\n", ";"), posix=True, punctuation_chars=PUNCT)
@@ -209,9 +215,7 @@ for tok in [*words, ";"]:
     seg = []' 2>/dev/null || deny "Global rule: a force, delete, mirror, all, prune or tag push needs explicit permission, and a subagent cannot ask for it. Push from the main session." ;; esac; fi
 # allow-comment: dependency, the shell joins g''h into gh, so quotes and backslashes go first.
 if printf '%s' "$CMD" | tr -d '\\\\"'"'"'' | grep -Eq -e '(^|[^[:alnum:]_.-])(git|gh)([^[:alnum:]_.-]|$)'; then
-  REASON=$(CMD="$CMD" CWD="$CWD" RAW="$RAW" AGENT_ID="$AGENT_ID" python3 -I "$(dirname "$0")/git-guard.py") || REASON="a command the guard failed to check"
-  NL='
-'
+  REASON=$(CMD="$LINE" CWD="$CWD" RAW="$RAW" AGENT_ID="$AGENT_ID" python3 -I "$(dirname "$0")/git-guard.py") || REASON="a command the guard failed to check"
   WHAT=${REASON%%"$NL"*}
   SUFFIX=${REASON#"$WHAT"}
   [ -n "$REASON" ] && ask "$WHAT" "${SUFFIX#"$NL"}"

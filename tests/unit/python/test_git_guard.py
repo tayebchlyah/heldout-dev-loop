@@ -312,6 +312,19 @@ class ClaudeGitGuardPushTests(unittest.TestCase):
                         "cat <<'EOF'\ngit status\ngit push origin main")):
             self.assertEqual(got, "ask", command)
 
+    def test_a_line_continuation_or_a_quoted_substitution_hides_no_push(self) -> None:
+        main, feature = self.main_repo, self.feature_repo
+        reset = "git reset \\\n  --ha" + "rd"
+        for command, got in self.decisions(("git push \\\n origin main", "gi\\\nt push origin main", "git push origin ma\\\nin",
+                        "sh -c 'git push \\\n origin main'", 'echo "$(git push origin main)"', 'echo "`git push origin main`"',
+                        f'cd {main} && echo "$(git push)"', f'echo "$(cd {main} && git push)"', 'git -C "$(pwd)" push',
+                        'git -c "alias.x=$(echo push)" x', "env -S 'git push' origin main", reset, f'echo "$({reset})"')):
+            self.assertIn(got, ("ask", "deny"), command)
+        for command, got in self.decisions(("git push \\\n  -u origin feat", 'OUT="$(git push origin feat 2>&1)"; echo "$OUT"',
+                        f'cd {main} && echo "$(cd {feature} && git push)"', "echo '$(git push origin main)'",
+                        "git commit -m \"$(cat <<'EOF'\nit's: git push origin main\nEOF\n)\" \\\n  && git push")):
+            self.assertEqual(got, "allow", command)
+
     def test_a_quoted_or_commented_heredoc_marker_hides_no_command(self) -> None:
         reset = "git re" + "set --hard HEAD"
         for command, got in self.decisions(('echo "<<true"\ngit push origin HEAD:main\ntrue',
