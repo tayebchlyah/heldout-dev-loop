@@ -339,18 +339,21 @@ CANDIDATES=$(echo "$IN" | jq -r '
   # token not starting with - (options, --) its target, absolute or joined to the folder, and a folder
   # reached; any other token is joined to the folder at that point.
   # Subshell scope is not tracked: after (cd x && ...), a later token still joins to x.
+  # #457: after a << a cd adds a folder, never drops one. Over 64 folders: an error, a block.
   def relative($all):
+    def toks: splits("[\\s;|&()<>\\x27\"`=]+") | select(length > 0);
     if (.cwd // "") == "" then [] else
       .cwd as $c
-      | [$c] + [ $all[] | reduce (splits("[\\s;|&()<>\\x27\"`=]+") | select(length > 0)) as $t
-          ({w: $c, cd: false, out: []};
-            if .cd and ($t | startswith("-")) then .
-            elif .cd then .w = (if ($t | startswith("/")) then $t else .w + "/" + $t end) | .cd = false | .out += [.w]
+      | [$c] + [ $all[] | (split("<<") | [.[0] // "" | toks | [., false]] + [.[1:][] | toks | [., true]])
+          | foreach .[] as [$t, $add] ({ws: [$c], cd: false};
+            .out = [] | if .cd and ($t | startswith("-")) then .
+            elif .cd then [.ws[] | if $t | startswith("/") then $t else . + "/" + $t end] as $to
+              | .ws = (if $add then .ws + $to | unique else $to end) | .cd = false | .out = $to
+              | if (.ws | length) > 64 then error("folders") else . end
             elif $t == "cd" or $t == "pushd" then .cd = true
-            else .out += [.w + "/" + $t] end)
-        | .out[] ]
+            else .out = [.ws[] + "/" + $t] end; .out[]) ]
     end;
-  (fields + joins) as $all | ($all + relative($all)) | join("\n")' 2>/dev/null) || fail "path extraction failed"
+  (fields + joins) as $all | $all[], relative($all)[]' 2>/dev/null) || fail "path extraction failed"
 CANDIDATES=$(printf '%s' "$CANDIDATES" | normalize)
 
 if [ -n "$TESTER" ]; then

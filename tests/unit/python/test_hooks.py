@@ -59,6 +59,17 @@ class ClaudeGateTests(unittest.TestCase):
             result = self.hook("gate.sh", repo, {"hook_event_name": "Stop"})
             self.assertIn("scope=changed", json.loads(result.stdout)["reason"])
 
+    def test_output_that_names_a_held_out_file_is_withheld(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            repo = self.repo(root)
+            for line, agent_type, shown in ((" --> tests/acceptance/test_a.py:1:5", "implementer", False),
+                                            (" --> tests/acceptance/test_a.py:1:5", "spec-tester", True),
+                                            ("> vitest run --exclude tests/acceptance/**", "implementer", True)):
+                write(repo / "scripts" / "gate.sh", f"#!/bin/sh\necho '{line}'\necho SECRET\nexit 1\n")
+                with self.subTest(line=line, agent_type=agent_type):
+                    result = self.hook("gate.sh", repo, {"hook_event_name": "SubagentStop", "agent_id": "a1", "agent_type": agent_type})
+                    self.assertEqual("SECRET" in json.loads(result.stdout)["reason"], shown)
+
     def test_a_read_only_subagent_runs_no_gate(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             repo = self.repo(root)

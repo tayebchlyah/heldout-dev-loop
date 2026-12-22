@@ -78,6 +78,17 @@ class PresetsTests(unittest.TestCase):
                     self.assertIn("tests/acceptance", p["test"])
                     self.assertIn("tests/acceptance", p["junit"]["command"])
 
+    def test_lint_and_typecheck_exclude_the_held_out_suite(self) -> None:
+        config_only = {("pnpm", "typecheck"), ("yarn", "typecheck"), ("npm", "typecheck"), ("cargo", "lint"), ("cargo", "typecheck"),
+                       ("dotnet", "typecheck")}
+        for p in stacks.load_presets()["presets"]:
+            for key in ("lint", "typecheck"):
+                if p["family"] == "jvm" or p[key] is None or (p["name"], key) in config_only:
+                    continue
+                with self.subTest(preset=p["name"], key=key):
+                    folders = f'{p["source_dirs"][0].rstrip("/")} {(p["test_dir"] or "").rstrip("/")}' if p["source_dirs"] else None
+                    self.assertTrue("tests/acceptance" in p[key] or p[key].endswith(f" {folders}"), p[key])
+
     def test_presets_path_is_beside_the_skill(self) -> None:
         self.assertEqual(stacks.PRESETS, SKILL_ROOT / "presets.json")
 

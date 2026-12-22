@@ -45,7 +45,12 @@ OUT=$(mktemp)
 if GATE_SCOPE=changed "$@" >"$OUT" 2>&1; then
   board
 else
-  jq -n --arg r "$(tail -c 3000 "$OUT")" \
+  R=$(tail -c 3000 "$OUT")
+  # https://github.com/tayebchlyah/heldout-dev-loop/issues/457
+  if [ "$(echo "$IN" | jq -r '.agent_type // empty')" != spec-tester ] && grep -Eiq "tests/acceptance/[^[:space:]\"'*]*\.[[:alnum:]]" "$OUT"; then
+    R='The output names a file of the held-out suite tests/acceptance, so it is withheld. Run python3 .agents/skills/dev-loop/scripts/devloop.py gate --summary --changed and read only its failures key, not the log. A lint, type check or test step that reads tests/acceptance: make it exclude the suite.'
+  fi
+  jq -n --arg r "$R" \
     '{decision:"block", reason:("Gate failed. Fix it. Do not weaken or skip tests.\n\n" + $r)}'
 fi
 rm -f "$OUT"

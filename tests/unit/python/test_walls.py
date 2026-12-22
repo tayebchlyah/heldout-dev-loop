@@ -254,6 +254,20 @@ class DenyWallScopeTests(unittest.TestCase):
                 payload = {**self.subagent({"pattern": "make", "path": ".", "glob": glob}), "tool_name": "Grep", "cwd": top}
                 self.assertEqual(wall(payload), deny, glob)
 
+    def test_a_cd_in_a_heredoc_body_drops_no_folder(self) -> None:
+        body = "cat > /tmp/run.sh <<EOF\ncd /srv/app\nEOF\n"
+        many = "cat <<EOF\n" + "".join(f"cd d{k}\n" for k in range(8)) + "EOF"
+        for command, denied in ((f"cd tests\n{body}cat acceptance/test_x.py", True), (f"{body}cd tests\ncat acceptance/test_x.py", True),
+                                ("cd tests; cat <<EOF\ncd /srv\n$(cat acceptance/test_x.py)\nEOF", True), (many, True),
+                                (f"cd tests/unit\n{body}cat test_x.py", False), ("cd tests && cd /srv && cat acceptance/x.py", False)):
+            payload = {**self.subagent({"command": command}), "tool_name": "Bash", "cwd": "/repo"}
+            with self.subTest(command=command):
+                self.assertEqual("deny" in self.run_codex(payload, self.HELD_OUT).stdout, denied and command != many)
+                self.assertEqual(self.run_codex(payload, self.HELD_OUT).returncode, 2 if command == many else 0)
+                claude = self.run_claude("deny-acceptance-to-subagents.sh", payload)
+                self.assertEqual("held-out suite. Subagents" in claude.stderr, denied and command != many)
+                self.assertEqual("path extraction failed" in claude.stderr, command == many)
+
     def test_the_wall_ignores_a_controller_call(self) -> None:
         result = self.run_claude(
             "deny-acceptance-to-subagents.sh",
@@ -424,6 +438,10 @@ class CodexHookBehaviorTests(unittest.TestCase):
             self.assertIn("focused failure", json.loads(first.stdout)["reason"])
             self.assertIn("scope=changed", json.loads(first.stdout)["reason"])
             self.assertEqual(second.stdout, "")
+            for agent_type, shown in (("implementer", False), ("spec_tester", True)):
+                write(gate, "#!/bin/sh\necho ' --> tests/acceptance/test_a.py:1:5'\necho SECRET\nexit 1\n")
+                held = self.run_hook("gate.sh", {"cwd": str(repo), "stop_hook_active": False, "agent_type": agent_type})
+                self.assertEqual("SECRET" in json.loads(held.stdout)["reason"], shown)
 
     def test_gate_runs_the_mapped_gate_command_first(self) -> None:
         with tempfile.TemporaryDirectory() as root:
