@@ -47,6 +47,9 @@ SQ, DQ, BS, BT, DL = chr(39), chr(34), chr(92), chr(96), chr(36)
 NAME = r"([A-Za-z_][\w.-]*)"
 HEREDOC = re.compile("<<(-?)[ \t]*(?:" + SQ + NAME + SQ + "|" + DQ + NAME + DQ + "|" + NAME + r")(?=$|[\s;&|()<>])")
 UNMODELLED = (BT, DL + "{", "((", DL + "((")
+PLAIN = re.compile(r"\$\{\w+\}")
+# #100: words and redirections that can stand before a command word.
+LEADS = re.compile(r"[A-Za-z_]\w*=.*|[{!]|if|then|do|else|elif|while|until|time|command|builtin|\d*[<>].*")
 
 
 def operators(line, stack):
@@ -60,6 +63,8 @@ def operators(line, stack):
                 stack.pop()
         elif c == BS:
             k += 1
+        elif PLAIN.match(line, k):
+            k = PLAIN.match(line, k).end() - 1
         elif line.startswith(UNMODELLED, k):
             return None
         elif top == DQ:
@@ -95,6 +100,17 @@ def runs(word):
     return os.path.basename(word.replace(SQ, "").replace(DQ, "")) in RUNNERS
 
 
+def feeds_shell(line):
+    # #100: the . builtin counts only as a command word, in git add . it is a path.
+    for segment in re.split(r"[;&|()]+", line):
+        lead = True
+        for word in segment.split():
+            if runs(word) and (lead or word.strip(SQ + DQ) != "."):
+                return True
+            lead = lead and bool(LEADS.fullmatch(word))
+    return False
+
+
 def strip_heredocs(cmd):
     lines, out, i, stack = cmd.split("\n"), [], 0, []
     while i < len(lines):
@@ -102,9 +118,10 @@ def strip_heredocs(cmd):
         marks = operators(line, stack)
         if marks is None or marks and ((stack and stack[-1] != "(") or line.endswith(BS) or any(m[3] for m in marks)):
             return "\n".join(out + lines[i:])
+        at, cuts = len(out), []
         out.append(line)
         i += 1
-        feeds = any(runs(w) for w in re.split(r"[\s;&|()]+", line))
+        feeds = feeds_shell(line)
         for k, framed, in_dq, _, _ in marks:
             m = HEREDOC.match(line, k)
             if not m:
@@ -121,6 +138,13 @@ def strip_heredocs(cmd):
             plain = [re.sub(r"\\.", "", ln) for ln in lines[i:j]]
             if feeds or m.group(4) and any(DL + "(" in ln or BT in ln for ln in plain):
                 out += lines[i:j + 1]
+            else:
+                # #100: a removed body takes its marker with it, the right one of a line first.
+                cuts.insert(0, m.span())
+                left = line
+                for a, b in cuts:
+                    left = left[:a] + left[b:]
+                out[at] = left
             i = j + 1
     text = "\n".join(out)
     sinks = re.split(r"(?<!\|)\|(?!\|)", text)[1:]
@@ -166,7 +190,7 @@ for tok in [*lex, ";"]:
 fi
 
 # 1. rm -rf on root only.
-has 'rm +-[rf]+ +/( |$)|rm +-[rf]+ +/\*' && deny "Blocked: rm -rf / is never allowed."
+has 'rm +-[rf]+ +/([ ;&|]|$)|rm +-[rf]+ +/\*' && deny "Blocked: rm -rf / is never allowed."
 
 # 2. Hard reset destroys work.
 has "${G}reset +--hard" && deny "Blocked: git reset --hard discards work. Use git stash or --soft."
@@ -186,15 +210,18 @@ has "${G}reset +--hard" && deny "Blocked: git reset --hard discards work. Use gi
 # line the parser cannot read, an argument the shell would expand ($VAR, $(...),
 # globs), arguments fed by xargs or find, a push after a command in the same line that
 # moves HEAD or changes refs or config, or a parser crash, asks.
+# #100: a substitution in double quotes and the string of env -S are commands too.
 # A release tag push and gh release create also carry the release-check verdict (D14),
 # $2: "; release-check: ..." or empty. A subagent is denied without running the check.
 AGENT_ID=$(printf '%s' "$IN" | jq -r '.agent_id // empty')
 ask() { deny "Global rule: $1 needs explicit permission each time$2. Codex hooks cannot ask, so ask the user in chat and let them run it."; }
 # #412: a subagent is denied devloop.py push --lease as a raw lease push, in any wrapper.
-if [ -n "$AGENT_ID" ]; then case $(printf '%s' "$CMD" | tr -d '\\\\"'"'"'') in *--l*|*push*|*devloop*) printf '%s' "$CMD" | python3 -I -c 'import os, shlex, sys
+if [ -n "$AGENT_ID" ]; then case $(printf '%s' "$CMD" | tr -d '\\\\"'"'"'') in *--l*|*push*|*devloop*) printf '%s' "$CMD" | python3 -I -c 'import os, re, shlex, sys
 PUNCT = ";&|()<>" + chr(96)
 READ = {"grep", "rg", "cat", "less", "head", "tail", "ls", "find", "echo", "printf"}
-SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su", "env"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su"}
+SPLIT = re.compile(r"-[A-Za-z0-9]*S|--s[a-z-]*=?")
+SEPS = r"[\s;&|()" + chr(34) + chr(39) + chr(96) + "]+"
 FEEDS = {"xargs", "-exec", "-execdir", "-ok", "-okdir"}
 EXPAND = "*?[$" + chr(96)
 lex = shlex.shlex(sys.stdin.read().replace("\n", ";"), posix=True, punctuation_chars=PUNCT)
@@ -204,7 +231,9 @@ fed = any(w in FEEDS for w in words)
 seg = []
 for tok in [*words, ";"]:
     if not (tok and all(c in PUNCT for c in tok)):
-        seg += tok.split() if seg[:1] and os.path.basename(seg[0]) in SHELLS else [tok]
+        string = seg[:1] and os.path.basename(seg[0]) in SHELLS or any(os.path.basename(w) == "env" for w in seg) \
+            and (SPLIT.match(tok) or SPLIT.fullmatch(seg[-1]))
+        seg += [w for w in re.split(SEPS, tok) if w] if string else [tok]
         continue
     read = seg[:1] and not fed and (seg[0] in READ or seg[:2] == ["sed", "-n"]
                                     or seg[0] == "git" and seg[1:2] in (["grep"], ["log"], ["show"], ["diff"]))
@@ -217,7 +246,9 @@ for tok in [*words, ";"]:
             sys.exit(1)
     seg = []' 2>/dev/null || deny "Global rule: a force, delete, mirror, all, prune or tag push needs explicit permission, and a subagent cannot ask for it. Push from the main session." ;; esac; fi
 # allow-comment: dependency, the shell joins g''h into gh, so quotes and backslashes go first.
-if printf '%s' "$CMD" | tr -d '\\\\"'"'"'' | grep -Eq -e '(^|[^[:alnum:]_.-])(git|gh)([^[:alnum:]_.-]|$)'; then
+# env -S can join a git or gh word to other text (-S'git push', git\_push), so any later git or gh counts after env.
+if printf '%s' "$CMD" | tr -d '\\\\"'"'"'' | grep -Eq -e '(^|[^[:alnum:]_.-])(git|gh)([^[:alnum:]_.-]|$)' \
+    -e '(^|[^[:alnum:]_.-])env[^[:alnum:]_.-].*(git|gh)'; then
   REASON=$(CMD="$LINE" CWD="$CWD" RAW="$RAW" AGENT_ID="$AGENT_ID" python3 -I "$(dirname "$0")/git-guard.py") || REASON="a command the guard failed to check"
   WHAT=${REASON%%"$NL"*}
   SUFFIX=${REASON#"$WHAT"}
