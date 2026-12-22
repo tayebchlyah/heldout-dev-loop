@@ -7,7 +7,6 @@ import posixpath
 import re
 from fnmatch import fnmatchcase
 
-from seal import ACCEPTANCE_DIR
 from seal.search import ASSIGNMENT, SUITE_NAMES, UNKNOWN_DIR, absolute, ancestor, inside, norm, walk, worst
 from seal.suite_run import LEVELS, READERS, carrier, command_strings, peeled
 
@@ -52,8 +51,11 @@ def runner_name(words: list[str], i: int) -> str | None:
 
 
 def runner_at(words: list[str]) -> int | None:
-    i = next((k for k in range(len(words)) if runner_name(words, k) and words[k - 1:k] not in VALUE_IS_RUNNER), None)
-    if i is None or NOT_A_RUN & set(words[:i]) or words[max(i - 2, 0):i] == ["command", "-v"]:
+    found = [k for k in range(len(words)) if runner_name(words, k) and words[k - 1:k] not in VALUE_IS_RUNNER]
+    if not found:
+        return None
+    i = found[1] if len(found) > 1 and words[found[0] - 1:found[0]] in (["-p"], ["--package"]) else found[0]
+    if NOT_A_RUN & set(words[:i]) or words[max(i - 2, 0):i] == ["command", "-v"]:
         return None
     return i
 
