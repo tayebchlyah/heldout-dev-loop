@@ -122,14 +122,14 @@ class BoardRobustTests(Board):
 
     def test_catch_up_pass_writes_a_worktree_made_while_the_holder_writes(self) -> None:
         wt, _ = self.stage5("alpha", "Alpha Report")
-        holder = self.slow_holder(wt)
+        holder = self.held_holder(wt)
         self.spec("beta", "Beta Report")
         self.worktree("beta")
         self.queue_stop()
         self.finish(holder)
         self.assertEqual(self.note("beta")["stage"], 3)
 
-    def slow_holder(self, cwd: Path, *args: str) -> subprocess.Popen:
+    def held_holder(self, cwd: Path, *args: str) -> subprocess.Popen:
         slow_bin, lock = self.root / "slow-bin", self.repo / ".git" / "dev-loop" / "board.lock"
         put(slow_bin / "git", f'#!/bin/sh\nif [ -e "{lock}" ]; then\n  : > "{self.root}/held"\n'
                               f'  until [ -e "{self.root}/go" ]; do sleep 0.05; done\nfi\n'
@@ -190,7 +190,7 @@ class BoardRobustTests(Board):
         """A per-feature skip seen by two passes is listed once in the payload and in last_run."""
         self.worktree("tiny", prefix="fix")
         put(self.board_dir / "Features" / f".{note_name(MACHINE['id'], PROJECT, 'tiny')}.icloud", "")
-        holder = self.slow_holder(self.repo)
+        holder = self.held_holder(self.repo)
         self.queue_stop()
         out = self.finish(holder)
         want = [{"feature": "tiny", "reason": "placeholder"}]
