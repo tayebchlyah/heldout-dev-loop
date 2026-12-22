@@ -99,6 +99,18 @@ class GhGuardTests(GuardRepo, unittest.TestCase):
                              "command gh api -X DELETE repos/o/r/git/refs/tags/v1.0.0",
                              "X=$(gh api -X POST repos/o/r/releases -f tag_name=v9)"], "a gh api write")
 
+    def test_a_line_continuation_or_a_quoted_substitution_hides_no_gh_write(self) -> None:
+        write = "gh api -X DELETE repos/o/r/git/refs/tags/v1"
+        self.assert_refused(["gh api \\\n  -X DELETE repos/o/r/git/refs/tags/v1", f'X="$({write})"', f'echo "`{write}`"',
+                             f'echo "${{x:-$({write})}}"', f'echo "$(echo "$({write})")"', f'echo "$(true # )\n{write})"',
+                             f'echo "$(echo ${{x:-)}}; {write})"', f'bash -c "echo \\"\\$({write})\\""',
+                             f'echo "$(cat <<X\nit\'s\nX\n{write})"', f"echo hi # \\\n{write}", f"env -S '{write}'",
+                             "env -iS 'gh api' -X DELETE repos/o/r/git/refs/tags/v1", f"env '--split-string={write}'"], "a gh api write")
+        self.assert_refused([f'echo "$(case x in x) {write};; esac)"'], CANNOT)
+        self.assert_allowed(["gh pr view 7 \\\n  --json state", 'X="$(gh pr view 7 --json state)"', f"echo '$({write})'",
+                             f'echo "\\$({write})"', f'echo "\\`{write}\\`"', "git commit -m \"$(cat <<EOF\nit's $(date)\nEOF\n)\" && gh pr view 7",
+                             f"env X=1 git log -S '{write}'"])
+
     def test_fed_gh_is_refused(self) -> None:
         self.assert_refused(["echo 'api -X POST repos/o/r/releases' | xargs gh", "echo v1.0.0 | xargs gh release view"], CANNOT)
 

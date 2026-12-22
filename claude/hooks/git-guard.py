@@ -3,6 +3,7 @@
 # Run as python3 -I git-guard.py, with the env CMD (the command line), CWD (the hook cwd),
 # RAW (set when the heredoc pass failed) and AGENT_ID (set for a subagent).
 # Prints nothing, or the rule on line 1 and the release-check suffix on line 2.
+# With --flat: prints CMD with line continuations joined, then each double-quoted substitution on its own line.
 import fnmatch, json, os, re, shlex, subprocess, sys, urllib.parse
 
 FORCE = {"--force", "--force-with-lease", "--force-if-includes", "--delete", "--mirror",
@@ -134,6 +135,118 @@ def segments(cmd):
             seg.append(restore_redirects(tok))
     if seg:
         yield seg, ""
+
+
+# #100: each command substitution lift() took out of double quotes, as (source text, commands).
+NESTED = 0x100000
+BODIES = []
+BT = chr(96)
+WORD_START = " \t\n;&|()"
+CASE = re.compile(r"(^|[\s;&|({" + BT + r"])case\s.*?\sin\s", re.S)
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([\w.-]+)\1")
+BACKTICKED = re.compile(r"((?:[^\\" + BT + r"]|\\.)*)(?:" + BT + "|$)", re.S)
+
+
+def body_end(cmd, i):
+    start, stack, bodies = i, [")"], []
+    while i < len(cmd):
+        c, top = cmd[i], stack[-1]
+        if c == "\\" and top != "'":
+            i += 1
+        elif c == top[-1]:
+            stack.pop()
+            if not stack:
+                # shortcut: a case pattern may close the body early, so it runs to the end of the line, upgrade with a case parser.
+                return len(cmd) if CASE.search(cmd[start:i]) else i
+        elif top in ("'", "$'", BT):
+            pass
+        elif cmd.startswith(("$(", "${"), i):
+            i += 1
+            stack.append(")" if cmd[i] == "(" else "}")
+        elif c in ('"', BT):
+            stack.append(c)
+        elif c == "'" and (top == ")" or top == "}" and stack[-2] != '"'):
+            stack.append("$'" if cmd[i - 1] == "$" else c)
+        elif c == "(" and top == ")":
+            stack.append(")")
+        elif top == ")" and cmd.startswith("<<", i):
+            m = HEREDOC.match(cmd, i)
+            bodies += [m.group(2)] if m else []
+            i = m.end() - 1 if m else i + 2
+        elif c == "\n" and bodies:
+            for word in bodies:
+                m = re.compile(rf"^\t*{re.escape(word)}$", re.M).search(cmd, i + 1)
+                i = m.end() - 1 if m else i
+            bodies = []
+        elif c == "#" and top == ")" and cmd[i - 1] in WORD_START:
+            i = cmd.find("\n", i)
+            if i < 0:
+                break
+        i += 1
+    return len(cmd)
+
+
+def lift(cmd):
+    out, quote, i = [], "", 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and (quote != "'" or cmd[i + 1:i + 2] in ("\\", "\n")):
+            if quote == '"' and cmd[i + 1:i + 2] in ("$", BT):
+                out.append(chr(0xE000 + MASK.index(cmd[i + 1])))
+            elif cmd[i + 1:i + 2] != "\n":
+                out.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if quote == '"' and (c == BT or cmd.startswith("$(", i)):
+            if c == BT:
+                m = BACKTICKED.match(cmd, i + 1)
+                end, body = m.end(), re.sub(r'\\([\\$"' + BT + "])", r"\1", m.group(1))
+            else:
+                end = body_end(cmd, i + 2)
+                end, body = end + 1, cmd[i + 2:end]
+            BODIES.append((cmd[i:end], body))
+            if sum(len(b) for _, b in BODIES) > 10 ** 6 or len(BODIES) > 1000:
+                sys.exit("too many nested commands")
+            out.append("$" + chr(NESTED + len(BODIES) - 1))
+            i = end
+            continue
+        if quote:
+            quote = "" if c == quote[-1] else quote
+        elif c in "'\"":
+            quote = "$'" if c == "'" and out[-1:] == ["$"] else c
+        elif c == "#" and (not out or out[-1] in WORD_START):
+            end = cmd.find("\n", i)
+            end = len(cmd) if end < 0 else end
+            out.append(cmd[i:end].rstrip("\\"))
+            i = end
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def nested(text):
+    return [BODIES[ord(c) - NESTED][1] for c in text if ord(c) >= NESTED]
+
+
+def unlift(text):
+    return re.sub(r"\$([\U00100000-\U0010ffff])", lambda m: BODIES[ord(m.group(1)) - NESTED][0], text)
+
+
+def flat(cmd):
+    text = lift(cmd)
+    return "\n".join([unmask(text), *map(flat, nested(text))])
+
+
+def split_strings(seg):
+    # allow-comment: dependency, env -S (--split-string) runs its value plus the words after it as one command.
+    for e, w in enumerate(seg):
+        if os.path.basename(w) == "env":
+            c = command_index(seg[e:])
+            for k in range(e + 1, len(seg) if c is None else e + c):
+                m = re.fullmatch(r"(?:-[A-Za-z0-9]*?S|--s[a-z-]*)=?(.*)", seg[k], re.S)
+                if m:
+                    yield " ".join([m.group(1), *seg[k + 1:]]).replace("\\_", " ")
 
 
 # A backslash escape, a single-quoted string, a double-quoted string.
@@ -290,7 +403,7 @@ def mask_quoted(cmd):
 
 
 def unmask(word):
-    return "".join(MASK[ord(c) - 0xE000] if 0xE000 <= ord(c) < 0xE000 + len(MASK) else c for c in word)
+    return unlift("".join(MASK[ord(c) - 0xE000] if 0xE000 <= ord(c) < 0xE000 + len(MASK) else c for c in word))
 
 
 def gh_api(args, masked):
@@ -595,19 +708,23 @@ def check(cmd, cwds, drift, top=False):
     # for the whole line when unreliable() finds a quote, escape, comment, heredoc
     # or case that can fool the parser: a cd then only adds its targets.
     # #238: a private-use character in the line would read as one of the parser's own marks (MASK, REDIRECTS).
-    if any(0xE000 <= ord(c) <= 0xF8FF for c in cmd):
+    if any(0xE000 <= ord(c) <= 0xF8FF or ord(c) >= NESTED for c in cmd):
         ask("a command the guard cannot read")
+    text = lift(cmd)
     try:
-        segs = list(segments(mask_quoted(cmd)))
+        segs = list(segments(mask_quoted(text)))
     except ValueError:
+        cmd = cmd.replace("\\\n", "")
         if re.search(r"(?<![\w.-])gh(?![\w.-])", re.sub(r"['\"\\]", "", cmd)):
             ask(CANNOT)
         if re.search(r"(?<![\w.-])git(?![\w.-]).*(\bpush\b|send-pack)", cmd):
             ask("a push the guard cannot parse")
         return
-    subshells, seen, lost, prev = [], set(cwds), unreliable(cmd, segs), ""
+    subshells, seen, lost, prev = [], set(cwds), unreliable(text, segs), ""
     for masked, sep in segs:
         seg = [unmask(t) for t in masked]
+        for body in [*nested("".join(masked)), *split_strings(seg)]:
+            check(body, cwds, drift)
         if any(os.path.basename(w) in RUNNERS for w in seg):
             for tok in seg:
                 if any(c in tok for c in " \t;&|"):
@@ -680,4 +797,7 @@ def check(cmd, cwds, drift, top=False):
         prev = sep
 
 
-check(os.environ["CMD"], {os.environ["CWD"]}, set(), top=True)
+if sys.argv[1:] == ["--flat"]:
+    print(flat(os.environ["CMD"]))
+else:
+    check(os.environ["CMD"], {os.environ["CWD"]}, set(), top=True)
