@@ -369,9 +369,13 @@ class SkillStackContractTests(unittest.TestCase):
                 self.assertIn(value, stage)
         close = section(SKILL_ROOT / "references" / "building.md", "## Plan close")
         for value in ["Tracks M and L", "`Expected:`", "fix round", "`minor (deferred`", "`## Gardener`",
-                      "`## Deferred`", "(security, needs-validation, <slug>)"]:
+                      "`## Deferred`", "needs-validation form of SKILL.md Stage 6, Security verifier",
+                      "`Plan close: done`"]:
             with self.subTest(value=value):
                 self.assertIn(value, close)
+        gate = stage_text(6)
+        self.assertIn("`Plan close: done`", gate)
+        self.assertLess(gate.index("`Plan close: done`"), gate.index("git fetch origin"))
 
     def test_stage_7_is_dev_loop_own_with_pr(self) -> None:
         stage = stage_text(7)
