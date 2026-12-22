@@ -35,128 +35,13 @@ fi
 # A heredoc body is text, not commands: every check below reads the line without it.
 # A body whose line names a shell (bash, sh, zsh, ssh, eval) stays. If this step
 # fails, the checks read the whole text.
-case "$CMD" in *'<<'*) BODYLESS=$(CMD="$CMD" python3 -I - <<'PY'
-import os, re
-
-RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su", "source", ".", "xargs", "$SHELL"}
-# allow-comment: dependency, bash 3.2 counts quotes in a heredoc inside a command substitution, so these marks come from chr().
-SQ, DQ, BS, BT, DL = chr(39), chr(34), chr(92), chr(96), chr(36)
-NAME = r"([A-Za-z_][\w.-]*)"
-HEREDOC = re.compile("<<(-?)[ \t]*(?:" + SQ + NAME + SQ + "|" + DQ + NAME + DQ + "|" + NAME + r")(?=$|[\s;&|()<>])")
-UNMODELLED = (BT, DL + "{", "((", DL + "((")
-PLAIN = re.compile(r"\$\{\w+\}")
-# #100: words and redirections that can stand before a command word.
-LEADS = re.compile(r"[A-Za-z_]\w*=.*|[{!]|if|then|do|else|elif|while|until|time|command|builtin|\d*[<>].*")
-
-
-def operators(line, stack):
-    marks, k, dollar = [], 0, False
-    while k < len(line):
-        c, top, was_dollar, dollar = line[k], stack[-1] if stack else "", dollar, False
-        if top in (SQ, DL + SQ):
-            if c == BS and top == DL + SQ:
-                k += 1
-            elif c == SQ:
-                stack.pop()
-        elif c == BS:
-            k += 1
-        elif PLAIN.match(line, k):
-            k = PLAIN.match(line, k).end() - 1
-        elif line.startswith(UNMODELLED, k):
-            return None
-        elif top == DQ:
-            if c == DQ:
-                stack.pop()
-            elif line.startswith(DL + "(", k):
-                stack.append("(")
-                k += 1
-        elif c == "#" and (k == 0 or line[k - 1] in " \t;&|()"):
-            break
-        elif c in (SQ, DQ):
-            stack.append(DL + SQ if c == SQ and was_dollar else c)
-        elif c == "(":
-            stack.append("(")
-        elif c == ")":
-            if top != "(":
-                return None
-            stack.pop()
-            for mark in marks:
-                mark[3] = mark[3] or mark[4] > len(stack)
-        elif line.startswith("<<<", k):
-            k += 2
-        elif line.startswith("<<", k):
-            marks.append([k, bool(stack) and stack[-1] == "(", len(stack) > 1 and stack[-2] == DQ, False, len(stack)])
-            k += 1
-        else:
-            dollar = c == DL
-        k += 1
-    return marks
-
-
-def runs(word):
-    return os.path.basename(word.replace(SQ, "").replace(DQ, "")) in RUNNERS
-
-
-def feeds_shell(line):
-    # #100: the . builtin counts only as a command word, in git add . it is a path.
-    for segment in re.split(r"[;&|()]+", line):
-        lead = True
-        for word in segment.split():
-            if runs(word) and (lead or word.strip(SQ + DQ) != "."):
-                return True
-            lead = lead and bool(LEADS.fullmatch(word))
-    return False
-
-
-def strip_heredocs(cmd):
-    lines, out, i, stack = cmd.split("\n"), [], 0, []
-    while i < len(lines):
-        line = lines[i]
-        marks = operators(line, stack)
-        if marks is None or marks and ((stack and stack[-1] != "(") or line.endswith(BS) or any(m[3] for m in marks)):
-            return "\n".join(out + lines[i:])
-        at, cuts = len(out), []
-        out.append(line)
-        i += 1
-        feeds = feeds_shell(line)
-        for k, framed, in_dq, _, _ in marks:
-            m = HEREDOC.match(line, k)
-            if not m:
-                return "\n".join(out + lines[i:])
-            dash, end = m.group(1), m.group(2) or m.group(3) or m.group(4)
-            j = i
-            while j < len(lines) and (lines[j].lstrip("\t") if dash else lines[j]) != end:
-                j += 1
-            if j == len(lines):
-                return "\n".join(out + lines[i:])
-            if framed and (any(ln.lstrip("\t").startswith(end + ")") for ln in lines[i:j + 1])
-                           or not in_dq and any(")" in ln for ln in lines[i:j])):
-                return "\n".join(out + lines[i:])
-            plain = [re.sub(r"\\.", "", ln) for ln in lines[i:j]]
-            if feeds or m.group(4) and any(DL + "(" in ln or BT in ln for ln in plain):
-                out += lines[i:j + 1]
-            else:
-                # #100: a removed body takes its marker with it, the right one of a line first.
-                cuts.insert(0, m.span())
-                left = line
-                for a, b in cuts:
-                    left = left[:a] + left[b:]
-                out[at] = left
-            i = j + 1
-    text = "\n".join(out)
-    sinks = re.split(r"(?<!\|)\|(?!\|)", text)[1:]
-    return cmd if any(runs(w) for sink in sinks for w in sink.replace("(", " ").replace("{", " ").split()[:1]) else text
-
-
-print(strip_heredocs(os.environ["CMD"]), end="")
-PY
-) && CMD=$BODYLESS || RAW=1 ;; esac
+case "$CMD" in *'<<'*) BODYLESS=$(CMD="$CMD" python3 -I "$(dirname "$0")/shell_text.py" --bodies) && CMD=$BODYLESS || RAW=1 ;; esac
 
 # #100: the text rules below read CMD flat (continuations joined, quoted substitutions as lines), git-guard.py reads LINE.
 LINE=$CMD
 NL='
 '
-case "$CMD" in *\\"$NL"*|*\"*'$('*|*\"*'`'*) CMD=$(CMD="$CMD" CWD="$CWD" python3 -I "$(dirname "$0")/git-guard.py" --flat) || fail "command scan failed" ;; esac
+case "$CMD" in *\\"$NL"*|*\"*'$('*|*\"*'`'*) CMD=$(CMD="$CMD" python3 -I "$(dirname "$0")/shell_text.py" --flat) || fail "command scan failed" ;; esac
 
 # 0b. Who runs the seal (D5, D11), on the text without heredoc bodies. The spec-tester's commit
 # counts in command position only: the line start or after ; & | (. Any other caller: a
