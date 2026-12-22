@@ -265,8 +265,10 @@ class SealInstructionContractTests(unittest.TestCase):
                 text = path.read_text()
                 self.assertIn("guard block or a taint report", text)
                 self.assertIn("never rephrase the call", text)
-                self.assertIn("after a search-scope block, search again on named source folders or with the suite excluded",
-                              text)
+                sentence = ("after a search-scope or test-run block, search or run again on named source or unit test folders, "
+                            "or with the suite excluded" if path.name == "SKILL.md"
+                            else "after a search-scope block, search again on named source folders or with the suite excluded")
+                self.assertIn(sentence, text)
 
     def test_stage_texts_hold_the_seal_rules(self) -> None:
         checks = {

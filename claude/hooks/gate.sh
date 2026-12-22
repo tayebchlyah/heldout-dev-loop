@@ -47,8 +47,8 @@ if GATE_SCOPE=changed "$@" >"$OUT" 2>&1; then
 else
   R=$(tail -c 3000 "$OUT")
   # https://github.com/tayebchlyah/heldout-dev-loop/issues/457
-  if [ "$(echo "$IN" | jq -r '.agent_type // empty')" != spec-tester ] && grep -Eiq "tests/acceptance/[^[:space:]\"'*]*\.[[:alnum:]]" "$OUT"; then
-    R='The output names a file of the held-out suite tests/acceptance, so it is withheld. Run python3 .agents/skills/dev-loop/scripts/devloop.py gate --summary --changed and read only its failures key, not the log. A lint, type check or test step that reads tests/acceptance: make it exclude the suite.'
+  if [ "$(echo "$IN" | jq -r '.agent_type // empty')" != spec-tester ] && LC_ALL=C grep -Eiq -e "tests/acceptance/[^[:space:]\"'*]*\.[[:alnum:]]" -e '^(FAIL|ok|#)[[:space:]]+[^[:space:]]*/tests/acceptance(/[^[:space:]]*|[[:space:]]|$)' "$OUT"; then
+    R='The output names the held-out suite tests/acceptance, so it is withheld. Never read the gate log or its failures key. Run your unit tests, lint and type check on named source folders to see your own errors. If they pass, stop and report: a gate step reads the suite and must exclude it.'
   fi
   jq -n --arg r "$R" \
     '{decision:"block", reason:("Gate failed. Fix it. Do not weaken or skip tests.\n\n" + $r)}'

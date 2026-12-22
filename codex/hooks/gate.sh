@@ -32,8 +32,9 @@ with tempfile.TemporaryFile() as out:
     code = subprocess.run(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=out, stderr=out).returncode
     out.seek(0)
     text = out.read()
-    if sys.argv[1] != "spec_tester" and re.search(rb"tests/acceptance/[^\s\"\x27*]*\.[a-z0-9]", text, re.I):
-        text = b"The output names a file of the held-out suite tests/acceptance, so it is withheld. Run python3 .agents/skills/dev-loop/scripts/devloop.py gate --summary --changed and read only its failures key, not the log. A lint, type check or test step that reads tests/acceptance: make it exclude the suite."
+    named = rb"tests/acceptance/[^\s\"\x27*]*\.[a-z0-9]|^(?:FAIL|ok|#)[ \t]+\S*/tests/acceptance(?:/|(?!\S))"
+    if sys.argv[1] != "spec_tester" and re.search(named, text, re.I | re.M):
+        text = b"The output names the held-out suite tests/acceptance, so it is withheld. Never read the gate log or its failures key. Run your unit tests, lint and type check on named source folders to see your own errors. If they pass, stop and report: a gate step reads the suite and must exclude it."
     sys.stdout.buffer.write(text[-3000:])
 sys.exit(code)' "$agent" python3 -I "$(dirname "$0")/sandbox.py" "$main" "$cwd" -- "$@")
 status=$?
