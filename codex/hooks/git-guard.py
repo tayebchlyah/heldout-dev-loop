@@ -3,7 +3,7 @@
 # Run as python3 -I git-guard.py, with the env CMD (the command line), CWD (the hook cwd),
 # RAW (set when the heredoc pass failed) and AGENT_ID (set for a subagent).
 # Prints nothing, or the rule on line 1 and the release-check suffix on line 2.
-# With --flat: prints CMD with line continuations joined, then each double-quoted substitution on its own line.
+# With --flat: prints CMD, continuations joined, new lines as ;, then each quoted substitution.
 import fnmatch, json, os, re, shlex, subprocess, sys, urllib.parse
 
 FORCE = {"--force", "--force-with-lease", "--force-if-includes", "--delete", "--mirror",
@@ -32,7 +32,7 @@ CANNOT = "a gh command the guard cannot read"
 TEXT = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "which", "whereis", "ls", "mkdir", "brew"}
 WRAPPERS = {"sudo", "command", "exec", "env", "timeout", "nice", "nohup", "time"}
 WRAPPER_VALUE = {"sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from"},
-                 "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+                 "env": {"-u", "--unset", "-C", "--chdir", "-P", "-S", "--split-string"},
                  "nice": {"-n", "--adjustment"}, "timeout": {"-s", "--signal", "-k", "--kill-after"}}
 SHELL_WORDS = {"!", "{", "if", "then", "elif", "else", "do", "while", "until"}
 # allow-comment: dependency, the gh 2.103.2 api flags, True for a flag that takes a value.
@@ -123,7 +123,7 @@ def segments(cmd):
     # Yields each command with the operator that follows it. An operator with no
     # command before it, such as an opening (, comes with an empty one. No comment
     # syntax: a # must not hide the rest of the line from the guard.
-    lex = shlex.shlex(keep_redirects(cmd.replace("\n", ";")), posix=True, punctuation_chars=PUNCT)
+    lex = shlex.shlex(keep_redirects(cmd), posix=True, punctuation_chars=PUNCT)
     lex.whitespace_split = True
     lex.commenters = ""
     seg = []
@@ -137,105 +137,119 @@ def segments(cmd):
         yield seg, ""
 
 
-# #100: each command substitution lift() took out of double quotes, as (source text, commands).
+# #100: the substitutions scan() took out of quotes: (source, text).
 NESTED = 0x100000
 BODIES = []
+MARK = re.compile(r"\$([\U00100000-\U0010ffff])")
 BT = chr(96)
-WORD_START = " \t\n;&|()"
-CASE = re.compile(r"(^|[\s;&|({" + BT + r"])case\s.*?\sin\s", re.S)
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([\w.-]+)\1")
-BACKTICKED = re.compile(r"((?:[^\\" + BT + r"]|\\.)*)(?:" + BT + "|$)", re.S)
+OPENERS = SHELL_WORDS | {"time"}
+SUBST = re.compile(r"\$(?:\\\n)*\(")
+WORD = re.compile(r"(\w+|[!{])(?=[\s;&|()]|$)")
+COMMENT = re.compile(r"#[^\n]*")
+PIECE =re.compile(r"\\.?|\$\$|<<<|<<(-?)[ \t]*((?:\\.|'[^']*'|\"[^\"]*\"|[^\s;&|()<>\\'\"])+)|<<|.", re.S)
+SINGLE = re.compile(r"'[^']*(?:'|$)")
+ANSI = re.compile(r"'(?:[^'\\]|\\.)*(?:'|\\?\Z)", re.S)
+TICKED = re.compile(r"((?:[^\\" + BT + r"]|\\.)*)(?:" + BT + r"|\\?\Z)", re.S)
 
 
-def body_end(cmd, i):
-    start, stack, bodies = i, [")"], []
+def ticks(cmd, i, more=""):
+    m = TICKED.match(cmd, i + 1)
+    return scan(re.sub(r"\\([\\$" + more + BT + "])", r"\1", m.group(1)))[0], m.end()
+
+
+def quoted(cmd, i, end, dq=True):
+    # #100: the inside of "..." or ${...}; each substitution becomes a mark.
+    out = []
     while i < len(cmd):
-        c, top = cmd[i], stack[-1]
-        if c == "\\" and top != "'":
+        c, subst = cmd[i], SUBST.match(cmd, i)
+        if c == "\\":
+            n = cmd[i + 1:i + 2]
+            if n != "\n":
+                out.append(chr(0xE000 + MASK.index(n)) if n and n in "$" + BT else c + n)
+            i += 2
+        elif subst or c == BT:
+            text, j = scan(cmd, subst.end(), True) if subst else ticks(cmd, i, '"' if dq else "")
+            BODIES.append((cmd[i:j], text))
+            out.append("$" + chr(NESTED + len(BODIES) - 1))
+            i = j
+        elif c == "{" and out[-1:] == ["$"] or c == '"' != end:
+            text, i = quoted(cmd, i + 1, "}" if c == "{" else c, dq or c == '"')
+            out.append(c + text)
+        elif c == "'" and not dq:
+            m = (ANSI if out[-1:] == ["$"] else SINGLE).match(cmd, i)
+            out.append(m.group())
+            i = m.end()
+        else:
+            out.append(c)
             i += 1
-        elif c == top[-1]:
-            stack.pop()
-            if not stack:
-                # shortcut: a case pattern may close the body early, so it runs to the end of the line, upgrade with a case parser.
-                return len(cmd) if CASE.search(cmd[start:i]) else i
-        elif top in ("'", "$'", BT):
-            pass
-        elif cmd.startswith(("$(", "${"), i):
-            i += 1
-            stack.append(")" if cmd[i] == "(" else "}")
-        elif c in ('"', BT):
-            stack.append(c)
-        elif c == "'" and (top == ")" or top == "}" and stack[-2] != '"'):
-            stack.append("$'" if cmd[i - 1] == "$" else c)
-        elif c == "(" and top == ")":
-            stack.append(")")
-        elif top == ")" and cmd.startswith("<<", i):
-            m = HEREDOC.match(cmd, i)
-            bodies += [m.group(2)] if m else []
-            i = m.end() - 1 if m else i + 2
-        elif c == "\n" and bodies:
-            for word in bodies:
-                m = re.compile(rf"^\t*{re.escape(word)}$", re.M).search(cmd, i + 1)
-                i = m.end() - 1 if m else i
-            bodies = []
-        elif c == "#" and top == ")" and cmd[i - 1] in WORD_START:
-            i = cmd.find("\n", i)
-            if i < 0:
+            if c == end:
                 break
-        i += 1
-    return len(cmd)
+    return "".join(out), i
 
 
-def lift(cmd):
-    out, quote, i = [], "", 0
+def scan(cmd, i=0, closing=False):
+    # #100: (text, index past the closing ")"); cases: open case statements; start, fresh: a command, a word may begin.
+    out, docs, cases, start, fresh, last = [], [], 0, True, True, ""
     while i < len(cmd):
-        c = cmd[i]
-        if c == "\\" and (quote != "'" or cmd[i + 1:i + 2] in ("\\", "\n")):
-            if quote == '"' and cmd[i + 1:i + 2] in ("$", BT):
-                out.append(chr(0xE000 + MASK.index(cmd[i + 1])))
-            elif cmd[i + 1:i + 2] != "\n":
-                out.append(cmd[i:i + 2])
+        c, subst = cmd[i], SUBST.match(cmd, i)
+        if cmd.startswith("\\\n", i):
             i += 2
             continue
-        if quote == '"' and (c == BT or cmd.startswith("$(", i)):
-            if c == BT:
-                m = BACKTICKED.match(cmd, i + 1)
-                end, body = m.end(), re.sub(r'\\([\\$"' + BT + "])", r"\1", m.group(1))
-            else:
-                end = body_end(cmd, i + 2)
-                end, body = end + 1, cmd[i + 2:end]
-            BODIES.append((cmd[i:end], body))
-            if sum(len(b) for _, b in BODIES) > 10 ** 6 or len(BODIES) > 1000:
-                sys.exit("too many nested commands")
-            out.append("$" + chr(NESTED + len(BODIES) - 1))
-            i = end
-            continue
-        if quote:
-            quote = "" if c == quote[-1] else quote
-        elif c in "'\"":
-            quote = "$'" if c == "'" and out[-1:] == ["$"] else c
-        elif c == "#" and (not out or out[-1] in WORD_START):
-            end = cmd.find("\n", i)
-            end = len(cmd) if end < 0 else end
-            out.append(cmd[i:end].rstrip("\\"))
-            i = end
-            continue
-        out.append(c)
-        i += 1
-    return "".join(out)
+        piece = COMMENT if fresh and c == "#" else PIECE
+        if fresh:
+            w = WORD.match(cmd[i:i + 40].replace("\\\n", ""))
+            if w:
+                w = w[1]
+                if w == "case" and start:
+                    cases += 1
+                elif w == "esac" and (start or last == "in") and cases:
+                    cases -= 1
+                start, last = w in OPENERS, w
+            elif c not in " \t\n;&|()":
+                start, last = False, ""
+        if c == "{" and out[-1:] == ["$"] or c == '"':
+            text, i = quoted(cmd, i + 1, "}" if c == "{" else c, c == '"')
+            out.append(c + text)
+            fresh = False
+        elif subst or c == "(":
+            text, i = scan(cmd, subst.end() if subst else i + 1, True)
+            out.append(("$(" if subst else "(") + text + ")")
+            start, fresh = start or not subst, not subst
+        elif c == BT:
+            text, i = ticks(cmd, i)
+            out.append(BT + text + BT)
+            fresh = False
+        elif c == ")":
+            if closing and not cases:
+                return "".join(out), i + 1
+            out.append(c)
+            i, start, fresh = i + 1, True, True
+        elif c == "\n":
+            out.append(";")
+            i += 1
+            for dash, word in docs:
+                end = re.compile("^" + ("\t*" if dash else "") + re.escape(word) + "$", re.M).search(cmd, i)
+                if end:
+                    out.append(scan(cmd[i:end.start()])[0] + ";")
+                    i = end.end() + 1
+            docs, start, fresh = [], True, True
+        else:
+            m = ((ANSI if out[-1:] == ["$"] else SINGLE) if c == "'" else piece).match(cmd, i)
+            part = m.group()
+            if c == "<" and m.group(2):
+                docs.append((m.group(1), re.sub(r"\\(.)|['\"]", r"\1", m.group(2))))
+            out.append(part.rstrip("\\") if piece is COMMENT else part)
+            i, start = m.end(), start or part in (";", "&", "|")
+            fresh = part in (" ", "\t", ";", "&", "|", "<<", "<<<")
+    return "".join(out), i
 
 
 def nested(text):
-    return [BODIES[ord(c) - NESTED][1] for c in text if ord(c) >= NESTED]
+    return [BODIES[ord(c) - NESTED] for c in text if ord(c) >= NESTED]
 
 
-def unlift(text):
-    return re.sub(r"\$([\U00100000-\U0010ffff])", lambda m: BODIES[ord(m.group(1)) - NESTED][0], text)
-
-
-def flat(cmd):
-    text = lift(cmd)
-    return "\n".join([unmask(text), *map(flat, nested(text))])
+def flat(text):
+    return "\n".join([unmask(text), *(flat(inner) for _, inner in nested(text))])
 
 
 def split_strings(seg):
@@ -246,7 +260,10 @@ def split_strings(seg):
             for k in range(e + 1, len(seg) if c is None else e + c):
                 m = re.fullmatch(r"(?:-[A-Za-z0-9]*?S|--s[a-z-]*)=?(.*)", seg[k], re.S)
                 if m:
-                    yield " ".join([m.group(1), *seg[k + 1:]]).replace("\\_", " ")
+                    rest = seg[k + 1:]
+                    value = m.group(1) or (rest.pop(0) if rest else "")
+                    yield any(t.startswith(("-C", "--chdir")) for t in seg[e + 1:k]), value.replace("\\_", " ") + " " + shlex.join(rest)
+                    break
 
 
 # A backslash escape, a single-quoted string, a double-quoted string.
@@ -403,7 +420,8 @@ def mask_quoted(cmd):
 
 
 def unmask(word):
-    return unlift("".join(MASK[ord(c) - 0xE000] if 0xE000 <= ord(c) < 0xE000 + len(MASK) else c for c in word))
+    word = "".join(MASK[ord(c) - 0xE000] if 0xE000 <= ord(c) < 0xE000 + len(MASK) else c for c in word)
+    return MARK.sub(lambda m: BODIES[ord(m.group(1)) - NESTED][0], word)
 
 
 def gh_api(args, masked):
@@ -671,9 +689,10 @@ def check_git(args, cwds, drift, fed):
         if sub and "push" in " ".join(aliases + [git(START if r is None else r, "config", "--get", f"alias.{sub}")[1]
                                                  for r in repos]):
             ask("a git alias that pushes")
-        if sub in MOVES_HEAD:
+        reads = re.match(r"branch --show-current$|config --get |remote (get-url |-v$)", " ".join(args[i:]))
+        if sub in MOVES_HEAD and not reads:
             drift.add("head")
-        if sub in CHANGES_REFS or config:
+        if sub in CHANGES_REFS and not reads or config:
             drift.add("refs")
         return
     if fed:
@@ -688,7 +707,7 @@ def check_git(args, cwds, drift, fed):
         check_push(r, args[i + 1:], drift)
 
 
-def check(cmd, cwds, drift, top=False):
+def check(cmd, cwds, drift, top=False, text=None):
     # cwds holds every directory the line can be in at this point. A cd (or
     # pushd) replaces it only when all of these hold, the one case where the next
     # command surely runs in the new directory: the line start, "&&" or ";" comes
@@ -710,7 +729,7 @@ def check(cmd, cwds, drift, top=False):
     # #238: a private-use character in the line would read as one of the parser's own marks (MASK, REDIRECTS).
     if any(0xE000 <= ord(c) <= 0xF8FF or ord(c) >= NESTED for c in cmd):
         ask("a command the guard cannot read")
-    text = lift(cmd)
+    text = scan(cmd)[0] if text is None else text
     try:
         segs = list(segments(mask_quoted(text)))
     except ValueError:
@@ -723,11 +742,13 @@ def check(cmd, cwds, drift, top=False):
     subshells, seen, lost, prev = [], set(cwds), unreliable(text, segs), ""
     for masked, sep in segs:
         seg = [unmask(t) for t in masked]
-        for body in [*nested("".join(masked)), *split_strings(seg)]:
-            check(body, cwds, drift)
+        for source, inner in nested("".join(masked)):
+            check(source, cwds, drift, text=inner)
+        for chdir, line in split_strings(seg):
+            check(line, cwds | {None} if chdir else cwds, drift)
         if any(os.path.basename(w) in RUNNERS for w in seg):
-            for tok in seg:
-                if any(c in tok for c in " \t;&|"):
+            for raw, tok in zip(masked, seg):
+                if any(c in tok for c in " \t\n;&|") and not MARK.fullmatch(raw):
                     check(tok, cwds, drift)
         # NAME=value words before a cd do not stop it from running. CDPATH, HOME
         # or OLDPWD change where it lands, so its target becomes unknown.
@@ -798,6 +819,6 @@ def check(cmd, cwds, drift, top=False):
 
 
 if sys.argv[1:] == ["--flat"]:
-    print(flat(os.environ["CMD"]))
+    print(flat(scan(re.sub(r"[\U00100000-\U0010ffff]", "?", os.environ["CMD"]))[0]))
 else:
     check(os.environ["CMD"], {os.environ["CWD"]}, set(), top=True)

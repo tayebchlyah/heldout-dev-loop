@@ -318,11 +318,20 @@ class ClaudeGitGuardPushTests(unittest.TestCase):
         for command, got in self.decisions(("git push \\\n origin main", "gi\\\nt push origin main", "git push origin ma\\\nin",
                         "sh -c 'git push \\\n origin main'", 'echo "$(git push origin main)"', 'echo "`git push origin main`"',
                         f'cd {main} && echo "$(git push)"', f'echo "$(cd {main} && git push)"', 'git -C "$(pwd)" push',
-                        'git -c "alias.x=$(echo push)" x', "env -S 'git push' origin main", reset, f'echo "$({reset})"')):
+                        'git -c "alias.x=$(echo push)" x', "env -S 'git push' origin main", reset, f'echo "$({reset})"',
+                        "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\"\ngit push origin main\ngh pr create --title t --body \"$(cat <<EOF\n$(date)\nEOF\n)\"",
+                        'echo "$(cat <<\\EOF\na) b\nEOF\ngit push origin main)"', "echo \"$(case $x in a) echo 1;; esac)\"; g''it push origin main",
+                        'echo "$\\\n(git push origin main)"', "echo $$'\\' \"$(git push origin main)\"", "env -S'git push origin main'",
+                        "env -S 'git\\_push\\_origin\\_main'", "env -P /usr/bin -S 'git push origin main'", f"env -C {main} -S 'git push'")):
             self.assertIn(got, ("ask", "deny"), command)
         for command, got in self.decisions(("git push \\\n  -u origin feat", 'OUT="$(git push origin feat 2>&1)"; echo "$OUT"',
                         f'cd {main} && echo "$(cd {feature} && git push)"', "echo '$(git push origin main)'",
-                        "git commit -m \"$(cat <<'EOF'\nit's: git push origin main\nEOF\n)\" \\\n  && git push")):
+                        "git commit -m \"$(cat <<'EOF'\nit's: git push origin main\nEOF\n)\" \\\n  && git push",
+                        "git add . && git commit -m \"$(cat <<'EOF'\ndocs: don't, git push origin main asks, devloop.py seal\nEOF\n)\" && git push origin feat",
+                        "git commit -m \"$(printf 'fix: the case where a file is in use')\" && git push",
+                        'OS="$(case "$(uname)" in Darwin) echo mac;; *) echo linux;; esac)"; git push',
+                        "git commit -m \"$(cat <<\\EOF\nit's done\nEOF\n)\" && git push", 'echo "$(git branch --show-current)" && git push',
+                        'echo "\U00100185 $(date)"', "env -S 'git commit -m' 'git push origin main'")):
             self.assertEqual(got, "allow", command)
 
     def test_a_quoted_or_commented_heredoc_marker_hides_no_command(self) -> None:
@@ -412,7 +421,8 @@ class ClaudeGitGuardPushTests(unittest.TestCase):
         for command, got in self.decisions((f"cat > n.md <<'EOF'\nnever {reset} or {rm}\nEOF", f"cat <<-EOF\n\t{reset}\n\tEOF")):
             self.assertEqual(got, "allow", command)
         for command, got in self.decisions((f"bash <<'EOF'\n{reset}\nEOF", f"cat > n.md <<'EOF'\nx\nEOF\n{reset}",
-                        f"cat > n.md <<'EOF'\nx\nEOF\n{rm}", f"cat <<'EOF'\nno end line\n{reset}")):
+                        f"cat > n.md <<'EOF'\nx\nEOF\n{rm}", f"cat <<'EOF'\nno end line\n{reset}",
+                        f'{rm}\necho "$(date)"')):
             self.assertIn(got, ("deny", "ask"), command)
 
     def test_a_bare_push_from_an_unknown_repository_asks(self) -> None:

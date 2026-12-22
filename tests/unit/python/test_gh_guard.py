@@ -105,9 +105,11 @@ class GhGuardTests(GuardRepo, unittest.TestCase):
                              f'echo "${{x:-$({write})}}"', f'echo "$(echo "$({write})")"', f'echo "$(true # )\n{write})"',
                              f'echo "$(echo ${{x:-)}}; {write})"', f'bash -c "echo \\"\\$({write})\\""',
                              f'echo "$(cat <<X\nit\'s\nX\n{write})"', f"echo hi # \\\n{write}", f"env -S '{write}'",
-                             "env -iS 'gh api' -X DELETE repos/o/r/git/refs/tags/v1", f"env '--split-string={write}'"], "a gh api write")
-        self.assert_refused([f'echo "$(case x in x) {write};; esac)"'], CANNOT)
-        self.assert_allowed(["gh pr view 7 \\\n  --json state", 'X="$(gh pr view 7 --json state)"', f"echo '$({write})'",
+                             "env -iS 'gh api' -X DELETE repos/o/r/git/refs/tags/v1", f"env '--split-string={write}'",
+                             f'echo "$(case x in x) {write};; esac)"', f'echo "$(ca\\\nse x in x) {write};; esac)"',
+                             f"sh -c 'echo hi # \\\n{write}'", f"echo `echo \\`{write}\\``"], "a gh api write")
+        self.assert_allowed(["gh pr view 7 \\\n  --json state", "gh pr create --title \"${T}\" --body \"$(cat <<'EOF'\nRun gh api -X POST repos/x\nEOF\n)\"",
+'X="$(gh pr view 7 --json state)"', f"echo '$({write})'",
                              f'echo "\\$({write})"', f'echo "\\`{write}\\`"', "git commit -m \"$(cat <<EOF\nit's $(date)\nEOF\n)\" && gh pr view 7",
                              f"env X=1 git log -S '{write}'"])
 
