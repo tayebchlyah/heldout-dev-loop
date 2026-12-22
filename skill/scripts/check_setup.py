@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Mapping
 
 # Write no __pycache__ into the skill folder: in a project it is a vendored kit folder.
@@ -366,6 +366,7 @@ MIN_VERSIONS = {
 }
 BACKPORT = {39: 4, 40: 2, 41: 1, 42: 2, 43: 4, 44: 1}
 KIT_GUARDS = (".dev-loop/hooks/claude/git-guard.sh", ".dev-loop/hooks/claude/deny-acceptance-to-subagents.sh")
+CODEX_HOME_DENIES = ("~/.aws", "~/.azure", "~/.config/gcloud", "~/.kube", "~/.gnupg", "~/.netrc", "~/.docker/config.json", "~/.npmrc")
 CODEX_WALLS = ("git-guard.sh", "acceptance-wall.sh")
 CODEX_KIT_SCRIPT = re.compile(r'/\.dev-loop/hooks/codex/([\w.-]+)"')
 WALLED_AGENTS = ("implementer", "spec-tester")
@@ -478,6 +479,19 @@ def codex_hook_main(repo: Path) -> str:
     return "" if not first or "bare" in first else first[0].removeprefix("worktree ")
 
 
+def check_codex_home_rules(rules: dict) -> list[str]:
+    values = {}
+    for key, value in rules.items():
+        for name, permission in (value if isinstance(value, dict) else {".": value}).items():
+            values[str(PurePosixPath(key, name))] = permission
+    failures = [f"missing Codex filesystem rule: {path}" for path in CODEX_HOME_DENIES if path not in values]
+    for path in CODEX_HOME_DENIES:
+        for key, permission in values.items():
+            if values.get(path) == "deny" and key.startswith(f"{path}/") and permission != "deny":
+                failures += [f"unsupported Codex filesystem rule below {path}: {key}", f'open the whole path instead: "{path}" = "read"']
+    return failures
+
+
 def check_codex_root(root: Path, rules_path: Path) -> list[str]:
     """Config, hooks, agents and rules of the project .codex folder."""
     failures: list[str] = []
@@ -498,6 +512,7 @@ def check_codex_root(root: Path, rules_path: Path) -> list[str]:
     for pattern in ["**/.env", "**/.env.*"]:
         if workspace_rules.get(pattern) != "deny":
             failures.append(f"missing Codex filesystem deny: {pattern}")
+    failures += check_codex_home_rules(profile.get("filesystem", {}))
     network = profile.get("network", {})
     if network.get("enabled") is True and config.get("features", {}).get("network_proxy") is not True:
         failures.append("Codex network on without the managed proxy (features.network_proxy)")
