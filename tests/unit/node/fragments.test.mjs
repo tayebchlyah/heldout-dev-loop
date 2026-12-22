@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'n
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { CLAUDE_WALL_MATCHER, CODEX_WALL_MATCHER, packageRoot } from './helpers.mjs'
+import { CLAUDE_WALL_MATCHER, CODEX_WALL_MATCHER, HOME_DENIES, packageRoot } from './helpers.mjs'
 
 const readJson = (relative) => JSON.parse(readFileSync(join(packageRoot, relative), 'utf8'))
 
@@ -331,7 +331,11 @@ test('the Codex fragment scopes the dev-workspace network to the managed proxy a
   assert.equal('unix_sockets' in network, false)
   assert.equal('dangerously_allow_all_unix_sockets' in network, false)
   assert.deepEqual(Object.entries(network.domains), D3_HOSTS.map((host) => [host, 'allow']))
+  const { ':workspace_roots': env, ...home } = config.permissions['dev-workspace'].filesystem
+  assert.deepEqual(home, HOME_DENIES)
+  assert.equal(Object.keys(env).length, 4)
   const docker = config.permissions['dev-docker']
+  assert.deepEqual(docker.filesystem, { '~/.docker/config.json': 'read' })
   assert.equal(docker.extends, 'dev-workspace')
   assert.ok(docker.description)
   assert.deepEqual(docker.network, { dangerously_allow_all_unix_sockets: true })

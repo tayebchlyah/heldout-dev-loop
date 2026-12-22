@@ -30,6 +30,10 @@ const wallMatcher = (fragment, script) => JSON.parse(readFileSync(join(packageRo
 export const CLAUDE_WALL_MATCHER = wallMatcher('claude/settings.fragment.json', 'deny-acceptance-to-subagents.sh')
 export const CODEX_WALL_MATCHER = wallMatcher('codex/hooks.fragment.json', 'acceptance-wall.sh')
 
+export const HOME_DENIES = Object.fromEntries(
+  ['~/.aws', '~/.azure', '~/.config/gcloud', '~/.kube', '~/.gnupg', '~/.netrc', '~/.docker/config.json', '~/.npmrc'].map((path) => [path, 'deny']),
+)
+
 const temps = []
 after(() => temps.forEach((dir) => rmSync(dir, { recursive: true, force: true })))
 

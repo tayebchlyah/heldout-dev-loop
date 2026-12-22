@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
-import { entries, fakePackage, git, init, initFails, kitContent, packageRoot, readJson, run, setup, snapshot, tempDir, upgrade, version } from './helpers.mjs'
+import { entries, fakePackage, git, HOME_DENIES, init, initFails, kitContent, packageRoot, readJson, run, setup, snapshot, tempDir, upgrade, version } from './helpers.mjs'
 import { compareManifest, sha256 } from '../../../lib/manifest.mjs'
 import { releaseNotes } from '../../../lib/project.mjs'
 
@@ -226,7 +226,7 @@ test('upgrade from the earlier Codex kit config adds the network keys, then sett
   assert.equal(network.allow_local_binding, true)
   assert.equal(Object.keys(network.domains).length, 12)
   assert.ok(config.permissions['dev-docker'])
-  assert.deepEqual(config.permissions['dev-workspace'].filesystem, before)
+  assert.deepEqual(config.permissions['dev-workspace'].filesystem, { ...before, ...HOME_DENIES })
   const text = readFileSync(path, 'utf8')
   const output = upgrade(repo, home, [], fakePackage('99.0.0'))
   assert.equal(readFileSync(path, 'utf8'), text)
