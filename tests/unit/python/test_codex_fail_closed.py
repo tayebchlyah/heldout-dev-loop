@@ -1,4 +1,4 @@
-"""check_setup.py: the Codex fail-closed walls, the onFailure line and the trust hash with onFailure (#401)."""
+"""check_setup.py: the Codex fail-closed walls, the onFailure line and the trust hash with onFailure (#401), the home credential rules (#459)."""
 
 from __future__ import annotations
 
@@ -154,6 +154,29 @@ class CodexFailClosedProjectTests(unittest.TestCase):
 
     def test_a_git_guard_without_on_failure_is_named(self) -> None:
         self.assert_wall_named("git-guard.sh", "acceptance-wall.sh")
+
+    def test_home_credential_rules(self) -> None:
+        root = self.repo / ".codex"
+        kit = (root / "config.toml").read_text()
+        kube, gnupg = '"~/.kube" = "deny"\n', '"~/.gnupg" = "deny"\n'
+        below = ["unsupported Codex filesystem rule below ~/.kube: ~/.kube/config", 'open the whole path instead: "~/.kube" = "read"']
+        inline = 'default_permissions = "dev-workspace"\n[permissions.dev-workspace]\nextends = ":workspace"\nfilesystem = { "~/.aws" = "deny" }\n'
+        others = ["~/.azure", "~/.config/gcloud", "~/.kube", "~/.gnupg", "~/.netrc", "~/.docker/config.json", "~/.npmrc"]
+        rows = [
+            ("kit", kit, []),
+            ("missing", kit.replace(gnupg, ""), ["missing Codex filesystem rule: ~/.gnupg"]),
+            ("opened", kit.replace(gnupg, '"~/.gnupg" = "read"\n'), []),
+            ("below", kit.replace(kube, kube + '"~/.kube/config" = "read"\n'), below),
+            ("sub-table", kit.replace(kube, "") + '\n[permissions.dev-workspace.filesystem."~/.kube"]\n"." = "deny"\n"config" = "read"\n', below),
+            ("denied below", kit.replace(kube, kube + '"~/.kube/config" = "deny"\n'), []),
+            ("opened above", kit.replace(kube, '"~/.kube" = "read"\n"~/.kube/config" = "read"\n'), []),
+            ("inline", inline, [f"missing Codex filesystem rule: {path}" for path in others]),
+        ]
+        for name, config, expected in rows:
+            with self.subTest(name=name):
+                (root / "config.toml").write_text(config)
+                lines = check_setup.check_codex_root(root, root / "rules" / "dev-loop.rules")
+                self.assertEqual([line for line in lines if "filesystem rule" in line or "open the whole path" in line], expected)
 
     def test_trust_hash_covers_on_failure(self) -> None:
         self.trust(on_failure=True)
