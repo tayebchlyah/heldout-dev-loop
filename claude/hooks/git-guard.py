@@ -27,9 +27,9 @@ READS = re.compile(r"""config\n--get\n.*
 |worktree\nlist(\n(-v|--verbose|--porcelain|-z))*
 |branch\n--show-current
 |branch(\n(-a|--all|-r|--remotes|-vv?|--verbose|--no-color|--(sort|format|color|column|abbrev)=[^\n$`]*))*
- (\n(--list|--(no-)?contains|--(no-)?merged|--points-at)(\n[\w./@^~*?-]+)*)?
+ (\n(--list|--(no-)?contains|--(no-)?merged|--points-at)(\n(?!-)[\w./@^~*?-]+)*)?
 |tag(\n(-n\d*|--(sort|format|color|column)=[^\n$`]*))*
- (\n(-l|--list|--(no-)?contains|--(no-)?merged|--points-at)(\n([\w./@^~*?-]+|--(sort|format)=[^\n$`]*))*)?""", re.S | re.X)
+ (\n(-l|--list|--(no-)?contains|--(no-)?merged|--points-at)(\n((?!-)[\w./@^~*?-]+|--(sort|format)=[^\n$`]*))*)?""", re.S | re.X)
 FEEDERS = {"xargs", "parallel", "find", "fd"}
 RELEASE_TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-rc\.[1-9]\d*)?")
 # gh release create options that take a value.
@@ -161,7 +161,7 @@ def split_strings(seg):
                     rest = seg[k + 1:]
                     value = m.group(1) or (rest.pop(0) if rest else "")
                     yield any(t.startswith(("-C", "--chdir")) for t in seg[e + 1:k]), value.replace("\\_", " ") + " " + shlex.join(rest)
-                    break
+                    return
 
 
 # A backslash escape, a single-quoted string, a double-quoted string.
