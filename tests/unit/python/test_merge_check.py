@@ -90,6 +90,16 @@ class MergeCheckTests(MergeCheckCase):
                                "branch": "feat/widget", "unreviewed_minor": [], "reviewed_range": True, "feature": "widget",
                                "track": "M"})
 
+    def test_relative_diff_config_hides_no_path_from_a_subfolder(self) -> None:
+        wt = self.feature()
+        self.commit(wt, "docs/a.md", "a\n")
+        self.gate_green(wt, self.head(wt))
+        self.commit(wt, ".claude/x.json", "{}\n")
+        git(self.repo, "config", "diff.relative", "true")
+        out, sub = self.ok(wt), self.ok(wt / "docs")
+        self.assertEqual((sub["merge"], sub["reasons"]), ("human", out["reasons"]))
+        self.assertEqual({r["reason"] for r in out["reasons"]}, {"harness-config", "unreviewed"})
+
     def test_track_s_reads_the_review_done_marker(self) -> None:
         git(self.repo, "switch", "-q", "-c", "fix/tiny")
         self.commit(self.repo, "src/app.py", "print('a')\n")

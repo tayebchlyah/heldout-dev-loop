@@ -432,7 +432,7 @@ def promoted(repo: Path, tag: str, sha: str | None = None) -> tuple[dict, int]:
     candidate = numbers[max(numbers)]
     candidate_ref = f"refs/tags/{candidate}^{{commit}}"
     final_sha = final.stdout.strip()
-    diff = run_git(repo, "diff", "--name-only", "-z", "--no-renames", candidate_ref, final_sha)
+    diff = run_git(repo, "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", candidate_ref, final_sha)
     if diff.returncode != 0:
         return {"ok": False, "tag": tag, "candidate": candidate, "error": "git diff failed"}, 1
     changed = [p for p in diff.stdout.split("\0") if p]

@@ -1,7 +1,7 @@
 # ci-skip
 
 - `ci-skip --base <rev> [--head <rev>] [--repo <path>] [--github-output]`: may CI skip this diff: only a release (version files, `CHANGELOG.md`), a kit upgrade, or only inert paths. `--head` default `HEAD`, `--repo` default `.`.
-- Changed paths: `git diff --name-only --no-renames <base>...<head>`. Every content comparison uses the merge base of `<base>` and `<head>` (`mb`), so a `main` change after the branch point never counts as a change of the PR. No merge base: every path blocks.
+- Changed paths: `git diff --name-only --no-renames --ignore-submodules=none --no-relative <base>...<head>`. Every content comparison uses the merge base of `<base>` and `<head>` (`mb`), so a `main` change after the branch point never counts as a change of the PR. No merge base: every path blocks.
 - A changed path is allowed when one rule holds:
   - (a) `CHANGELOG.md`.
   - (b) a path of `version_files` (`dev-loop.json` at `<head>`; absent or `[]`: none) whose diff from `mb` is version-only: every hunk removes as many lines as it adds, line i removed and line i added are equal after each replaces its version tokens (`(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-rc\.[1-9]\d*)?`) by one placeholder. The changed token pairs of all these files are exactly one pair (old, new), new is the version of the first `## [<version>]` heading (a leading `v` dropped) of `CHANGELOG.md` at `<head>`, and `CHANGELOG.md` changed. A file that fails blocks itself; a pair, heading or `CHANGELOG.md` mismatch blocks every (b) file.

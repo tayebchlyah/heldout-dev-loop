@@ -101,6 +101,8 @@ def wave_check(repo: Path, record_sha: str, head: str, issues: list[int], build:
     """Why `record_sha..head` is not a fix wave of `issues`: `foreign-commit` (a code commit that names none of them)
     or `unfixed` (an issue no subject names), else None. Subjects first: paths only for a commit that names none."""
     log = run_git(repo, "log", "--format=%H%x00%s", f"{record_sha}..{head}")
+    if log.returncode != 0:
+        return {"error": "foreign-commit", "commits": []}
     commits = [line.split("\0", 1) for line in log.stdout.splitlines() if "\0" in line]
     foreign = [{"sha": sha, "subject": subject} for sha, subject in commits
                if not any(names_issue(subject, n) for n in issues) and code_commit(repo, sha, build)]
