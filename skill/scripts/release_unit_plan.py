@@ -39,7 +39,9 @@ def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
         return {"error": "old-skill", "skill": str(skill)}, 1
     top, head, audits, runs = start["top"], start["head"], start["audits"], start["runs"]
     try:
-        scope, exclude = release_scope.planned(Path(top), head, size.tree(Path(top), head))
+        entries = size.tree(Path(top), head)
+        scope, exclude = release_scope.planned(Path(top), head, entries)
+        agent_text = sorted(release_scope.agent_text(entries, release_scope.outside(Path(top), head, entries)))
     except size.GitError as exc:
         return {"error": str(exc)}, 1
     sandbox = release.sandbox_plan(release.docker_up(), release.sandbox_images(top))
@@ -72,7 +74,8 @@ def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
 
     copy = work / "context" / "THREAT-MODEL.md"
     threat_model = None if model is None else str(copy)
-    planner = ["node", str(script), "--repo", top, "--out", str(work / "plan"), "--skip-symlinks"]
+    preload = ["--require", str(Path(__file__).with_name("agent_text.cjs"))] if agent_text else []
+    planner = ["node", *preload, str(script), "--repo", top, "--out", str(work / "plan"), "--skip-symlinks"]
     planner += [word for path in scope for word in ("--scope", path)]
     planner += [word for path in exclude for word in ("--exclude", path)]
     if threat_model is not None:
@@ -103,6 +106,9 @@ def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
             path = copy
             path.parent.mkdir()
             path.write_bytes(model)
+        if agent_text:
+            path = work / "agent-text.json"
+            path.write_text(json.dumps(agent_text))
         path = out / "plan.json"
         path.write_text(json.dumps(result))
     except OSError as exc:

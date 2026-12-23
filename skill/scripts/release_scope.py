@@ -2,9 +2,10 @@
 
 `entries` is `size.tree(top, commit)`. `outside` is what the audit leaves out: test and doc files of a test folder,
 and unchanged kit copies. No path of a harness folder is a test or a document, and a skill named `test` or `tests` is
-no test folder. A `doc` skip or an unlisted doc file is allowed only for a plain file with a document name outside the
-harness folders, a `not code` skip only for a plain file: mode 100644 and no `#!`. `coverage` returns `(unreviewed, not_reviewed)`: paths that need a review, and code allowed
-without one. `reviewed` maps a path to the blob id reviewed, `skipped` a skip reason to its paths. `overflow`: upstream
+no test folder. `agent_text` is the text an agent loads as instructions: always planned, and no skip of it is allowed. A
+`doc` skip or an unlisted doc file is allowed only for a plain file with a document name outside the harness folders, a
+`not code` skip only for a plain file: mode 100644 and no `#!`. `coverage` returns `(unreviewed, not_reviewed)`: paths
+that need a review, and code allowed without one. `reviewed` maps a path to the blob id reviewed, `skipped` a skip reason to its paths. `overflow`: upstream
 counted more `doc`, `not code` or `lockfile` files than it lists.
 """
 
@@ -29,6 +30,7 @@ LINK = "120000"
 SUBMODULE = "160000"
 HARNESS_FOLDERS = {".claude", ".codex", ".agents", ".dev-loop"}
 TEST_FOLDERS = {"test", "tests"}
+TEXT_TYPES = (".md", ".rst", ".txt", ".adoc")
 DOC_NAME = re.compile(r"(licen[sc]e|notice|copying|authors|contributors|changelog|changes|history|news)([-_][^./]*)?",
                       re.IGNORECASE)
 
@@ -71,6 +73,16 @@ def outside(top: Path, commit: str, entries: dict) -> set[str]:
     return found
 
 
+def agent_text(entries: dict, left_out: set[str]) -> set[str]:
+    """The text files in the audit (`left_out`: `outside`) that a harness folder, a folder named `agents` or the folder
+    of a `SKILL.md` holds, at any depth."""
+    text = {p: ["", *folders(merge_check.apfs_fold(p))] for p in set(entries) - left_out
+            if entries[p][0] in FILE_MODES and p.lower().endswith(TEXT_TYPES)}
+    skills = {parents[-1] for p, parents in text.items() if p.split("/")[-1].lower() == "skill.md"}
+    return {p for p, parents in text.items()
+            if in_harness(p) or any(f in skills or f.split("/")[-1] == "agents" for f in parents)}
+
+
 def blobs(top: Path, ids: list[str]) -> dict[str, bytes]:
     result = subprocess.run(["git", "-C", str(top), "cat-file", "--batch"],
                             input="".join(f"{i}\n" for i in ids).encode(), capture_output=True)
@@ -93,11 +105,12 @@ def planned(top: Path, commit: str, entries: dict) -> tuple[list[str], list[str]
     highest folders or files that hold only paths the audit leaves out."""
     left_out = outside(top, commit, entries)
     inside = set(entries) - left_out
+    agent = agent_text(entries, left_out)
     mixed = {folder for path in inside for folder in folders(path)}
     exclude = {next((f for f in folders(path) if f not in mixed), path) for path in left_out}
     scope = {p.split("/")[0] for p in entries} - exclude
     scope |= {p for p in inside if entries[p][2] > CODE_LIMIT and entries[p][0] not in (LINK, SUBMODULE)
-              and not out_of_audit(p)}
+              and (p in agent or not out_of_audit(p))}
     return sorted(scope), sorted(exclude)
 
 
@@ -120,18 +133,20 @@ def coverage(top: Path, commit: str, entries: dict, reviewed: dict[str, str], sk
     listed = {p for paths in skipped.values() for p in paths}
     docs, not_code, lockfiles = (set(skipped.get(reason, [])) for reason in SKIP_REASONS)
     unreviewed, not_reviewed = [], []
-    for path in sorted(set(entries) - outside(top, commit, entries)):
+    left_out = outside(top, commit, entries)
+    agent = agent_text(entries, left_out)
+    for path in sorted(set(entries) - left_out):
         mode, blob, length = entries[path]
         has_blob = mode != SUBMODULE
         if mode not in (LINK, SUBMODULE) and reviewed.get(path) == blob:
             continue
-        test_or_doc = out_of_audit(path)
+        test_or_doc = path not in agent and out_of_audit(path)
         allowed = any(fnmatch.fnmatchcase(path, p) for p in patterns) or has_blob and (
-            test_or_doc or mode == LINK or length == 0 or path in lockfiles)
+            test_or_doc or mode == LINK or length == 0 or path in lockfiles and path not in agent)
         if not allowed and has_blob:
             data = size.cat(top, blob)
             doc = path in docs or overflow and path not in listed and path not in in_units
-            allowed = size.binary(data) or mode == "100644" and not data.startswith(b"#!") and (
+            allowed = size.binary(data) or path not in agent and mode == "100644" and not data.startswith(b"#!") and (
                 path in not_code or doc and doc_name(path) and not in_harness(path))
         if not allowed:
             unreviewed.append(path)
