@@ -36,7 +36,11 @@ First written release: in its release PR, run `/release-notes --all` by hand fro
 
 ## Audit sandbox
 
-The release audit runs target code only in the image `dev-loop-audit:1` (`dev-loop.json` `security_audit.images.audit`). It holds `python3` 3.14, `git`, `bash`, `jq` and the `node` 24 binary: enough for the Python suites, the hooks and the `node --test` files that need no browser. It has no `npm`, no `npx` and no Chromium. Run the audit from the main checkout: in a linked worktree, `.git` points to a host path the sandbox does not mount. Build it once per machine, before an audit: `docker build -t dev-loop-audit:1 scripts/audit-image`. A Dockerfile change takes a new tag, `dev-loop-audit:<n+1>`, in the build line above, in `dev-loop.json` and in `RepoAuditImageTests`.
+The unit review, the default of `/release-audit`, runs no target code and needs no image. Only `/release-audit --mode phases` uses it: that audit runs target code only in the image `dev-loop-audit:1` (`dev-loop.json` `security_audit.images.audit`). It holds `python3` 3.14, `git`, `bash`, `jq` and the `node` 24 binary: enough for the Python suites, the hooks and the `node --test` files that need no browser. It has no `npm`, no `npx` and no Chromium. Run the audit from the main checkout: in a linked worktree, `.git` points to a host path the sandbox does not mount. Build it once per machine, before an audit: `docker build -t dev-loop-audit:1 scripts/audit-image`. A Dockerfile change takes a new tag, `dev-loop-audit:<n+1>`, in the build line above, in `dev-loop.json` and in `RepoAuditImageTests`.
+
+## First unit audit
+
+The installed kit of the previous tag has no unit mode. So the first unit audit, and the `/release --rc` after it, run from the kit source, as the first written release did: follow the steps of `skills/release-audit/SKILL.md` and `skills/release/SKILL.md` by hand, with `python3 skill/scripts/devloop.py <command>` for each CLI call. After that release the installed kit has them, and `/release-audit` and `/release` run as below.
 
 ## Release candidate
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Tests for the `audit-run` texts: `release-audit` step 4, the `audit-run` contract, the `AGENTS.md` lines."""
+"""Tests for the audit texts: both modes of `release-audit`, the `audit-run` contract, the release and `AGENTS.md` lines."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -13,6 +14,9 @@ sys.path.insert(0, str(HERE))
 from support import ROOT  # noqa: E402
 
 STEPS = ["seed", "units --add", "brief", "check", "promote", "fold", "status", "findings", "report"]
+UNIT_ORDER = ["--mode unit", "planner", "run-agents.cjs", "--self-test", "--no-chrome --setting-sources project",
+              "require_escalated", "--read", "merge-units.cjs", "second check", "cross-unit.cjs", "its second check",
+              "--chains", "--known W/report/cross-unit.json", "final-report.cjs", "release-record"]
 
 
 class AuditTextTests(unittest.TestCase):
@@ -25,6 +29,33 @@ class AuditTextTests(unittest.TestCase):
                        "runs `check` before it hands back"]:
             self.assertIn(phrase, step4, phrase)
         self.assertNotIn(chr(0x2014), text)
+
+    def test_unit_steps_in_order(self) -> None:
+        text = (ROOT / "skills" / "release-audit" / "SKILL.md").read_text()
+        unit = text.split("\n## Unit review\n")[1].split("\n## Six-phase audit")[0]
+        at = [unit.index(name) for name in UNIT_ORDER]
+        self.assertEqual(at, sorted(at))
+        for phrase in ["exit 5", "Exit 10", "normal terminal", "The variant search did not run:", "Never edit"]:
+            self.assertIn(phrase, unit, phrase)
+        self.assertLess(text.index("--mode unit"), text.index("release-record"))
+
+    def test_six_phase_steps_stay_under_their_mode(self) -> None:
+        text = (ROOT / "skills" / "release-audit" / "SKILL.md").read_text()
+        before, phases = text.split("\n## Six-phase audit (--mode phases)\n")
+        for n in range(1, 8):
+            self.assertNotIn(f"\n{n}. ", before)
+            self.assertIn(f"\n{n}. ", phases)
+        self.assertIn("--mode phases", phases.split("\n1. ")[1].split("\n2. ")[0])
+
+    def test_release_steps_name_the_kit_source_run(self) -> None:
+        text = (ROOT / "reference" / "release.md").read_text()
+        section = text.split("\n## First unit audit\n")[1].split("\n## ")[0]
+        for name in ["skill/scripts/devloop.py", "skills/release-audit/SKILL.md", "skills/release/SKILL.md"]:
+            self.assertIn(name, section, name)
+
+    def test_no_threat_model_is_tracked(self) -> None:
+        out = subprocess.run(["git", "ls-files", "*THREAT-MODEL.md"], cwd=ROOT, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout, "")
 
     def test_contract_names_every_step_and_error(self) -> None:
         text = (ROOT / "reference" / "cli" / "audit-run.md").read_text()
