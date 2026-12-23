@@ -76,6 +76,8 @@ def blobs(top: Path, ids: list[str]) -> dict[str, bytes]:
 
 
 def planned(top: Path, commit: str, entries: dict) -> tuple[list[str], list[str]]:
+    """`(scope, exclude)` of the unit planner, both sorted: the top entries and each large source file to plan, and the
+    highest folders or files that hold only paths the audit leaves out."""
     left_out = outside(top, commit, entries)
     inside = set(entries) - left_out
     mixed = {folder for path in inside for folder in folders(path)}

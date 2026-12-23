@@ -78,6 +78,7 @@ def git(top: Path, *args: str) -> bytes:
 
 
 def tree(top: Path, rev: str) -> dict[str, tuple[str, str, int]]:
+    """Every file, link and submodule of `rev`: `{path: (git mode, object id, blob length)}`, submodule length -1."""
     out = os.fsdecode(git(top, "ls-tree", "-r", "-z", "-l", rev))
     entries = {}
     for record in filter(None, out.split("\0")):

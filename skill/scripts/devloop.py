@@ -35,8 +35,9 @@
                                                       merge the reviewer tables by file and line
   devloop.py review-save --reviewer NAME | --done    save a reviewer table (stdin) or the Track S marker in the git dir
   devloop.py acceptance [--failed]                    run the acceptance command, read its JUnit, record the run
-  devloop.py release-plan [--repo PATH] [--harness claude|codex] [--profile quick|standard|deep] [--budget N] [--require-sandbox]
+  devloop.py release-plan [--repo PATH] [--harness claude|codex] [--mode unit|phases] [--profile quick|standard|deep] [--budget N] [--require-sandbox]
                                                       the release audit plan: run folder, scope, sandbox, skill
+                                                      (--mode unit takes no --profile or --budget)
   devloop.py release-record --run PATH [--base SHA] [--harness claude|codex] [--repo PATH]
                                                       record a finished release audit run in the project note
   devloop.py release-record --fix-wave --issue N [--issue N ...] [--repo PATH]
@@ -566,6 +567,7 @@ def main() -> int:
     plan = commands.add_parser("release-plan")
     plan.add_argument("--repo", default=".")
     plan.add_argument("--harness", choices=["claude", "codex"], default="claude")
+    plan.add_argument("--mode", choices=["unit", "phases"], default="phases")
     plan.add_argument("--profile", choices=["quick", "standard", "deep"])
     plan.add_argument("--budget", type=positive_int)
     plan.add_argument("--require-sandbox", action="store_true")
@@ -674,6 +676,8 @@ def main() -> int:
             parser.error("--write-after takes no --pr, --before or --after")
         if not args.write_after and not args.pr:
             parser.error("--pr is required unless --write-after is given")
+    if args.command == "release-plan" and args.mode == "unit" and (args.profile or args.budget is not None):
+        parser.error("--mode unit takes no --profile or --budget")
     if args.command == "release-record":
         if args.fix_wave and any(v is not None for v in (args.run_folder, args.base, args.harness)):
             parser.error("--fix-wave takes no --run, --base or --harness")
