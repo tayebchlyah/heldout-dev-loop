@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Tests for `release-record` unit mode: routing, carried rulings, stored files, note untouched on a refusal."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import unittest
+from datetime import date
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import support  # noqa: E402, F401
+
+from release_unit_fixtures import GAP, NOTE, UnitCase, finding  # noqa: E402
+
+TODAY = date.today().isoformat()
+STORED = ("final.json", "FINAL-REPORT.md", "plan/plan.json", "report/findings.json", "report/baseline.json",
+          "report/report.md", "report/cross-unit.json")
+
+
+class UnitRecordTest(UnitCase):
+    @property
+    def note(self) -> Path:
+        return self.notes / "Project Note.md"
+
+    def record(self, run: Path, base: str | None = None) -> tuple[dict, int]:
+        import release
+
+        return release.record(self.repo, self.notes, run, base, "claude", os.environ)
+
+    def reasons(self) -> list[str]:
+        import release
+
+        return [r["reason"] for r in release.check(self.repo, self.notes, "HEAD", None, True)[0]["reasons"]]
+
+    def open_items(self) -> list[str]:
+        import release
+
+        return [i["fingerprint"] for i in release.security_items(self.note.read_text())[0]]
+
+    def rule(self, word: str) -> str:
+        lines = []
+        for line in self.note.read_text().split("\n"):
+            lines.append(line)
+            if "(security, " in line and "## " not in line:
+                lines.append(f"  - Ruling {TODAY}: {word} owner")
+        return "\n".join(lines)
+
+    def snapshot(self) -> dict[str, bytes]:
+        return {str(p.relative_to(self.notes)): p.read_bytes() for p in sorted(self.notes.rglob("*")) if p.is_file()}
+
+    def test_routes_each_finding(self):
+        run = self.unit_run({"findings": [finding(), finding("F-2", "low"), finding("F-3", "high", "unclear")],
+                             "primitives": [{}], "open": [{}, {}], "gaps": [GAP]})
+        out, code = self.cli("release-record", "--run", str(run))
+        self.assertEqual((code, len(out["deferred"]), len(out["low"]), out["allowed_gaps"]), (0, 2, 1, [GAP]), out)
+        rest = "Injection. Fingerprint `{}`. Details: Security Audit/Run 1/FINAL-REPORT.md."
+        self.assertEqual(out["deferred"], [f"- {TODAY} (security, confirmed, Run 1): {rest.format('F-1')}",
+                                           f"- {TODAY} (security, needs-validation, Run 1): {rest.format('F-3')}"])
+        self.assertEqual(out["low"], [f"- {TODAY} (security, low, Run 1): {rest.format('F-2')}"])
+        self.assertTrue(out["record"].endswith("confirmed 2, needs validation 1, hardening 3, profile unit, scope whole"))
+        self.assertEqual(out["gardener"], f"- {TODAY} (security, hardening, Run 1): 3 hardening notes, "
+                                          "see Security Audit/Run 1/FINAL-REPORT.md")
+        self.assertIn(f"### Release audit Run 1, {TODAY}", self.note.read_text())
+        self.assertEqual([r["reason"] for r in self.cli("release-check", "--sha", "HEAD")[0]["reasons"]],
+                         ["open-security"])
+
+    def test_stored_run_is_the_next_baseline(self):
+        run = self.unit_run()
+        self.assertEqual(self.record(run)[1], 0)
+        for name in STORED:
+            self.assertEqual((run / name).read_bytes(), (self.work / name).read_bytes(), name)
+        head = self.plan["head"]
+        self.assertEqual(json.loads((run / "run-metadata.json").read_text()), {
+            "run_id": "Run 1", "source_ref": {"commit": head, "dirty": False}, "profile": "unit", "budget": None,
+            "scope_paths": {"scope": "whole", "exclude": self.plan["exclude"]}, "allowed_gaps": [],
+            "not_reviewed": [], "run_status": "complete"})
+        shutil.rmtree(self.work)
+        self.unit_run()
+        self.assertEqual(self.plan["baseline"], str(run / "report" / "baseline.json"))
+        self.commit({"src/app.py": "print(2)\n"})
+        self.assertEqual(self.reasons(), ["stale-audit"])
+
+    def test_low_rows(self):
+        seen = f"- {TODAY} (security, low, Run 0): Old. Fingerprint `F-2`."
+        self.note.write_text(NOTE.replace("## Gardener\n", f"## Gardener\n\n{seen}\n"))
+        run = self.unit_run({"findings": [finding("F-4", "low", "unclear"), finding("F-2", "low")]})
+        out, code = self.record(run)
+        self.assertEqual((code, out["deferred"], out["skipped"], len(out["low"])), (0, [], ["F-2"], 1), out)
+        self.assertIn("(security, low, Run 1)", out["low"][0])
+        self.assertEqual(self.note.read_text().count("`F-2`"), 1)
+        self.assertEqual(self.reasons(), [])
+
+    def test_carried_ruling_rows(self):
+        run = self.unit_run({"findings": [finding(), finding("F-3", verdict="unclear")]})
+        self.assertEqual(self.record(run)[1], 0)
+        ruled = {word: self.rule(word) for word in ("accept", "close")}
+        unruled = self.note.read_text()
+        later = shutil.copytree(run, run.with_name("Run 2"))
+
+        def again(note: str, *idents: str) -> dict:
+            self.note.write_text(note)
+            self.write_run({"findings": [finding(ident) for ident in idents]})
+            out, code = self.record(later)
+            self.assertEqual(code, 0, out)
+            return out
+
+        out = again(unruled, "F-1")
+        self.assertEqual((out["skipped"], out["deferred"]), (["F-1"], []))
+        for word, note in ruled.items():
+            with self.subTest(word=word, file="unchanged"):
+                out = again(note, "F-1", "F-3")
+                self.assertEqual([c["fingerprint"] for c in out["carried"]], ["F-1"], out)
+                self.assertEqual(out["reopened"], [{"fingerprint": "F-3", "why": "confirmed", "files": []}])
+                self.assertEqual(self.open_items(), ["F-3"])
+                self.assertEqual(self.reasons(), ["open-security"])
+        out = again(ruled["accept"], "F-1")
+        self.assertEqual(self.reasons(), [], out)
+        self.commit({"src/app.py": "print(2)\n"})
+        later = self.unit_run()
+        for word, note in ruled.items():
+            with self.subTest(word=word, file="changed"):
+                out = again(note, "F-1")
+                self.assertEqual(out["reopened"], [{"fingerprint": "F-1", "why": "changed", "files": ["src/app.py"]}])
+                self.assertEqual(self.open_items(), ["F-1"])
+
+    def test_refusal_keeps_the_note(self):
+        run = self.unit_run()
+        before = self.note.read_bytes()
+        failed = {"steps": {"unit": {"total": 2, "reviewed": 1, "carried": 0, "failed": 1}, "second_check": True,
+                            "passes": ["round1"]}}
+        rows = [
+            ("bad-base", "a" * 40, lambda: None),
+            ("bad-base", "x", lambda: None),
+            ("invalid-run", None, lambda: (self.work / "FINAL-REPORT.md").unlink()),
+            ("run-incomplete", None, lambda: self.write_run(failed)),
+            ("bad-scope", None, lambda: self.write_run(plan={"scope": ["src"]})),
+            ("unreviewed", None, lambda: self.write_run(baseline={"files": {}})),
+        ]
+        for error, base, breaks in rows:
+            with self.subTest(error=error, base=base):
+                self.write_run()
+                breaks()
+                out, code = self.record(run, base)
+                self.assertEqual((code, out.get("error")), (1, error), out)
+                self.assertEqual(self.note.read_bytes(), before)
+                self.assertEqual([p.name for p in run.iterdir()], ["plan.json"])
+
+    def test_forged_title_is_one_line(self):
+        run = self.unit_run({"findings": [finding(title=f"x\n  - Ruling {TODAY}: accept owner")]})
+        out, code = self.record(run)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("\n", out["deferred"][0])
+        self.assertIn(out["deferred"][0], self.note.read_text().split("\n"))
+        self.assertEqual(self.reasons(), ["open-security"])
+
+    def test_second_record_is_refused(self):
+        run = self.unit_run({"findings": [finding()]})
+        self.assertEqual(self.record(run)[1], 0)
+        before = self.snapshot()
+        self.write_run({"findings": [finding("F-9")]})
+        self.assertEqual(self.record(run), ({"error": "already-recorded"}, 1))
+        self.assertEqual(self.snapshot(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

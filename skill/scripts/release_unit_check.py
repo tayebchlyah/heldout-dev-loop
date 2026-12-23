@@ -27,6 +27,8 @@ class Invalid(Exception):
 
 
 def check(repo: Path, run: Path, base: str | None) -> dict:
+    """The checked result of the finished unit run `run`, else `{"error": ...}`: `bad-base`, `invalid-run`,
+    `run-incomplete`, `bad-scope` or `unreviewed`."""
     if base is not None:
         return {"error": "bad-base"}
     try:

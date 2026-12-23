@@ -590,6 +590,24 @@ def fix_wave(repo: Path, notes: Path, issues: list[int]) -> tuple[dict, int]:
     return {"wave": line}, 0
 
 
+def recorded(text: str, name: str) -> bool:
+    """True when a record line of the run `name` stands in `## Release audits`."""
+    return any((m := RECORD_RE.match(line.rstrip())) and m.group(2) == name for line in section(text, "Release audits"))
+
+
+def write_run(note: Path, text: str, name: str, today: str, block: list[str], garden: list[str], line: str) -> None:
+    """Write the lines of the audit run `name` into the project note `text` in one write: `block` under its own heading
+    in `## Deferred`, `garden` in `## Gardener`, `line` in `## Release audits`."""
+    lines = text.split("\n")
+    if block:
+        add_lines(lines, "Deferred", [f"### Release audit {name}, {today}", "", *block], blank_before=True)
+    if garden:
+        add_lines(lines, "Gardener", garden)
+    add_lines(lines, "Release audits", [line])
+    out = "\n".join(lines)
+    write_atomic(note, out if out.endswith("\n") else out + "\n")
+
+
 def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, env: Mapping[str, str]) -> tuple[dict, int]:
     """Validate a finished audit run, then write its Deferred lines, Gardener line and record line in one write of the
     project note. Exit 0, else 1 with `error` and the note untouched."""
@@ -600,6 +618,14 @@ def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, e
     note = project_note(notes)
     if note is None:
         return {"error": "no-project-note"}, 1
+    try:
+        planned = json.loads((run / "plan.json").read_text())
+    except (OSError, ValueError):
+        planned = None
+    if isinstance(planned, dict) and planned.get("mode") == "unit":
+        import release_unit
+
+        return release_unit.record(repo, note, run, base)
     if base is not None and not re.fullmatch(r"[0-9a-f]{40}", base):
         return {"error": "bad-base"}, 1
     try:
@@ -630,8 +656,7 @@ def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, e
             text = note.read_text()
         except (OSError, ValueError) as exc:
             return {"error": f"cannot read {note.name}: {type(exc).__name__}"}, 1
-        recorded = [line for line in section(text, "Release audits") if RECORD_RE.match(line.rstrip())]
-        if any(RECORD_RE.match(line.rstrip()).group(2) == name for line in recorded):
+        if recorded(text, name):
             return {"error": "already-recorded"}, 1
         current = current_record(text)
         if current is not None:
@@ -680,14 +705,7 @@ def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, e
         gardener = f"- {today} (security, hardening, {name}): {hardening} hardening notes, see {AUDITS}/{name}/REPORT.md" if hardening else None
         line = (f"- {today} {name} at {sha}: confirmed {counts['confirmed']}, needs validation {counts['needs_validation']}, "
                 f"hardening {hardening}, profile {profile}, scope {scope}")
-        lines = text.split("\n")
-        if deferred:
-            add_lines(lines, "Deferred", [f"### Release audit {name}, {today}", "", *block], blank_before=True)
-        if low or gardener:
-            add_lines(lines, "Gardener", [*low, *([gardener] if gardener else [])])
-        add_lines(lines, "Release audits", [line])
-        out = "\n".join(lines)
-        write_atomic(note, out if out.endswith("\n") else out + "\n")
+        write_run(note, text, name, today, block, [*low, *([gardener] if gardener else [])], line)
     return {"record": line, "deferred": deferred, "carried": carried, "reopened": reopened, "low": low, "skipped": skipped,
             "gardener": gardener}, 0
 
