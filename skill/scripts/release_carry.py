@@ -5,13 +5,15 @@ Used by `release.py` (`release-record`).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import release
 
 
 def carry(repo: Path, text: str, fingerprint: str, trace: object, new_sha: str, today: str,
-          words: tuple[str, ...] = ("accept",), confirmed: bool = False) -> tuple[str, dict, str | None] | None:
+          words: tuple[str, ...] = ("accept",), confirmed: bool = False,
+          same: Callable[[str], bool] | None = None) -> tuple[str, dict, str | None] | None:
     """The carry of a ruling onto one record found again, against the project note `text`.
 
     None: the last `## Deferred` item of `fingerprint` has no last ruling in `words`, or there is none.
@@ -20,8 +22,9 @@ def carry(repo: Path, text: str, fingerprint: str, trace: object, new_sha: str, 
     item at or before the last one whose last ruling is in `words` and is not itself a carry, so a chain of carries keeps
     the commit of the human ruling. A baseline word `close` also needs that no commit between the two touched a trace
     file: a reverted fix leaves the same content. `confirmed`: the record found again is a confirmed finding, so the ruling
-    of a `needs-validation` baseline item does not carry. Else `("reopened", {fingerprint, why, files}, None)`, `why`
-    `no-commit`, `confirmed`, `bad-trace` or `changed`.
+    of a `needs-validation` baseline item does not carry. `same`: says whether the run of the baseline item recorded the
+    defect found again. Else `("reopened", {fingerprint, why, files}, None)`, `why` `other-finding`, `no-commit`,
+    `confirmed`, `bad-trace` or `changed`.
     """
     prior = [i for i in release.deferred_items(text)[0] if i["fingerprint"] == fingerprint]
     if not prior or prior[-1]["ruling"] is None or prior[-1]["ruling"]["word"] not in words:
@@ -31,6 +34,8 @@ def carry(repo: Path, text: str, fingerprint: str, trace: object, new_sha: str, 
     def reopened(why: str, files: list[str] | None = None) -> tuple[str, dict, None]:
         return "reopened", {"fingerprint": fingerprint, "why": why, "files": sorted(files or [])}, None
 
+    if item is not None and same is not None and not same(item["source"]):
+        return reopened("other-finding")
     top = Path(release.run_git(repo, "rev-parse", "--show-toplevel").stdout.strip() or repo)
     old = None
     for line in release.section(text, "Release audits"):

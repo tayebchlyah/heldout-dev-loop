@@ -82,6 +82,7 @@ def load(run: Path) -> tuple[str, dict[str, bytes], dict[str, dict]]:
 
 
 def plain_file(folder: Path, name: str) -> bytes:
+    """The bytes of the file `name` of `folder`; `Invalid` when it is missing, linked or no file."""
     path = folder / name
     if not path.is_file() or path.resolve() != folder.resolve() / name:
         raise Invalid(f"{name}: missing, or no plain file")
@@ -89,6 +90,7 @@ def plain_file(folder: Path, name: str) -> bytes:
 
 
 def parse(data: bytes, name: str) -> dict:
+    """The JSON object in `data`, else `Invalid` naming `name`."""
     try:
         value = json.loads(data.decode())
     except (ValueError, RecursionError) as exc:
@@ -150,7 +152,7 @@ def read_final(doc: dict) -> dict:
                 need(checked, str, name, "findings.check.severity")
         if verdict not in ("confirmed", "unclear"):
             unchecked.append(ident)
-        findings.append({"fingerprint": ident, "title": title, "file": file,
+        findings.append({"fingerprint": ident, "title": title, "file": file, "category": item.get("category"),
                          "verdict": "confirmed" if verdict == "confirmed" else "needs-validation",
                          "low": (checked if checked in SEVERITIES else severity) in ("low", "informational")})
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import json
 from datetime import date
 from pathlib import Path
@@ -30,7 +31,8 @@ def record(repo: Path, note: Path, run: Path, base: str | None) -> tuple[dict, i
             return {"error": f"cannot read {note.name}: {type(exc).__name__}"}, 1
         if release.recorded(text, name):
             return {"error": "already-recorded"}, 1
-        open_prints, garden_prints = release.known_prints(text)
+        garden_prints = release.known_prints(text)[1]
+        open_items = release.security_items(text)[0]
         deferred: list[str] = []
         block: list[str] = []
         carried: list[dict] = []
@@ -39,10 +41,12 @@ def record(repo: Path, note: Path, run: Path, base: str | None) -> tuple[dict, i
         skipped: list[str] = []
         for finding in findings:
             fingerprint, verdict, is_low = finding["fingerprint"], finding["verdict"], finding["low"]
-            if fingerprint in open_prints or is_low and fingerprint in garden_prints:
+            same = functools.partial(recorded_as, run.parent, finding)
+            hidden = any(item["fingerprint"] == fingerprint and (item["verdict"] == "confirmed" or verdict != "confirmed")
+                         and same(item["source"]) for item in open_items)
+            if hidden or is_low and fingerprint in garden_prints:
                 skipped.append(fingerprint)
                 continue
-            (garden_prints if is_low else open_prints).add(fingerprint)
             rest = (f"{release.one_line(finding['title']) or 'untitled'}. Fingerprint `{fingerprint}`. "
                     f"Details: {AUDITS}/{name}/FINAL-REPORT.md.")
             if is_low:
@@ -51,7 +55,7 @@ def record(repo: Path, note: Path, run: Path, base: str | None) -> tuple[dict, i
             deferred.append(f"- {today} (security, {verdict}, {name}): {rest}")
             block.append(deferred[-1])
             found = release_carry.carry(repo, text, fingerprint, [{"file": finding["file"]}], sha, today,
-                                        words=("accept", "close"), confirmed=verdict == "confirmed")
+                                        words=("accept", "close"), confirmed=verdict == "confirmed", same=same)
             if found is not None:
                 (carried if found[0] == "carried" else reopened).append(found[1])
                 block.extend([found[2]] if found[2] else [])
@@ -63,6 +67,7 @@ def record(repo: Path, note: Path, run: Path, base: str | None) -> tuple[dict, i
                 f"hardening {hardening}, profile unit, scope whole")
         metadata = run / "run-metadata.json"
         target = run
+        done = False
         try:
             for stored, data in checked["files"].items():
                 target = run / stored
@@ -81,10 +86,39 @@ def record(repo: Path, note: Path, run: Path, base: str | None) -> tuple[dict, i
             }))
             target = note
             release.write_run(note, text, name, today, block, [*low, *([gardener] if gardener else [])], line)
-        except OSError as exc:
-            with contextlib.suppress(OSError):
-                metadata.unlink(missing_ok=True)
+            done = True
+        except (OSError, UnicodeError) as exc:
             return {"error": f"cannot write {target}: {type(exc).__name__}"}, 1
+        finally:
+            if not done and not holds_record(note, name):
+                with contextlib.suppress(OSError):
+                    metadata.unlink(missing_ok=True)
     return {"record": line, "deferred": deferred, "carried": carried, "reopened": reopened, "low": low,
             "skipped": skipped, "gardener": gardener, "allowed_gaps": checked["allowed_gaps"],
             "not_reviewed": checked["not_reviewed"]}, 0
+
+
+def holds_record(note: Path, name: str) -> bool:
+    try:
+        return release.recorded(note.read_text(), name)
+    except (OSError, ValueError):
+        return False
+
+
+def recorded_as(audits: Path, finding: dict, source: str) -> bool:
+    try:
+        data = release_unit_check.plain_file(audits / source, "final.json")
+        records = release_unit_check.parse(data, "final.json").get("findings")
+    except (release_unit_check.Invalid, OSError, ValueError):
+        return False
+    wanted = identity(finding)
+    return wanted is not None and isinstance(records, list) and any(
+        isinstance(record, dict) and record.get("id") == finding["fingerprint"] and identity(record) == wanted
+        for record in records)
+
+
+def identity(record: dict) -> tuple[str, str | None, str] | None:
+    file, category, title = (record.get(key) for key in ("file", "category", "title"))
+    if not (isinstance(file, str) and isinstance(title, str) and (category is None or isinstance(category, str))):
+        return None
+    return release.one_line(file), None if category is None else release.one_line(category), release.one_line(title)

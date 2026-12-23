@@ -134,6 +134,116 @@ class UnitRecordTest(UnitCase):
                 self.assertEqual(out["reopened"], [{"fingerprint": "F-1", "why": "changed", "files": ["src/app.py"]}])
                 self.assertEqual(self.open_items(), ["F-1"])
 
+    def earlier(self, run: Path, source: str, stored: object) -> None:
+        folder = run.parent / source
+        folder.mkdir(exist_ok=True)
+        (folder / "final.json").unlink(missing_ok=True)
+        if stored is not None:
+            (folder / "final.json").write_text(stored if isinstance(stored, str) else json.dumps(stored))
+
+    def item(self, source: str, verdict: str = "needs-validation", *rulings: str) -> str:
+        lines = [f"- {TODAY} (security, {verdict}, {source}): Injection. Fingerprint `F-1`.",
+                 *(f"  - Ruling {TODAY}: {ruling}" for ruling in rulings)]
+        return "\n".join(lines)
+
+    def with_items(self, *items: str) -> None:
+        line = (f"- {TODAY} Run 0 at {self.plan['head']}: confirmed 0, needs validation 1, hardening 0, "
+                "profile unit, scope whole")
+        note = NOTE.replace("## Deferred\n", "## Deferred\n\n" + "\n".join(items) + "\n")
+        self.note.write_text(note + f"\n{line}\n")
+
+    def skip_rows(self, rows: list[tuple]) -> None:
+        run = self.unit_run()
+        for label, items, stored, found, hidden in rows:
+            with self.subTest(label):
+                self.earlier(run, "Run 0", stored)
+                self.with_items(*items)
+                self.write_run({"findings": [found]})
+                out, code = self.record(run)
+                self.assertEqual((code, out.get("skipped"), len(out.get("deferred", []))),
+                                 (0, ["F-1"] if hidden else [], 0 if hidden else 1), out)
+
+    def test_open_item_rows(self):
+        same = {"findings": [finding()]}
+        waived = self.item("Run 0", "needs-validation", "waive v1.0.0-rc.1 owner")
+        nv, confirmed = self.item("Run 0"), self.item("Run 0", "confirmed")
+        unclear, new = finding(verdict="unclear"), finding()
+        self.skip_rows([
+            ("confirmed hides confirmed", [confirmed], same, new, True),
+            ("confirmed hides unclear", [confirmed], same, unclear, True),
+            ("unclear hides unclear", [nv], same, unclear, True),
+            ("unclear hides no confirmed", [nv], same, new, False),
+            ("waived unclear hides no confirmed", [waived], same, new, False),
+            ("every open item", [confirmed, self.item("Run 9")], same, new, True),
+        ])
+
+    def test_stored_record_rows(self):
+        same, typed = {"findings": [finding()]}, {"findings": [finding(category="injection")]}
+        confirmed, new = self.item("Run 0", "confirmed"), finding()
+        self.skip_rows([
+            ("other file", [confirmed], same, finding(file="README.md"), False),
+            ("other title", [confirmed], same, finding(title="Auth bypass lets any user in"), False),
+            ("other category", [confirmed], typed, finding(category="auth"), False),
+            ("category on one side", [confirmed], typed, new, False),
+            ("same category", [confirmed], typed, finding(category="injection"), True),
+            ("title on one line", [confirmed], same, finding(title="Injection\n"), True),
+            ("bad new category", [confirmed], same, finding(category=5), False),
+            ("no stored record", [confirmed], None, new, False),
+            ("bad stored JSON", [confirmed], "{", new, False),
+            ("stored list", [confirmed], [], new, False),
+            ("stored findings no list", [confirmed], {"findings": 1}, new, False),
+            ("stored record no dict", [confirmed], {"findings": [1]}, new, False),
+            ("stored title no text", [confirmed], {"findings": [finding(title=1)]}, finding(title="1"), False),
+            ("stored other id", [confirmed], {"findings": [finding("F-2")]}, new, False),
+        ])
+
+    def test_ruling_stays_on_its_defect(self):
+        run = self.unit_run({"findings": [finding()]})
+        same, other = {"findings": [finding()]}, {"findings": [finding(title="Auth bypass lets any user in")]}
+        ruled = self.item("Run 0", "confirmed", "accept owner")
+        carried = self.item("Run 5", "confirmed", f"accept carried from the {TODAY} ruling (Run 0): unchanged.")
+        rows = [("same defect", [ruled], same, same, True),
+                ("another defect", [ruled], other, same, False),
+                ("no stored record", [ruled], None, same, False),
+                ("record of the human ruling", [ruled, carried], same, other, True),
+                ("not the record of the last carry", [ruled, carried], other, same, False)]
+        for label, items, human, later, kept in rows:
+            with self.subTest(label):
+                self.earlier(run, "Run 0", human)
+                self.earlier(run, "Run 5", later)
+                self.with_items(*items)
+                out, code = self.record(run)
+                self.assertEqual((code, len(out.get("carried", []))), (0, int(kept)), out)
+                self.assertEqual(out["reopened"],
+                                 [] if kept else [{"fingerprint": "F-1", "why": "other-finding", "files": []}])
+                self.assertEqual(self.open_items(), [] if kept else ["F-1"])
+
+    def test_interrupted_record_rows(self):
+        import release
+
+        run = self.unit_run({"findings": [finding()]})
+        before = self.note.read_bytes()
+        write = release.write_atomic
+
+        def written_then_stopped(path: Path, text: str) -> None:
+            write(path, text)
+            raise KeyboardInterrupt
+
+        encoding = UnicodeEncodeError("ascii", "x", 0, 1, "no")
+        for label, effect, raised, kept in (("interrupt", KeyboardInterrupt, KeyboardInterrupt, False),
+                                            ("other error", RuntimeError, RuntimeError, False),
+                                            ("locale", encoding, None, False),
+                                            ("after the note", written_then_stopped, KeyboardInterrupt, True)):
+            with self.subTest(label), mock.patch.object(release, "write_atomic", side_effect=effect):
+                if raised:
+                    with self.assertRaises(raised):
+                        self.record(run)
+                else:
+                    self.assertEqual(self.record(run),
+                                     ({"error": f"cannot write {self.note}: UnicodeEncodeError"}, 1))
+                self.assertEqual((run / "run-metadata.json").exists(), kept)
+                self.assertEqual(self.note.read_bytes() == before, not kept)
+
     def test_refusal_keeps_the_note(self):
         run = self.unit_run()
         failed = {"steps": {"unit": {"total": 2, "reviewed": 1, "carried": 0, "failed": 1}, "second_check": True,

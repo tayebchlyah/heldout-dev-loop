@@ -42,7 +42,7 @@ class UnitCheckTest(UnitCase):
         self.assertEqual(result["allowed_gaps"], [])
         self.assertEqual(result["not_reviewed"], [])
         self.assertEqual(result["findings"][1], {"fingerprint": "F-2", "title": "Injection", "file": "src/app.py",
-                                                 "verdict": "needs-validation", "low": False})
+                                                 "category": None, "verdict": "needs-validation", "low": False})
         self.assertEqual(result["findings"][0]["verdict"], "confirmed")
         self.assertEqual(set(result["files"]), {*REQUIRED, "report/cross-unit.json"})
         self.assertEqual(result["files"]["report/report.md"], b"# Report\n")
