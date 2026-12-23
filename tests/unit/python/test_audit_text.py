@@ -37,7 +37,8 @@ class AuditTextTests(unittest.TestCase):
         self.assertEqual(at, sorted(at))
         for phrase in ["exit 5", "Exit 10", "normal terminal", "The variant search did not run:", "Never edit",
                        "go straight to U9", "ps -axww -o pid= -o command=", "-e 'run-agents.cjs --harness'",
-                       "-e 'Your task is the file `W/'", "only the `planner` line", "also when its `work` folder is gone"]:
+                       "-e 'Your task is the file `W/'", "only the `planner` line", "also when its `work` folder is gone",
+                       "Close each other gap with the step it names, never edit it away, then run U8 again."]:
             self.assertIn(phrase, unit, phrase)
         self.assertNotIn("pgrep", unit)
         self.assertIn("scripts/notes_path.py", text.split("\n## Unit review\n")[0])
