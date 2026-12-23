@@ -8,7 +8,8 @@ import fnmatch, json, os, re, shlex, subprocess, sys, urllib.parse
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from shell_text import MARK, NESTED, SHELL_WORDS, mask_quoted, nested, scan, unmask
+from shell_text import (BODIES, NESTED, PUNCT, SHELL_WORDS, STRINGS, keep_redirects, mask_quoted, nested, plain, program, scan,
+                        segments, strings, unmask)
 
 FORCE = {"--force", "--force-with-lease", "--force-if-includes", "--delete", "--mirror",
          "--all", "--branches", "--prune", "--tags", "--follow-tags"}
@@ -55,10 +56,7 @@ API_FLAGS = {**dict.fromkeys(["-i", "--include", "--paginate", "--slurp", "--sil
                               "--allow-escape-sequences"], False),
              **dict.fromkeys(["-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "-q", "--jq",
                               "-t", "--template", "-p", "--preview", "--hostname", "--cache", "--input"], True)}
-# Commands that run a string or a heredoc body as shell commands.
-RUNNERS = {"sh", "bash", "zsh", "eval", "ssh", "su"}
 EXPANDS = set("${}*?[~" + chr(96))
-PUNCT = ";&|()" + chr(96)
 START = os.environ["CWD"]
 # Git refuses an alias that shadows a builtin. Empty when git cannot list them, so
 # every command from an unknown folder asks.
@@ -117,39 +115,6 @@ def git(repo, *args):
     return r.returncode, r.stdout.strip()
 
 
-# allow-comment: dependency, the shell reads 2>&1, >&2, &>x and >|x as one redirect, not as separators.
-REDIRECTS = {"&>>": chr(0xE101), "&>": chr(0xE102), ">&": chr(0xE100), ">|": chr(0xE103)}
-REDIRECT = re.compile(r"(?<![\\&])(&>>|&>|>&|>\|)")
-
-
-def keep_redirects(text):
-    return REDIRECT.sub(lambda m: REDIRECTS[m.group(1)], text)
-
-
-def restore_redirects(word):
-    for op, c in REDIRECTS.items():
-        word = word.replace(c, op)
-    return word
-
-
-def segments(cmd):
-    # Yields each command with the operator that follows it. An operator with no
-    # command before it, such as an opening (, comes with an empty one. No comment
-    # syntax: a # must not hide the rest of the line from the guard.
-    lex = shlex.shlex(keep_redirects(cmd), posix=True, punctuation_chars=PUNCT)
-    lex.whitespace_split = True
-    lex.commenters = ""
-    seg = []
-    for tok in lex:
-        if tok and all(c in PUNCT for c in tok):
-            yield seg, tok
-            seg = []
-        else:
-            seg.append(restore_redirects(tok))
-    if seg:
-        yield seg, ""
-
-
 def split_strings(seg):
     # allow-comment: dependency, env -S (--split-string) runs its value plus the words after it as one command.
     for e, w in enumerate(seg):
@@ -175,7 +140,7 @@ def unreliable(cmd, segs):
     # replaced by one word character, so "a"# is still no comment. A heredoc body is
     # left only on a line that feeds a shell, or when the first pass failed (RAW).
     bare = keep_redirects(QUOTED.sub("x", cmd.replace("\n", ";")))
-    body = "<<" in bare and (os.environ["RAW"] or RUNNERS & {os.path.basename(w) for w in re.split(r"[\s;&|()]+", bare)})
+    body = "<<" in bare and (os.environ["RAW"] or STRINGS & {os.path.basename(w) for w in re.split(r"[\s;&|()]+", bare)})
     if body or re.search(r"(^|[\s;&|()])#", bare) or re.search(r"(^|[\s;&|(" + chr(96) + r"])case\s", bare):
         return True
     # More operator characters than the bare text holds: a quoted or escaped one
@@ -254,7 +219,7 @@ def check_release(args, cwds):
 
 
 def unreadable(word):
-    return bool({"$", chr(96), "*", "?", "["} & set(word) or re.search(r"\{[^{}]*(,|\.\.)[^{}]*\}", word))
+    return bool({"$", chr(96), "*", "?", "["} & set(word) or nested(word) or re.search(r"\{[^{}]*(,|\.\.)[^{}]*\}", word))
 
 
 def command_index(seg):
@@ -435,6 +400,8 @@ def tag_names(repo, specs, branch):
 
 
 def check_push(repo, args, drift):
+    if any("<(" in a or ">(" in a for a in args):
+        ask("a push whose arguments the guard cannot read")
     if any(EXPANDS & set(a) for a in args):
         ask("a push with an argument the shell expands")
     if "refs" in drift:
@@ -551,7 +518,7 @@ def check_git(args, cwds, drift, fed):
         repos = repos | {None}
     if sub == "send-pack" or (sub == "subtree" and "push" in args[i + 1:]):
         ask("a send-pack or subtree push")
-    if fed and (not sub or sub[0] in "<>"):
+    if fed and (not sub or sub[0] in "<>") or any(c in sub for c in ("$(", "<(", ">(", chr(96))):
         ask("a git command whose subcommand comes from another command")
     if sub != "push":
         # The alias may live in any repo the line can be in. From a folder the guard
@@ -580,7 +547,7 @@ def check_git(args, cwds, drift, fed):
         check_push(r, args[i + 1:], drift)
 
 
-def check(cmd, cwds, drift, top=False, text=None):
+def check(cmd, cwds, drift, top=False, text=None, first=0):
     # cwds holds every directory the line can be in at this point. A cd (or
     # pushd) replaces it only when all of these hold, the one case where the next
     # command surely runs in the new directory: the line start, "&&" or ";" comes
@@ -600,9 +567,11 @@ def check(cmd, cwds, drift, top=False, text=None):
     # for the whole line when unreliable() finds a quote, escape, comment, heredoc
     # or case that can fool the parser: a cd then only adds its targets.
     # #238: a private-use character in the line would read as one of the parser's own marks (MASK, REDIRECTS).
-    if any(0xE000 <= ord(c) <= 0xF8FF or ord(c) >= NESTED for c in cmd):
+    if top and any(0xE000 <= ord(c) <= 0xF8FF or ord(c) >= NESTED for c in cmd):
         ask("a command the guard cannot read")
-    text = scan(cmd)[0] if text is None else text
+    if text is None:
+        first = len(BODIES)
+        text = scan(cmd)[0]
     try:
         segs = list(segments(mask_quoted(text)))
     except ValueError:
@@ -615,14 +584,12 @@ def check(cmd, cwds, drift, top=False, text=None):
     subshells, seen, lost, prev = [], set(cwds), unreliable(text, segs), ""
     for masked, sep in segs:
         seg = [unmask(t) for t in masked]
-        for source, inner in nested("".join(masked)):
-            check(source, cwds, drift, text=inner)
-        for chdir, line in split_strings(seg):
+        for source, inner in nested("".join(masked), first):
+            check(source, cwds, drift, text=inner, first=first)
+        for chdir, line in split_strings([plain(t) for t in masked]):
             check(line, cwds | {None} if chdir else cwds, drift)
-        if any(os.path.basename(w) in RUNNERS for w in seg):
-            for raw, tok in zip(masked, seg):
-                if any(c in tok for c in " \t\n;&|") and not MARK.fullmatch(raw):
-                    check(tok, cwds, drift)
+        for line in strings(masked):
+            check(line, cwds, drift)
         # NAME=value words before a cd do not stop it from running. CDPATH, HOME
         # or OLDPWD change where it lands, so its target becomes unknown.
         words, moved = [unmask(t) for t in strip_redirects(masked)], False
@@ -660,34 +627,30 @@ def check(cmd, cwds, drift, top=False, text=None):
                 drift.add("refs")
             gargs = strip_redirects(masked)
             gwords = [unmask(t) for t in gargs]
-            # allow-comment: dependency, in <(x) main the shell passes main to git, the parser sees a later segment.
-            if sep == "(" and masked and re.search(r"[<>]$", masked[-1]) and "push" in gwords \
-                    and any(os.path.basename(t) == "git" for t in gwords):
-                ask("a push whose arguments the guard cannot read")
             # Every git word counts, not only the first: in "sudo -u git git commit" the
             # first one is a user name.
+            c = command_index(gwords)
             for k, tok in enumerate(gwords):
-                if os.path.basename(tok) == "git":
+                if os.path.basename(tok) == "git" or k == c and program(gargs[k]) == "git":
                     fed = any(os.path.basename(t) in FEEDERS or t in ("-exec", "-execdir") for t in gwords[:k])
                     # env -C or --chdir before git runs it in a folder the guard does not follow.
                     chdir = any(t in ("-C", "--chdir") or t.startswith("--chdir=") for t in gwords[:k])
                     check_git(gwords[k + 1:], cwds | {None} if chdir else cwds, drift, fed)
-            c = command_index(gwords)
             if c is None or os.path.basename(gwords[c]) not in TEXT:
                 for k, tok in enumerate(gwords):
-                    if os.path.basename(tok) == "gh":
+                    if os.path.basename(tok) == "gh" or k == c and program(gargs[k]) == "gh":
                         fed = any(os.path.basename(t) in FEEDERS or t in ("-exec", "-execdir") for t in gwords[:k])
                         gh_command(gargs[k + 1:], cwds, fed)
         for c in sep:
-            if c == ")" or (c == chr(96) and subshells and subshells[-1][0] == c):
+            if c == ")":
                 # A union, not a swap: a ) that closes no subshell (a case pattern,
                 # an escaped paren) must not drop a cd that ran.
                 if subshells:
-                    cwds = subshells.pop()[1] | cwds
+                    cwds = subshells.pop() | cwds
                 else:
                     cwds, lost = set(seen), True
-            elif c in "(" + chr(96):
-                subshells.append((c, cwds))
+            elif c == "(":
+                subshells.append(cwds)
         prev = sep
 
 

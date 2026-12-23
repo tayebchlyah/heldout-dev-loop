@@ -1,11 +1,13 @@
 # How the shell reads the command line of git-guard.sh: the heredoc pass and the scanner of git-guard.py.
 # Run as python3 -I shell_text.py, with the env CMD (the command line).
 # --bodies: prints CMD without the heredoc bodies that are text.
-# --flat: prints CMD, continuations joined, new lines as ;, then each quoted substitution.
-import os, re, sys
+# --flat: prints CMD, continuations joined, new lines as ;, then each command, substitution and shell string on its own line.
+import os, re, shlex, sys
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
-RUNNERS = SHELLS | {"eval", "ssh", "su", "source", "xargs"}
+# Commands that run a string or a heredoc body as shell commands.
+STRINGS = SHELLS | {"eval", "ssh", "su"}
+RUNNERS = STRINGS | {"source", "xargs"}
 SPLIT = re.compile(r"[\s;&|()'\"`{}]+")
 SHELL_NAME = re.compile(r"\$\{?(SHELL|BASH)\b.*", re.S)
 PREFIXES = {"sudo", "doas", "command", "builtin", "exec", "env", "timeout", "nice", "nohup", "time", "stdbuf", "caffeinate", "setsid",
@@ -274,12 +276,13 @@ SHELL_WORDS = {"!", "{", "if", "then", "elif", "else", "do", "while", "until"}
 # allow-comment: dependency, the characters a quoted string keeps literal that the shell reads as syntax elsewhere.
 MASK = "$" + chr(96) + "{},*?[<>"
 
-# #100: the substitutions scan() took out of quotes: (source, text).
+# #465: the substitutions scan() took out of the line: (source, text).
 NESTED = 0x100000
 BODIES = []
 MARK = re.compile(r"\$([\U00100000-\U0010ffff])")
 OPENERS = SHELL_WORDS | {"time"}
 SUBST = re.compile(r"\$(?:\\\n)*\(")
+PROCESS = re.compile(r"[<>]\(")
 WORD = re.compile(r"(\w+|[!{])(?=[\s;&|()]|$)")
 COMMENT = re.compile(r"#[^\n]*")
 PIECE = re.compile(r"\\.?|\$\$|<<<|<<(-?)[ \t]*((?:\\.|'[^']*'|\"[^\"]*\"|[^\s;&|()<>\\'\"])+)|<<|.", re.S)
@@ -288,13 +291,18 @@ ANSI = re.compile(r"'(?:[^'\\]|\\.)*(?:'|\\?\Z)", re.S)
 TICKED = re.compile(r"((?:[^\\" + BT + r"]|\\.)*)(?:" + BT + r"|\\?\Z)", re.S)
 
 
+def mark(source, text):
+    BODIES.append((source, text))
+    return "$" + chr(NESTED + len(BODIES) - 1)
+
+
 def ticks(cmd, i, more=""):
     m = TICKED.match(cmd, i + 1)
     return scan(re.sub(r"\\([\\$" + more + BT + "])", r"\1", m.group(1)))[0], m.end()
 
 
 def quoted(cmd, i, end, dq=True):
-    # #100: the inside of "..." or ${...}; each substitution becomes a mark.
+    # #100: the inside of "...", ${...} or an unquoted heredoc (end is empty); each substitution becomes a mark.
     out = []
     while i < len(cmd):
         c, subst = cmd[i], SUBST.match(cmd, i)
@@ -305,10 +313,9 @@ def quoted(cmd, i, end, dq=True):
             i += 2
         elif subst or c == BT:
             text, j = scan(cmd, subst.end(), True) if subst else ticks(cmd, i, '"' if dq else "")
-            BODIES.append((cmd[i:j], text))
-            out.append("$" + chr(NESTED + len(BODIES) - 1))
+            out.append(mark(cmd[i:j], text))
             i = j
-        elif c == "{" and out[-1:] == ["$"] or c == '"' != end:
+        elif c == "{" and out[-1:] == ["$"] or c == '"' and end not in ('"', ""):
             text, i = quoted(cmd, i + 1, "}" if c == "{" else c, dq or c == '"')
             out.append(c + text)
         elif c == "'" and not dq:
@@ -327,7 +334,7 @@ def scan(cmd, i=0, closing=False):
     # #100: (text, index past the closing ")"); cases: open case statements; start, fresh: a command, a word may begin.
     out, docs, cases, start, fresh, last = [], [], 0, True, True, ""
     while i < len(cmd):
-        c, subst = cmd[i], SUBST.match(cmd, i)
+        c, subst = cmd[i], SUBST.match(cmd, i) or PROCESS.match(cmd, i)
         if cmd.startswith("\\\n", i):
             i += 2
             continue
@@ -347,14 +354,14 @@ def scan(cmd, i=0, closing=False):
             text, i = quoted(cmd, i + 1, "}" if c == "{" else c, c == '"')
             out.append(c + text)
             fresh = False
-        elif subst or c == "(":
-            text, i = scan(cmd, subst.end() if subst else i + 1, True)
-            out.append(("$(" if subst else "(") + text + ")")
-            start, fresh = start or not subst, not subst
-        elif c == BT:
-            text, i = ticks(cmd, i)
-            out.append(BT + text + BT)
-            fresh = False
+        elif subst or c == BT:
+            text, j = scan(cmd, subst.end(), True) if subst else ticks(cmd, i)
+            out.append(mark(cmd[i:j], text))
+            i, fresh = j, False
+        elif c == "(":
+            text, i = scan(cmd, i + 1, True)
+            out.append("(" + text + ")")
+            start, fresh = True, True
         elif c == ")":
             if closing and not cases:
                 return "".join(out), i + 1
@@ -363,29 +370,28 @@ def scan(cmd, i=0, closing=False):
         elif c == "\n":
             out.append(";")
             i += 1
-            for dash, word in docs:
-                end = re.compile("^" + ("\t*" if dash else "") + re.escape(word) + "$", re.M).search(cmd, i)
-                if end:
-                    out.append(scan(cmd[i:end.start()])[0] + ";")
-                    i = end.end() + 1
+            for dash, word, live in docs:
+                # allow-comment: dependency, bash ends a heredoc in $( ) at EOF), on one line with the parenthesis.
+                end = re.compile("^" + ("\t*" if dash else "") + re.escape(word) + (r"(?=\)|$)" if closing else "$"), re.M).search(cmd, i)
+                if end or live and not closing:
+                    body = cmd[i:end.start() if end else len(cmd)]
+                    out.append(scan(quoted(body, 0, "")[0] if live else body)[0] + ";")
+                    i = end.end() + (cmd[end.end():end.end() + 1] != ")") if end else len(cmd)
             docs, start, fresh = [], True, True
         else:
             m = ((ANSI if out[-1:] == ["$"] else SINGLE) if c == "'" else piece).match(cmd, i)
             part = m.group()
             if c == "<" and m.group(2):
-                docs.append((m.group(1), re.sub(r"\\(.)|['\"]", r"\1", m.group(2))))
+                docs.append((m.group(1), re.sub(r"\\(.)|['\"]", r"\1", m.group(2)), not re.search(r"['\"\\]", m.group(2))))
             out.append(re.sub(r"['\"\\]", "", part) if piece is COMMENT else part)
             i, start = m.end(), start or part in (";", "&", "|")
             fresh = part in (" ", "\t", ";", "&", "|", "<<", "<<<")
     return "".join(out), i
 
 
-def nested(text):
-    return [BODIES[ord(c) - NESTED] for c in text if ord(c) >= NESTED]
-
-
-def flat(text):
-    return "\n".join([unmask(text), *(flat(inner) for _, inner in nested(text))])
+def nested(text, first=0):
+    # #465: the bodies from the scan that began at mark number first; an older mark is checked where it was found.
+    return [BODIES[ord(c) - NESTED] for c in text if ord(c) >= NESTED + first]
 
 
 def mask_quoted(cmd):
@@ -408,9 +414,85 @@ def mask_quoted(cmd):
     return "".join(out)
 
 
+def plain(word):
+    return "".join(MASK[ord(c) - 0xE000] if 0xE000 <= ord(c) < 0xE000 + len(MASK) else c for c in word)
+
+
 def unmask(word):
-    word = "".join(MASK[ord(c) - 0xE000] if 0xE000 <= ord(c) < 0xE000 + len(MASK) else c for c in word)
-    return MARK.sub(lambda m: BODIES[ord(m.group(1)) - NESTED][0], word)
+    word = plain(word)
+    while MARK.search(word):
+        word = MARK.sub(lambda m: BODIES[ord(m.group(1)) - NESTED][0], word)
+    return word
+
+
+PUNCT = ";&|()"
+SPECIAL = re.compile(r"[\s;()'\"\\" + BT + r"]|(?<![<>])[|&](?![<>])")
+# allow-comment: dependency, the shell reads 2>&1, >&2, &>x and >|x as one redirect, not as separators.
+REDIRECTS = {"&>>": chr(0xE101), "&>": chr(0xE102), ">&": chr(0xE100), ">|": chr(0xE103)}
+REDIRECT = re.compile(r"(?<![\\&])(&>>|&>|>&|>\|)")
+
+
+def keep_redirects(text):
+    return REDIRECT.sub(lambda m: REDIRECTS[m.group(1)], text)
+
+
+def restore_redirects(word):
+    for op, c in REDIRECTS.items():
+        word = word.replace(c, op)
+    return word
+
+
+def segments(cmd):
+    # Yields each command with the operator that follows it. An operator with no
+    # command before it, such as an opening (, comes with an empty one. No comment
+    # syntax: a # must not hide the rest of the line from the guard.
+    lex = shlex.shlex(keep_redirects(cmd), posix=True, punctuation_chars=PUNCT)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    seg = []
+    for tok in lex:
+        if tok and all(c in PUNCT for c in tok):
+            yield seg, tok
+            seg = []
+        else:
+            seg.append(restore_redirects(tok))
+    if seg:
+        yield seg, ""
+
+
+def program(word):
+    # #465: the program a word names, also as $SHELL or as an argument in a substitution: $(which git).
+    text = unmask(word)
+    if SHELL_NAME.fullmatch(text) and len(text.split()) == 1:
+        return "sh"
+    if MARK.fullmatch(word):
+        try:
+            words = [os.path.basename(plain(w)) for seg, _ in segments(mask_quoted(nested(word)[0][1])) for w in seg[1:]]
+        except ValueError:
+            words = []
+        return next((w for w in words if w in STRINGS | {"git", "gh"}), "")
+    return os.path.basename(text)
+
+
+def strings(seg):
+    # #465: the words a shell in the command runs as commands, with the marks of the substitutions they hold.
+    if any(program(w) in STRINGS for w in seg):
+        yield from (w for w in map(plain, seg) if any(c in w for c in " \t\n;&|"))
+
+
+def flat(text, first=0):
+    try:
+        segs = [seg for seg, _ in segments(mask_quoted(text)) if seg]
+        lines = [MARK.sub("$_", plain(text))]
+    except ValueError:
+        segs, lines = [], [unmask(text)]
+    for seg in segs:
+        words = [unmask(MARK.sub(lambda m: "/dev/fd/63" if nested(m.group(1))[0][0][0] in "<>" else m.group(), w)) for w in seg]
+        lines.append(" ".join("'" + re.sub(r"\s", " ", w.replace("'", "")) + "'" if not w or SPECIAL.search(w) else w for w in words))
+        for line in strings(seg):
+            at = len(BODIES)
+            lines.append(flat(scan(line)[0], at))
+    return "\n".join(lines + [flat(inner, first) for _, inner in nested(text, first)])
 
 
 if __name__ == "__main__":

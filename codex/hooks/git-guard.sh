@@ -40,11 +40,11 @@ fi
 # fails, the checks read the whole text.
 case "$CMD" in *'<<'*) BODYLESS=$(CMD="$CMD" python3 -I "$(dirname "$0")/shell_text.py" --bodies) && CMD=$BODYLESS || RAW=1 ;; esac
 
-# #100: the text rules below read CMD flat (continuations joined, quoted substitutions as lines), git-guard.py reads LINE.
+# #465: the text rules below read CMD flat (continuations joined, each command, substitution and shell string as a line), git-guard.py reads LINE.
 LINE=$CMD
 NL='
 '
-case "$CMD" in *\\"$NL"*|*\"*'$('*|*\"*'`'*) CMD=$(CMD="$CMD" python3 -I "$(dirname "$0")/shell_text.py" --flat) || fail "command scan failed" ;; esac
+case "$CMD" in *[\\\"\'\`\(]*) CMD=$(CMD="$CMD" python3 -I "$(dirname "$0")/shell_text.py" --flat) || fail "command scan failed" ;; esac
 
 # 0b. Who runs the seal (D5, D11), on the text without heredoc bodies. The spec-tester's commit
 # counts in command position only: the line start or after ; & | (. Any other caller: a
@@ -95,7 +95,7 @@ has "${G}reset +--hard" && deny "Blocked: git reset --hard discards work. Use gi
 # line the parser cannot read, an argument the shell would expand ($VAR, $(...),
 # globs), arguments fed by xargs or find, a push after a command in the same line that
 # moves HEAD or changes refs or config, or a parser crash, asks.
-# #100: a substitution in double quotes and the string of env -S are commands too.
+# #465: each substitution and the string of env -S are commands too.
 # A release tag push and gh release create also carry the release-check verdict (D14),
 # $2: "; release-check: ..." or empty. A subagent is denied without running the check.
 AGENT_ID=$(printf '%s' "$IN" | jq -r '.agent_id // empty')
