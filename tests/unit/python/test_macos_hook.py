@@ -377,7 +377,7 @@ class PolicyTextTests(unittest.TestCase):
     }
 
     def test_the_exempt_policy_file_holds_only_the_pinned_texts(self):
-        docstring, *body = ast.parse((CODEX_ASSETS / 'hooks' / 'macos_policy.py').read_text()).body
+        docstring, *body = ast.parse((CODEX_ASSETS / 'hooks' / 'macos_policy.py').read_bytes()).body
         self.assertIsInstance(ast.literal_eval(docstring.value), str)
         self.assertEqual([type(node) for node in body], [ast.Assign] * 3)
         texts = {node.targets[0].id: ast.literal_eval(node.value) for node in body}
