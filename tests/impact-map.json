@@ -2241,6 +2241,7 @@
   ],
   "reference/release.md": [
    "tests/unit/node/payload.test.mjs",
+   "tests/unit/python/test_audit_text.py",
    "tests/unit/python/test_kit_contracts.py",
    "tests/unit/python/test_release_guard.py",
    "tests/unit/python/test_repo_docs.py",
