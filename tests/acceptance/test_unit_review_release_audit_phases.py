@@ -15,8 +15,8 @@ import json
 import os
 import unittest
 
-from audit_run_tools_support import (AuditCase, AuditRun, candidate, check_of, DATA_RULE, entry, hunter_result,
-                                     needs_validation, PROMOTION_FENCE, SECRET_RULE, snapshot, unit_out,
+from audit_run_tools_support import (AuditCase, AuditRun, candidate, check_of, COPY_RULE, DATA_RULE, entry,
+                                     hunter_result, needs_validation, PROMOTION_FENCE, snapshot, unit_out,
                                      verifier_result, write_skill)
 from release_security_audit_support import BASE_CONFIG, put
 
@@ -28,7 +28,7 @@ class SixPhaseBriefTests(AuditCase):
 
     def assert_rules(self, text: str, data: str | None) -> None:
         self.assertIn(DATA_RULE.replace("{{MARKER}}", MARKER), text)
-        self.assertIn(SECRET_RULE, text)
+        self.assertIn(COPY_RULE, text)
         self.assertNotIn("{{", text)
         lines = text.splitlines()
         self.assertIn(MARKER, lines)
@@ -72,7 +72,7 @@ class SixPhaseBriefTests(AuditCase):
         """O24: the promotion fence of `SKILL.md`; O25: a missing rule is `skill-changed`, nothing written."""
         run = self.sandbox_run()
         one, two = run.add(entry("app"), entry("auth"))
-        for part in (DATA_RULE, SECRET_RULE):
+        for part in (DATA_RULE, COPY_RULE):
             with self.subTest(missing=part[:12]):
                 name = "DATA_RULE" if part is DATA_RULE else "SECRET_RULE"
                 write_skill(run.repo.skill, drop=(f"prompt-parts.md:## {name}\n\n{part}\n\n",))
