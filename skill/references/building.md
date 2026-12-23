@@ -15,6 +15,10 @@ Source: pstack 0.15.51 principle skills (https://github.com/cursor/plugins/tree/
 7. **Separate before serializing shared state.** Apply when concurrent actors can write the same file, branch, key or state object. Give each actor its own target first. Use a lock only when one shared writer is a real invariant.
 8. **Explain the number.** Apply before you measure, and before you trust, report or act on a number you measured. Before the run, write down the result that would change a decision and the noise floor. Name what limits it and rule out that it measured something else. For a performance number, run [benchmark.md](benchmark.md).
 
+## Read a diff
+
+`git diff <range> -- . ':!tests/acceptance'`, the same pathspec for `git show` and `git log -p`; or names only: `--stat`, `--name-only`. A wall blocks a git command that prints `tests/acceptance`.
+
 ## Temp files
 
 A temp file goes under `$TMPDIR` with a unique name (`mktemp`), never at a fixed path.

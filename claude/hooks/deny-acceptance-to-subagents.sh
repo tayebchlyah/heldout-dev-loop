@@ -13,8 +13,8 @@
 # git-pin.sh picks: the project when the cwd is in another repo (a nested clone), for skill-wall too, which also gets
 # that folder as its .cwd. Fail closed: no CLI, a CLI error or a bad answer blocks the call;
 # in a bare layout with no worktree of main that holds the kit, the line is "Blocked: guard error: search check failed: no worktree of main holds the kit".
-# Written gaps: a path in a variable or a substitution but $PWD and $HOME, input redirection, git object
-# syntax (git show HEAD:path), a $( ) inside double quotes, paths xargs reads from stdin, a run through a
+# Written gaps: a path in a variable or a substitution but $PWD and $HOME, input redirection,
+# a git object named by its hash, a $( ) inside double quotes, paths xargs reads from stdin, a run through a
 # command word of the run exception list (git bisect run), an early review-save, a path into a walled
 # worktree from a cwd outside it, a branch edit of this script in a session started in the worktree
 # (seal-check reports kit-changed).

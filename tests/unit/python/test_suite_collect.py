@@ -10,7 +10,7 @@ from pathlib import Path
 from test_devloop import put
 from test_suite_run import scratch_repo
 
-from seal.search import suites  # noqa: E402
+from seal.folders import suites  # noqa: E402
 from seal.suite_collect import collects_suite  # noqa: E402
 
 UNREADABLE = ("env CI=1 pytest tests", "uv run -q pytest", "uv run --with pytest-cov pytest", "coverage run -m pytest",

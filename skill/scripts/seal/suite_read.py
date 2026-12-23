@@ -1,4 +1,4 @@
-"""The main-session read rule of `search-wall` (D3): a path field or a read command operand that reaches the held-out suite."""
+"""The read rule of `search-wall` (D3): a path field or a read command operand that reaches the held-out suite."""
 
 from __future__ import annotations
 
@@ -7,32 +7,36 @@ import os
 import posixpath
 import re
 
-from seal.search import (GREP_FLAGS, GREP_LONG, PATTERN_GIVEN, RG_FLAGS, RG_LONG, UNKNOWN_DIR, WILD, absolute, braces,
-                         inside, norm, parse_options, walk)
+from seal.folders import UNKNOWN_DIR, WILD, absolute, ancestor, braces, expand, inside, norm, places
+from seal.search import GREP_FLAGS, GREP_LONG, PATTERN_GIVEN, RG_FLAGS, RG_LONG, parse_options, seg_match, walk
+from seal.suite_collect import suite_files
 from seal.suite_run import LEVELS, carrier, command_strings, peeled
 
 NO_OPTIONS = frozenset()
 
 
-def real_case(path: str) -> str:
-    real = ""
-    for part in path.split("/")[1:]:
-        names = os.listdir(real or "/") if os.path.isdir(real or "/") else []
-        real += "/" + next((name for name in names if name.lower() == part.lower()), part)
-    return real
-
-
-def hit(word: str, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
-    word = re.sub(r"\$PWD(?![A-Za-z0-9_])|\$\{PWD\}", lambda _: folder, word)
-    word = re.sub(r"\$HOME(?![A-Za-z0-9_])|\$\{HOME\}", lambda _: home, word)
-    if re.search(r"[$`]", word):
+def deep_match(pattern: str, suite: str) -> bool:
+    parts = pattern.split("/")
+    cut = next(k for k, part in enumerate(parts) if WILD.search(part))
+    base, rest = norm("/".join(parts[:cut]) or "/"), [part.lower() for part in parts[cut:] if part not in ("", ".")]
+    if not (ancestor(base, suite) or inside(base, suite)):
         return False
-    folders = [real_case(top) for top, _ in tops] if folder == UNKNOWN_DIR else [folder]
-    for where in folders:
-        alts = braces(absolute(word, where, home))
+    paths = [suite, *suite_files(suite)] if ".." not in rest else [suite]
+    return ".." in rest or any(seg_match(rest, path[len(base.rstrip("/")) + 1:].split("/"), "none")
+                               for path in paths if inside(path, base.rstrip("/")))
+
+
+def hit(word: str, folder: str, home: str, tops: list[tuple[str, str]], shell: bool = True) -> bool:
+    for where in places(folder, tops):
+        text = expand(word, where, home)
+        if re.search(r"[$`]", text):
+            return False
+        alts = braces(absolute(text, where, home))
         if alts is None:
             return True
         for alt in alts:
+            if shell and "**" in alt and any(deep_match(alt, suite) for _, suite in tops):
+                return True
             if WILD.search(alt):
                 found = glob.glob(alt)
             else:
@@ -126,18 +130,18 @@ def text_hit(command: str, tops: list[tuple[str, str]]) -> bool:
     return any(suite.lower() in lowered or posixpath.relpath(suite, top).lower() in lowered for top, suite in tops)
 
 
-def read_at(command: str, folder: str, home: str, tops: list[tuple[str, str]], level: int) -> bool:
+def read_at(command: str, folder: str, home: str, tops: list[tuple[str, str]], level: int, text: bool) -> bool:
     if level > LEVELS:
-        return text_hit(command, tops)
+        return text and text_hit(command, tops)
     assigned: list[tuple[str, str]] = []
     try:
         commands = walk(command, folder, home, assigned)
     except ValueError:
-        return text_hit(command, tops)
+        return text and text_hit(command, tops)
     return (any(read_command(words, where, home, tops)
-                or (not carrier(words) and any(read_at(text, where, home, tops, level + 1) for text in strings_to_read(words)))
+                or (not carrier(words) and any(read_at(inner, where, home, tops, level + 1, text) for inner in strings_to_read(words)))
                 for words, where in commands)
-            or any(read_at(value, where, home, tops, level + 1) for value, where in assigned if command_strings([value])))
+            or any(read_at(value, where, home, tops, level + 1, text) for value, where in assigned if command_strings([value])))
 
 
 def dotted(word: str) -> list[str]:
@@ -157,11 +161,13 @@ def read_command(words: list[str], folder: str, home: str, tops: list[tuple[str,
     return any(hit(word, folder, home, tops) for word in found)
 
 
-def read_denied(tool: str, tool_input: dict, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
-    """True when the call reads a file or folder of a held-out suite: a path field, a read command operand, or one in a command string."""
+def read_denied(tool: str, tool_input: dict, folder: str, home: str, tops: list[tuple[str, str]], text: bool = True) -> bool:
+    """True when the call reads a file or folder of a held-out suite: a path field, a read command operand, or one in a command string.
+
+    `text` False: a command the scan cannot read is no hit, because the caller's hook already tests its text for the suite name."""
     if tool in ("Bash", "Monitor"):
         command = tool_input.get("command")
         if not isinstance(command, str):
             return False
-        return read_at(command, folder, home, tops, 0)
-    return any(hit(word, folder, home, tops) for word in tool_words(tool, tool_input, folder))
+        return read_at(command, folder, home, tops, 0, text)
+    return any(hit(word, folder, home, tops, shell=False) for word in tool_words(tool, tool_input, folder))

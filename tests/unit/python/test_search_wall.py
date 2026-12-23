@@ -70,7 +70,7 @@ class SearchWallTests(unittest.TestCase):
                 (grep(path="src"), ALLOW), (grep(path=".", glob="!" + HELD + "/**"), ALLOW),
                 (grep(path=".", glob="!**/acceptance/**"), ALLOW), (grep(path=".", glob="!/" + HELD + "/"), ALLOW),
                 (glob("src/**/*.py"), ALLOW), (glob("**/*.py", path="tests/unit"), ALLOW), (glob("*.md"), ALLOW),
-                (("Read", {"file_path": str(top / HELD / "test_x.py")}), ALLOW)]
+                (("Read", {"file_path": "src/app.py"}), ALLOW)]
         if not str(top).startswith("/private/"):
             rows.append((grep(path="/private" + str(top)), DENY))
         for (tool, tool_input), expected in rows:
@@ -194,16 +194,16 @@ class SearchWallTests(unittest.TestCase):
     def test_shell_tokens(self) -> None:
         w = lambda *texts: [("word", t) for t in texts]  # noqa: E731
         group = lambda *texts: [("op", "(")] + w(*texts) + [("op", ")")]  # noqa: E731
-        semi, pipe = [("op", ";")], [("op", "|")]
-        rows = {'ls "a $(cat x) b"': group("cat", "x") + semi + w("ls", "a $ b"),
-                'echo "`grep -r x .`"': group("grep", "-r", "x", ".") + semi + w("echo", "`"),
-                'x="$(echo ")")"': group("echo", ")") + semi + w("x=$"),
+        semi, graft, pipe = [("op", ";")], [("op", "$;")], [("op", "|")]
+        rows = {'ls "a $(cat x) b"': group("cat", "x") + graft + w("ls", "a $ b"),
+                'echo "`grep -r x .`"': group("grep", "-r", "x", ".") + graft + w("echo", "`"),
+                'x="$(echo ")")"': group("echo", ")") + graft + w("x=$"),
                 "echo '$(grep -r x .)'": w("echo", "$(grep -r x .)"),
-                "echo `echo \\`ls\\``": [("op", "(")] + group("ls") + semi + w("echo", "`") + [("op", ")")] + semi
+                "echo `echo \\`ls\\``": [("op", "(")] + group("ls") + graft + w("echo", "`") + [("op", ")")] + graft
                 + w("echo", "`"),
-                'grep -r "$(echo foo)" ../t': group("echo", "foo") + semi + w("grep", "-r", "$", "../t"),
-                "x=$(rg make)": group("rg", "make") + semi + w("x=$"),
-                "echo $(a) $(b)": group("a") + semi + group("b") + semi + w("echo", "$", "$"),
+                'grep -r "$(echo foo)" ../t': group("echo", "foo") + graft + w("grep", "-r", "$", "../t"),
+                "x=$(rg make)": group("rg", "make") + graft + w("x=$"),
+                "echo $(a) $(b)": group("a") + graft + group("b") + graft + w("echo", "$", "$"),
                 'true | cd src "$(x)"': w("true") + pipe + group("x") + pipe + w("cd", "src", "$"),
                 "x |& echo $(a) $(b)": w("x") + [("op", "|&")] + group("a") + [("op", "|&")] + group("b") + [("op", "|&")]
                 + w("echo", "$", "$"),
@@ -233,14 +233,15 @@ class SearchWallTests(unittest.TestCase):
                 self.assertEqual((verdict, time.perf_counter() - started < 5), (DENY, True))
 
     def test_repeated_walks_are_independent(self) -> None:
-        command = "cd sub; grep -r x . | cat"
-        first = walk(command, "/top", "/home")
+        top, sub = str(self.top), f"{self.top}/src"
+        command = "cd src; grep -r x . | cat"
+        first = walk(command, top, "/home")
         first[0][0].append("corrupt")
         first.clear()
-        self.assertEqual(walk(command, "/top", "/home"), [(["grep", "-r", "x", "."], "/top/sub"), (["cat"], "/top/sub")])
+        self.assertEqual(walk(command, top, "/home"), [(["grep", "-r", "x", "."], sub), (["cat"], sub)])
         for _ in range(2):
             with self.assertRaises(ValueError):
-                walk("echo 'open", "/top", "/home")
+                walk("echo 'open", top, "/home")
 
     def test_roles_and_suites(self) -> None:
         top, other = self.top, self.tmp / "other"
@@ -306,7 +307,9 @@ class SearchWallTests(unittest.TestCase):
                 'git grep foo -- "$PWD"', "find `pwd` -type f", 'cd src && grep -rn foo "${OLDPWD}"',
                 "rg --color never foo", "grep -r --binary-files text foo", "grep -rn --bogus x src",
                 "git grep --bogus x -- src", "rg --bogus x src",
-                "(cd src); grep -rn make .", "cd src; cd -; grep -rn make src", "cd src; popd; grep -rn make src",
+                "(cd src); grep -rn make .", "cd src; cd -; grep -rn make src", "cd src; popd; grep -rn make src", "cd missing; grep -rn make .", "cd missing || grep -rn make .", "cd test* && grep -rn make .",
+                "cd test* && grep -rn make", f"git grep -n make 'tests/*.py' src", "cd {missing,src}; grep -rn make .",
+                "true && cd src; grep -rn make .", "cat src/app.py && cd missing; rg make",
                 'cd "$OLDPWD" && grep -rn make src', 'pushd "$X"; rg make src', "cd src | true; grep -rn make .",
                 "x=$(cd src); grep -rn make .", "`cd src`; grep -rn make .",
                 f"find . -path ./TESTS/ACCEPTANCE -prune -o -print", f"git grep foo -- . ':!TESTS/ACCEPTANCE'",
@@ -321,7 +324,10 @@ class SearchWallTests(unittest.TestCase):
                  "(cd tests/unit && grep -rn make .)", "cd src && grep -rn make .", "cd src && (cd ..); grep -rn make .",
                  f"find . -path ./{held} -prune -o -print", f"find . -iname ACCEPTANCE -prune -o -print",
                  f"git grep foo -- . ':(icase,exclude)TESTS/ACCEPTANCE'", f"rg -g '*.py' -g '!{held}/**' make",
-                 "rg -g '!acceptance' make", "grep -rn make {src,README.md}", "rg make /nonexistent"]
+                 "rg -g '!acceptance' make", "grep -rn make {src,README.md}", "rg make /nonexistent", "cd src; grep -rn make .", "cd missing && grep -rn make .", "cd src || exit 1; grep -rn make .",
+                 "cd missing || exit 1; grep -rn make .", "cd s* && grep -rn make .", "git grep -n make 'src/*.py'",
+                 "cd missing && echo \"$(date)\" && grep -rn make .", "cd $PWD/src && grep -rn make .",
+                 f"git grep make -- . ':!{held}/**'"]
         for command, expected in [(c, DENY) for c in deny] + [(c, ALLOW) for c in allow]:
             with self.subTest(command=command):
                 self.assertEqual(decide(payload(self.top, "Bash", {"command": command}), {"HOME": str(self.top.parent)}),

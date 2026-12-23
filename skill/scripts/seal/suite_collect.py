@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+from collections.abc import Iterator
 from fnmatch import fnmatchcase
 
-from seal.search import ASSIGNMENT, SUITE_NAMES, UNKNOWN_DIR, absolute, ancestor, inside, norm, walk, worst
+from seal.folders import UNKNOWN_DIR, absolute, ancestor, expand, inside, norm, real_case
+from seal.search import ASSIGNMENT, SUITE_NAMES, walk, worst
 from seal.suite_run import LEVELS, READERS, carrier, command_strings, peeled
 
 RUNNER_SHORT = {"pytest": "kmpcoWrn", "unittest": "kspt", "vitest": "tcr", "jest": "tcw"}
@@ -85,33 +87,16 @@ def runner_operands(name: str, args: list[str]) -> tuple[list[str], list[tuple[s
     return paths, options
 
 
-def expanded(word: str, folder: str, home: str) -> str:
-    word = re.sub(r"\$PWD(?!\w)|\$\{PWD\}", lambda _: folder, word)
-    return re.sub(r"\$HOME(?!\w)|\$\{HOME\}", lambda _: home, word)
-
-
 def reaches(word: str, folder: str, home: str, suite: str) -> bool:
-    text = expanded(word, folder, home)
+    text = expand(word, folder, home)
     if re.search(r"[$`]", text):
         return True
     where = norm(absolute(text, folder, home))
     return inside(where, suite) or ancestor(where, suite)
 
 
-def on_disk(path: str) -> str:
-    made = "/"
-    for part in path.split("/")[1:]:
-        if not os.path.exists(os.path.join(made, part)):
-            try:
-                part = next((name for name in os.listdir(made) if name.lower() == part), part)
-            except OSError:
-                pass
-        made = os.path.join(made, part)
-    return made
-
-
 def suite_files(suite: str) -> list[str]:
-    root = on_disk(suite)
+    root = real_case(suite)
     return [f"{suite}/{os.path.relpath(os.path.join(folder, name), root)}".lower()
             for folder, _, names in os.walk(root) for name in names]
 
@@ -129,7 +114,7 @@ def project_root(folder: str, tops: list[tuple[str, str]]) -> str:
 def operand_matches(name: str, operand: str, folder: str, home: str, suite: str, files: list[str]) -> bool:
     if reaches(operand, folder, home, suite):
         return True
-    text = re.sub(r"^(\./)+|:\d+$", "", expanded(operand, folder, home))
+    text = re.sub(r"^(\./)+|:\d+$", "", expand(operand, folder, home))
     if any(text.lower() in path for path in files):
         return True
     if name != "jest":
@@ -146,7 +131,7 @@ def skips_suite(name: str, option: str, value: str, folder: str, home: str, suit
         return False
     if name == "jest":
         return value.replace("<rootDir>", "").strip("/").lower() in (*SUITE_NAMES, suite.strip("/"))
-    value = expanded(value, folder, home)
+    value = expand(value, folder, home)
     if option == "--ignore-glob":
         pattern = norm(absolute(value, folder, home))
         files = suite_files(suite)
@@ -187,7 +172,7 @@ def go_collects(args: list[str], command: str, folder: str, home: str, suite: st
     for word in operands or ["."]:
         if word in ("all", "..."):
             return True
-        text = expanded(word, folder, home)
+        text = expand(word, folder, home)
         if re.search(r"[$`]", text):
             literal = re.split(r"[$`]", text)[0].rpartition("/")[0]
             if literal and not reaches(literal, folder, home, suite):
@@ -205,7 +190,7 @@ def go_collects(args: list[str], command: str, folder: str, home: str, suite: st
 
 
 def runner_root(word: str, folder: str, home: str, modules: bool) -> str:
-    word = expanded(word.split("::")[0], folder, home)
+    word = expand(word.split("::")[0], folder, home)
     if re.search(r"[$`]", word):
         return re.split(r"[$`]", word)[0].rpartition("/")[0] or "."
     if "/" in word or os.path.lexists(absolute(word, folder, home)):
@@ -227,7 +212,7 @@ def runner_collects(words: list[str], i: int, command: str, folder: str, home: s
     if NO_TESTS & set(args):
         return False
     for top, suite in tops:
-        where = top if folder == UNKNOWN_DIR else folder
+        where = real_case(top) if folder == UNKNOWN_DIR else folder
         if name == "go":
             found = go_collects(args, command, where, home, suite)
         elif name in ROOTS:
@@ -239,17 +224,21 @@ def runner_collects(words: list[str], i: int, command: str, folder: str, home: s
     return False
 
 
-def text_collects(command: str, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+def text_commands(command: str) -> Iterator[list[str]]:
+    """The words of each part of a command the scan cannot read, from its first word that is no assignment or shell word."""
     text = HEREDOC_MESSAGE.sub("$", command)
-    for part in re.split(r"[\n;|&()]+", re.sub(r"\d*[<>]+&?[ \t]*\S*", " ", text)):
+    for part in re.split(r"[\n;|&()]+", re.sub(r"\d*[<>]+&?[ \t]*[^\s;|&()]*", " ", text)):
         words = part.split()
         k = next((k for k, word in enumerate(words) if not (ASSIGNMENT.match(word) or word in SHELL_WORDS)), None)
-        if k is None:
+        if k is not None:
+            yield [words[k], *(word.strip("'\"") for word in words[k + 1:])]
+
+
+def text_collects(command: str, folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+    for words in text_commands(command):
+        first = posixpath.basename(words[0])
+        if not (first in LAUNCHERS or first.startswith("python") or runner_name(words, 0)):
             continue
-        first = posixpath.basename(words[k])
-        if not (first in LAUNCHERS or first.startswith("python") or runner_name(words, k)):
-            continue
-        words = words[:k + 1] + [word.strip("'\"") for word in words[k + 1:]]
         i = runner_at(words)
         if i is not None and runner_collects(words, i, command, folder, home, tops):
             return True

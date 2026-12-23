@@ -1,23 +1,32 @@
-"""`devloop.py search-wall`: the one decider of the held-out suite run, read and search rules for a hook call (#421)."""
+"""`devloop.py search-wall`: the one decider of the held-out suite run, read, git content, collect and search rules for a hook call (#421)."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import posixpath
+import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from autonomy import checked_out_branch, is_feature_worktree
 from devloop import emit, git
-from seal.search import SEARCH_BLOCK_MESSAGE, search_denied, suites
+from seal.folders import UNKNOWN_DIR, WILD, absolute, braces, checkouts, common_dir, expand, suites
+from seal.search import SEARCH_BLOCK_MESSAGE, search_denied, walk
 from seal.suite_collect import collects_suite
-from seal.suite_read import read_denied
-from seal.suite_run import mapped_argvs, suite_run
+from seal.suite_git import prints_suite
+from seal.suite_read import read_denied, tool_words
+from seal.suite_run import LEVELS, command_strings, mapped_argvs, suite_run
 
 READ_BLOCK = ("Blocked: held-out suite. In a feature worktree the main session reads tests/acceptance only after the first "
               "Stage 6 review table (review-save). Build from the spec, not the tests.")
+SUBAGENT_READ_BLOCK = ("Blocked: held-out suite. Subagents cannot read tests/acceptance. Name the source or unit test files you "
+                       "need (cat src/<file>, tests/unit/<file>).")
+GIT_BLOCK = ("Blocked: this git command prints the held-out suite tests/acceptance. Leave the suite out "
+             "(git diff <range> -- . ':!tests/acceptance', the same pathspec for git show and git log -p), "
+             "or print names only (--stat, --name-only).")
 MAIN_RUN_BLOCK = ("Blocked: held-out suite run. In a feature worktree the main session runs the suite only after the first "
                   "Stage 6 review table (review-save).")
 SUBAGENT_RUN_BLOCK = ("Blocked: held-out suite run. Only the controller runs the acceptance suite, at Stage 6. "
@@ -50,6 +59,29 @@ def opened(cwd: Path) -> bool:
         return False
 
 
+def command_paths(command: str, folder: str, home: str, level: int = 0) -> Iterator[str]:
+    assigned: list[tuple[str, str]] = []
+    try:
+        commands = walk(command, folder, home, assigned) if level <= LEVELS else None
+    except ValueError:
+        commands = None
+    if commands is None:
+        commands = [([word for word in re.split(r"[\s;|&()<>'\"`]+", command) if "/" in word], folder)]
+    for words, where in commands:
+        if where != UNKNOWN_DIR:
+            yield where
+        for word in words:
+            word = expand(word.split("=", 1)[1] if "=" in word else word, where, home)
+            for path in braces(absolute(word, where, home)) or []:
+                if path.startswith("/") and not re.search(r"[$`]", path):
+                    yield posixpath.dirname(WILD.split(path)[0]) if WILD.search(path) else path
+        for text in command_strings(words):
+            yield from command_paths(text, where, home, level + 1)
+    for value, where in assigned:
+        if command_strings([value]):
+            yield from command_paths(value, where, home, level + 1)
+
+
 def decide(hook: object, env: Mapping[str, str]) -> dict:
     if not isinstance(hook, dict):
         return block(NOT_OBJECT)
@@ -63,17 +95,28 @@ def decide(hook: object, env: Mapping[str, str]) -> dict:
         return ALLOW
     if not agent_id and not (isinstance(cwd, str) and cwd and walled(Path(cwd)) and not opened(Path(cwd))):
         return ALLOW
-    tops, home, folder = suites(dirs), env.get("HOME", "/"), dirs[0]
+    home, folder = env.get("HOME", "/"), dirs[0]
     command = tool_input.get("command") if tool in ("Bash", "Monitor") else None
-    top = git(Path(folder), "rev-parse", "--show-toplevel")
-    if isinstance(command, str) and suite_run(command, folder, home, top, mapped_argvs(Path(top)) if top else []):
-        return block(SUBAGENT_RUN_BLOCK if agent_id else MAIN_RUN_BLOCK)
+    named = (command_paths(command, folder, home) if isinstance(command, str)
+             else (absolute(word, folder, home) for word in tool_words(tool, tool_input, folder)))
+    paths = [*dirs, *named]
+    tops, checked_out = suites(paths), checkouts(paths)
+    if isinstance(command, str):
+        repos = {common_dir(top): top for top in reversed(checked_out)}
+        argvs = [argv for top in repos.values() for argv in mapped_argvs(Path(top))]
+        if suite_run(command, folder, home, checked_out, argvs):
+            return block(SUBAGENT_RUN_BLOCK if agent_id else MAIN_RUN_BLOCK)
     if not agent_id and tops and read_denied(tool, tool_input, folder, home, tops):
         return block(READ_BLOCK)
-    if isinstance(command, str) and tops and collects_suite(command, folder, home, tops):
-        return block(COLLECT_BLOCK)
+    if isinstance(command, str) and tops:
+        if (not agent_id or hook.get("agent_type") == "implementer") and prints_suite(command, folder, home, tops):
+            return block(GIT_BLOCK)
+        if collects_suite(command, folder, home, tops):
+            return block(COLLECT_BLOCK)
     if tool != "Read" and tops and search_denied(tool, tool_input, folder, home, tops):
         return block(SEARCH_BLOCK_MESSAGE)
+    if agent_id and tops and read_denied(tool, tool_input, folder, home, tops, text=False):
+        return block(SUBAGENT_READ_BLOCK)
     return ALLOW
 
 
