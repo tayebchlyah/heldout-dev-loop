@@ -35,8 +35,10 @@ class AuditTextTests(unittest.TestCase):
         unit = text.split("\n## Unit review\n")[1].split("\n## Six-phase audit")[0]
         at = [unit.index(name) for name in UNIT_ORDER]
         self.assertEqual(at, sorted(at))
-        for phrase in ["exit 5", "Exit 10", "normal terminal", "The variant search did not run:", "Never edit"]:
+        for phrase in ["exit 5", "Exit 10", "normal terminal", "The variant search did not run:", "Never edit",
+                       "go straight to U9"]:
             self.assertIn(phrase, unit, phrase)
+        self.assertIn("scripts/notes_path.py", text.split("\n## Unit review\n")[0])
         self.assertLess(text.index("--mode unit"), text.index("release-record"))
 
     def test_six_phase_steps_stay_under_their_mode(self) -> None:
@@ -46,6 +48,7 @@ class AuditTextTests(unittest.TestCase):
             self.assertNotIn(f"\n{n}. ", before)
             self.assertIn(f"\n{n}. ", phases)
         self.assertIn("--mode phases", phases.split("\n1. ")[1].split("\n2. ")[0])
+        self.assertIn("`/release-audit --mode phases`", phases.split("\n5. ")[1].split("\n6. ")[0])
 
     def test_release_steps_name_the_kit_source_run(self) -> None:
         text = (ROOT / "reference" / "release.md").read_text()
