@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import CHECKER, ROOT, check_setup, checker_env, write
+from support import CHECKER, PACKAGE_ROOT, ROOT, check_setup, checker_env, write
 
 from seal.skills import NAMES_ERROR  # noqa: E402
 import security_skill  # noqa: E402
@@ -223,7 +223,7 @@ class BoardVaultCheckTests(unittest.TestCase):
 
 
 class SecurityAuditCheckTests(unittest.TestCase):
-    COMMIT = "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
+    COMMIT = "ff8913ca900023b4b50b7d0db54fb9c321d7d29f"
     INSTALL = (f"npx skills add https://github.com/cloudflare/security-audit-skill/tree/{COMMIT} "
                "--skill security-audit --global --agent claude-code codex")
 
@@ -238,6 +238,13 @@ class SecurityAuditCheckTests(unittest.TestCase):
     def test_security_skill_names_stay_on_check_setup(self) -> None:
         self.assertIs(check_setup.security_audit_groups, security_skill.security_audit_groups)
         self.assertIs(check_setup.tree_id, security_skill.tree_id)
+
+    def test_pin_is_one_commit_and_tree(self) -> None:
+        source = next(s for s in json.loads((PACKAGE_ROOT / "upstream.json").read_text())["sources"] if s["name"] == "security-audit")
+        self.assertEqual((source["pin"], source["version"], source["tree"]),
+                         (security_skill.SECURITY_AUDIT_COMMIT, security_skill.SECURITY_AUDIT_COMMIT, security_skill.SECURITY_AUDIT_TREE))
+        self.assertEqual(security_skill.SECURITY_AUDIT_TREE, "bf3bd9717224b862e74f370be9d34b163c6e3d67")
+        self.assertNotIn("ignored", source)
 
     def test_missing_skill_names_the_commit(self) -> None:
         heading = f"Install the Cloudflare security-audit skill at {self.COMMIT}: {self.INSTALL}"
