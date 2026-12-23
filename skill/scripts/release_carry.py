@@ -1,4 +1,4 @@
-"""The `accept` carry of `release-record`: a `needs_validation` finding found again with unchanged trace files.
+"""The ruling carry of `release-record`: a finding found again with unchanged trace files.
 
 Used by `release.py` (`release-record`).
 """
@@ -10,19 +10,21 @@ from pathlib import Path
 import release
 
 
-def carry(repo: Path, text: str, fingerprint: str, trace: object, new_sha: str, today: str) -> tuple[str, dict, str | None] | None:
-    """The carry of one `needs_validation` record against the project note `text`.
+def carry(repo: Path, text: str, fingerprint: str, trace: object, new_sha: str, today: str,
+          words: tuple[str, ...] = ("accept",)) -> tuple[str, dict, str | None] | None:
+    """The carry of a ruling onto one record found again, against the project note `text`.
 
-    None: the last `## Deferred` item of `fingerprint` has no last ruling `accept`, or there is none.
+    None: the last `## Deferred` item of `fingerprint` has no last ruling in `words`, or there is none.
     `("carried", {fingerprint, from, ruling}, <ruling sub-bullet>)`: every trace file is the same at the record commit of
-    the baseline item's run and at `new_sha`. The baseline is the nearest item at or before the last one whose last
-    ruling is an `accept` that is not itself a carry, so a chain of carries keeps the commit of the human ruling. Else `("reopened", {fingerprint, why, files}, None)`, `why` `no-commit`,
-    `bad-trace` or `changed`.
+    the baseline item's run and at `new_sha`; the sub-bullet repeats the baseline ruling word. The baseline is the nearest
+    item at or before the last one whose last ruling is in `words` and is not itself a carry, so a chain of carries keeps
+    the commit of the human ruling. Else `("reopened", {fingerprint, why, files}, None)`, `why` `no-commit`, `bad-trace`
+    or `changed`.
     """
     prior = [i for i in release.deferred_items(text)[0] if i["fingerprint"] == fingerprint]
-    if not prior or prior[-1]["ruling"] is None or prior[-1]["ruling"]["word"] != "accept":
+    if not prior or prior[-1]["ruling"] is None or prior[-1]["ruling"]["word"] not in words:
         return None
-    item = next((i for i in reversed(prior) if i["ruling"] and i["ruling"]["word"] == "accept" and not i["ruling"]["carried"]), None)
+    item = next((i for i in reversed(prior) if i["ruling"] and i["ruling"]["word"] in words and not i["ruling"]["carried"]), None)
 
     def reopened(why: str, files: list[str] | None = None) -> tuple[str, dict, None]:
         return "reopened", {"fingerprint": fingerprint, "why": why, "files": sorted(files or [])}, None
@@ -43,7 +45,7 @@ def carry(repo: Path, text: str, fingerprint: str, trace: object, new_sha: str, 
         return reopened("changed", changed)
     ruling = item["ruling"]["date"]
     return "carried", {"fingerprint": fingerprint, "from": item["source"], "ruling": ruling}, (
-        f"  - Ruling {today}: accept carried from the {ruling} ruling ({item['source']}): "
+        f"  - Ruling {today}: {item['ruling']['word']} carried from the {ruling} ruling ({item['source']}): "
         f"fingerprint and trace files unchanged since {old[:7]}."
     )
 
