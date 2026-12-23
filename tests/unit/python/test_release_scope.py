@@ -134,6 +134,31 @@ class ReleaseScopeTests(UnitCase):
         scripts = ["bin/run.command", "bin/x.ksh", "docs/install.sh", "guide/tool.txt", "src/install.md"]
         self.assertEqual(self.coverage({"not code": scripts}, absent=tuple(scripts)), (scripts, []))
 
+    def agent_text(self) -> list[str]:
+        entries = self.entries()
+        return sorted(release_scope.agent_text(entries, release_scope.outside(self.repo, "HEAD", entries)))
+
+    def test_agent_text_rows(self) -> None:
+        agent = {"kit/SKILL.md": "a", "kit/references/a.md": "a", "kit/docs/b.rst": "a", "kit/README.md": "a",
+                 "kit/x/prompt.TXT": "a", "claude/agents/one.md": "a", "Agents/two.adoc": "a", ".codex/notes.md": "a",
+                 "kit/docs/large.md": "x" * 40000}
+        other = {"docs/usage.md": "a", "guide/a.md": "a", "agents.md": "a", "kit/logo.svg": "a", "kit/tests/c.md": "a",
+                 "tests/fixture/SKILL.md": "a", "tests/fixture/references/d.md": "a", "claude/agents/tool.toml": "a"}
+        self.commit({**agent, **other})
+        self.assertEqual(self.agent_text(), sorted(agent))
+        self.assertEqual([p for p in self.planned()[0] if "/" in p], ["kit/docs/large.md"])
+        for reason in ("doc", "not code", "lockfile"):
+            with self.subTest(reason):
+                self.assertEqual(self.coverage({reason: list(agent)}, absent=tuple(agent)), (sorted(agent), []))
+        self.assertEqual(self.coverage(absent=tuple(agent), overflow=True), (sorted(agent), []))
+        self.commit({"dev-loop.json": json.dumps({"audit_exempt": ["kit/*"]})})
+        self.assertEqual(self.coverage(absent=tuple(agent))[0],
+                         [".codex/notes.md", "Agents/two.adoc", "claude/agents/one.md"])
+
+    def test_agent_text_of_a_skill_at_the_repo_root(self) -> None:
+        self.commit({"skill.md": "a", "references/a.md": "a"})
+        self.assertEqual(self.agent_text(), ["README.md", "references/a.md", "skill.md"])
+
     def test_more_doc_files_than_upstream_lists(self) -> None:
         names = [f"guide/{n}.md" for n in range(60)]
         self.commit(dict.fromkeys(names, "a"))

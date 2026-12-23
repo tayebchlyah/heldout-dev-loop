@@ -22,6 +22,7 @@ Reviewers only read: no target code runs, no sandbox needed. You drive the scrip
     - `not code`: git mode `100644` and no `#!` at its start.
     - `doc`: as `not code`, outside the harness folders, and with a name, in any case, that ends in `.md`, `.rst`, `.txt`, `.adoc`, `.png`, `.jpg`, `.jpeg`, `.gif` or `.svg`, or is `LICENSE`, `LICENCE`, `NOTICE`, `COPYING`, `AUTHORS`, `CONTRIBUTORS`, `CHANGELOG`, `CHANGES`, `HISTORY` or `NEWS`, alone or followed by `-` or `_` and no `.`.
     - Another reason: none. Report each `count` above 50.
+    - A path of `W/agent-text.json` (text an agent loads as instructions): none of these three reasons.
     - A `doc`, `not code` or `lockfile` count above 50: also check, by the `doc` rule, each tracked file that is in no `files` list of `skipped`, not in `files` of that `plan.json` and under no `!` path of its `scope`.
   - Report each file U9 will refuse. None: go on. Else wait, the user decides: an `audit_exempt` pull request first (stop; after its merge, U1 plans again at the new commit), or go on.
 - U4. Reviewers. They can run for hours: start each run in the background with the longest limit the tool allows (Claude Code: `timeout` 7200000, its default is 10 minutes) and wait for its end. A run that the limit stopped is no failure, but its reviewers are detached: they can still run, and their replies are lost. Do the leftover check, then run the same line again.

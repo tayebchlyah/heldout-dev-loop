@@ -8,6 +8,7 @@ import json
 import os
 import shlex
 import stat
+import subprocess
 import sys
 import unittest
 import unittest.mock
@@ -78,6 +79,36 @@ class UnitPlanTest(UnitCase):
         self.assertNotIn("--threat-model", out["planner"])
         self.assertEqual(stat.S_IMODE(work.stat().st_mode), 0o700)
         self.assertFalse((work / "context").exists())
+
+    def test_agent_text_reaches_the_planner(self) -> None:
+        names = ["claude/agents/\u00e9 'x\u2028.md", "kit/SKILL.md", "kit/references/a.md"]
+        self.commit(dict.fromkeys([*names, "docs/usage.md"], "a\n"))
+        packet = self.skill / "diff-review" / "build-packet.cjs"
+        packet.parent.mkdir()
+        packet.write_text("module.exports = { ALWAYS_REVIEW: /SKILL/, classify: () => ({ role: 'low' }) };")
+        (self.skill / "unit-review" / "plan-units.cjs").write_text(
+            "const { ALWAYS_REVIEW, classify } = require('../diff-review/build-packet.cjs');\n"
+            "console.log(JSON.stringify(JSON.parse(process.env.NAMES).map((path) =>"
+            " [path, classify({ path }).role, ALWAYS_REVIEW.test(path)])));")
+        link = self.root / "linked skill"
+        link.symlink_to(self.skill)
+
+        def run(planner: str) -> subprocess.CompletedProcess:
+            return subprocess.run(shlex.split(planner), capture_output=True, text=True,
+                                  env={**os.environ, "NAMES": json.dumps([*names, "docs/usage.md", "SKILL"])})
+
+        for skill in (self.skill, link):
+            with self.subTest(skill=skill.name):
+                out, code = self.plan({"DEVLOOP_TEST_SECURITY_AUDIT_DIR": str(skill)})
+                self.assertEqual(code, 0, out)
+                done = run(out["planner"])
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(json.loads(done.stdout), [*([name, "review", True] for name in names),
+                                                           ["docs/usage.md", "low", False], ["SKILL", "low", True]])
+        packet.write_text("module.exports = { classify: () => ({}) };")
+        done = run(out["planner"])
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("another file classifier", done.stderr)
 
     def test_baseline_rows(self) -> None:
         first = self.run_folder(1, "complete", "unit")

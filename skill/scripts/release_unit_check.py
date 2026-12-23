@@ -122,7 +122,7 @@ def read_final(doc: dict) -> dict:
     second_check = need(steps.get("second_check", False), bool, name, "steps.second_check")
     passes = texts(steps.get("passes", []), name, "steps.passes")
     nothing = texts(steps.get("nothing_to_do", []), name, "steps.nothing_to_do")
-    hardening = sum(len(need(doc.get(k, []), list, name, k)) for k in ("primitives", "open"))
+    primitives, facts = (len(need(doc.get(k, []), list, name, k)) for k in ("primitives", "open"))
     records = [item for k in ("primitives", "refuted") for item in need(doc.get(k, []), list, name, k)
                if isinstance(item, dict)]
     ids = {item["id"] for item in records if isinstance(item.get("id"), str)}
@@ -164,10 +164,12 @@ def read_final(doc: dict) -> dict:
         absent.append("The second check did not run.")
     if "round1" not in passes and not any(entry.startswith("cross-unit pass (") for entry in nothing):
         absent.append("The cross-unit pass did not run.")
+    if primitives >= 2 and "chains" not in passes and not any(entry.startswith("chain step (") for entry in nothing):
+        absent.append("The chain step did not run.")
     gaps += [gap for gap in absent if gap not in gaps]
     if unchecked:
         gaps.append(f"Findings without a check verdict of confirmed or unclear: {', '.join(unchecked)}.")
-    return {"findings": findings, "ids": ids, "kept": kept, "hardening": hardening, "gaps": gaps,
+    return {"findings": findings, "ids": ids, "kept": kept, "hardening": primitives + facts, "gaps": gaps,
             "allowed_gaps": [gap for gap in upstream if gap.startswith(VARIANT_GAP)]}
 
 
