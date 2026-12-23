@@ -355,9 +355,9 @@ def kit_reference(repo: Path, commit: str) -> dict[str, tuple[str, str]] | None:
 def kit_matches(repo: Path, commit: str, among: set[str], ref: dict[str, tuple[str, str]]) -> set[str]:
     """The paths of `among` under `KIT_ROOTS` whose tree entry at `commit` (MANIFEST entry and git mode) equals
     `ref`, plus `MANIFEST` when it is in `among` and its `files` at `commit` equal the entries of `ref`."""
-    tree = run_git(repo, "ls-tree", "-r", "-z", "--full-tree", commit)
+    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "-z", "--full-tree", commit], capture_output=True)
     entries = {}
-    for line in tree.stdout.split("\0") if tree.returncode == 0 else []:
+    for line in os.fsdecode(tree.stdout).split("\0") if tree.returncode == 0 else []:
         meta, _, path = line.partition("\t")
         if path:
             mode, _, blob = meta.split(" ")
