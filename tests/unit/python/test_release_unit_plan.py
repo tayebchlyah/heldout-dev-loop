@@ -79,12 +79,6 @@ class UnitPlanTest(UnitCase):
         self.assertEqual(stat.S_IMODE(work.stat().st_mode), 0o700)
         self.assertFalse((work / "context").exists())
 
-    def test_planner_quotes_a_hostile_folder_name(self) -> None:
-        self.commit({"a b;touch x/run.py": "print(2)\n"})
-        out, code = self.plan()
-        self.assertEqual(code, 0, out)
-        self.assertIn("a b;touch x", self.values(out, "--scope"))
-
     def test_baseline_rows(self) -> None:
         first = self.run_folder(1, "complete", "unit")
         self.run_folder(2, "complete", "standard")

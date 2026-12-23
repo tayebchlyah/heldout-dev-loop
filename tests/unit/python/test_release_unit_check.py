@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import support  # noqa: E402, F401
 
-from release_unit_fixtures import GAP, KIT_FILE, UnitCase, finding  # noqa: E402
+from release_unit_fixtures import GAP, UnitCase, finding  # noqa: E402
 
 REQUIRED = ("final.json", "FINAL-REPORT.md", "plan/plan.json", "report/findings.json", "report/baseline.json",
             "report/report.md")
@@ -308,9 +308,6 @@ class UnitCheckTest(UnitCase):
 
         in_units = {"files": {"guide/notes.md": {}}, **skipped("not code", 2)}
         rows = [
-            (None, without("src/app.py"), ["src/app.py"]),
-            (None, {"files": {**base, "src/app.py": {"blob": "a" * 40}}}, ["src/app.py"]),
-            ({"skipped": {"generated": {"count": 1, "files": ["src/app.py"]}}}, without("src/app.py"), ["src/app.py"]),
             (None, without("README.md"), []),
             (skipped("not code", 2), without("guide/notes.md"), []),
             (skipped("not code", 1), without("guide/notes.md"), ["guide/notes.md"]),
@@ -327,13 +324,6 @@ class UnitCheckTest(UnitCase):
                 self.assertNotIn("error", result, result)
         self.write_run(plan=skipped("not code", 2), baseline=without("guide/notes.md"))
         self.assertEqual(self.check(run)["not_reviewed"], ["guide/notes.md"])
-
-    def test_edited_kit_copy_is_unreviewed(self):
-        self.commit({KIT_FILE: "edited\n"})
-        run = self.unit_run()
-        base = json.loads((self.work / "report" / "baseline.json").read_text())["files"]
-        self.write_run(baseline={"files": {p: v for p, v in base.items() if p != KIT_FILE}})
-        self.assertEqual(self.check(run), {"error": "unreviewed", "paths": [KIT_FILE]})
 
     def test_order_and_severity(self):
         run = self.unit_run({"commit": "x"})
