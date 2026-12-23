@@ -94,11 +94,13 @@ def folders(path: str) -> list[str]:
 
 
 def recorded(scope: list[str], exclude: list[str]) -> set[str]:
+    """The `scope` entries of the upstream `plan/plan.json` for a `planned` result: an exclusion is `!<path>`."""
     return set(scope) | {"!" + e for e in exclude}
 
 
 def coverage(top: Path, commit: str, entries: dict, reviewed: dict[str, str], skipped: dict[str, list[str]],
              in_units: set[str], overflow: bool) -> tuple[list[str], list[str]]:
+    """`(unreviewed, not_reviewed)` of the paths of `commit` in scope, both sorted, as the module header defines."""
     patterns = (merge_check.read_config(top, commit) or {}).get("audit_exempt", [])
     if not security_skill.audit_exempt_ok(patterns):
         patterns = []
