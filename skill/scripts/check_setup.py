@@ -28,7 +28,7 @@ import second_review  # noqa: E402
 import source_dirs  # noqa: E402
 import stacks  # noqa: E402
 from mutation import setup as mutation_setup  # noqa: E402
-from security_skill import security_audit_groups, tree_id  # noqa: E402,F401
+from security_skill import AUDIT_EXEMPT_ERROR, audit_exempt_ok, security_audit_groups, tree_id  # noqa: E402,F401
 from seal.skills import NAMES_ERROR, names_ok, setup_lines  # noqa: E402
 from size import EXEMPT_ERROR, exempt_ok  # noqa: E402
 from verify import check as check_verify, gh_line  # noqa: E402
@@ -283,6 +283,8 @@ def check_project_config(repo: Path) -> list[str]:
         failures.append("merge_human_paths in dev-loop.json must be a list of non-empty strings")
     if "file_size_exempt" in config and not exempt_ok(config["file_size_exempt"]):
         failures.append(EXEMPT_ERROR)
+    if "audit_exempt" in config and not audit_exempt_ok(config["audit_exempt"]):
+        failures.append(AUDIT_EXEMPT_ERROR)
     if "walled_skills" in config and not names_ok(config["walled_skills"]):
         failures.append(NAMES_ERROR)
     if "security_audit" in config and audit_images(config) is None:

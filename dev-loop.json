@@ -26,6 +26,9 @@
     "tests/unit/python/fixtures/git-guard-asks.json",
     "tests/impact-map.json"
   ],
+  "audit_exempt": [
+    "codex/hooks/macos_policy.py"
+  ],
   "source_dirs": [
     "skill/",
     "skills/",

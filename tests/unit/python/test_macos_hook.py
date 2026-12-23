@@ -1,8 +1,10 @@
 """macOS gate adapter proofs through the public run interface."""
 from __future__ import annotations
 
+import ast
 import base64
 import errno
+import hashlib
 import json
 import os
 import subprocess
@@ -15,7 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from support import CODEX_ASSETS, darwin_temp_dir
+from support import CODEX_ASSETS, ROOT, darwin_temp_dir
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(CODEX_ASSETS / 'hooks'))
@@ -365,6 +367,23 @@ class MacosHookTests(unittest.TestCase):
             child = json.loads(base64.b64decode(first[0]['data']))['token']
             self.assertNotEqual(child, granted)
             self.assertEqual(self.ask(server, child, ['/usr/bin/true']), [{'error': 'confined launch failed'}])
+
+
+class PolicyTextTests(unittest.TestCase):
+    HASHES = {
+        "SEATBELT_BASE_POLICY_SBPL": "5103332ddb8885ee5e1926de6c0ef23a61f4e55e31297506ae05fa4e0b24ba74",
+        "SEATBELT_READ_ONLY_PLATFORM_DEFAULTS_SBPL": "6c5c0ae4361e738053f172b635f4e1ab6287087f3d9b6e5882b0bc06922a7199",
+        "SEATBELT_NETWORK_POLICY_SBPL": "eb2bf67e7a697d954f05fbd563e5888402fde3a279ecf383832473d44831ad0a",
+    }
+
+    def test_the_exempt_policy_file_holds_only_the_pinned_texts(self):
+        docstring, *body = ast.parse((CODEX_ASSETS / 'hooks' / 'macos_policy.py').read_text()).body
+        self.assertIsInstance(ast.literal_eval(docstring.value), str)
+        self.assertEqual([type(node) for node in body], [ast.Assign] * 3)
+        texts = {node.targets[0].id: ast.literal_eval(node.value) for node in body}
+        self.assertEqual({name: hashlib.sha256(text.encode()).hexdigest() for name, text in texts.items()}, self.HASHES)
+        config = json.loads((ROOT / 'dev-loop.json').read_text())
+        self.assertEqual(config.get('audit_exempt'), ['codex/hooks/macos_policy.py'])
 
 
 if __name__ == '__main__':
