@@ -41,7 +41,7 @@ def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
     try:
         entries = size.tree(Path(top), head)
         scope, exclude = release_scope.planned(Path(top), head, entries)
-        agent_text = sorted(release_scope.agent_text(entries, release_scope.outside(Path(top), head, entries)))
+        agent_text = sorted(release_scope.agent_text(Path(top), head, entries))
     except size.GitError as exc:
         return {"error": str(exc)}, 1
     sandbox = release.sandbox_plan(release.docker_up(), release.sandbox_images(top))

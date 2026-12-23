@@ -69,7 +69,7 @@ class UnitCheckTest(UnitCase):
             (self.steps(passes=[], nothing_to_do=["cross-unit pass, round 2 (no prompt)"]), ["cross-unit"]),
             ({"primitives": [{}, {}]}, ["chain step"]),
             ({"primitives": [{}, {}], **self.steps(passes=["round1", "chains"])}, None),
-            ({"primitives": [{}, {}], **self.steps(nothing_to_do=["chain step (no prompt)"])}, None),
+            ({"primitives": [{}, {}], **self.steps(nothing_to_do=["chain step (no prompt)"])}, ["chain step"]),
             ({"findings": [finding(check=None)]}, ["F-1"]),
             ({"findings": [finding(verdict="refuted")]}, ["F-1"]),
         ]

@@ -35,7 +35,7 @@ One file per subject. A new test file adds its line here.
 - `test_board_github.py`: board GitHub keys `issue`, `pr`, `repo` and their readers.
 - `test_board_layout.py`, `test_board_tasks.py`, `test_verify.py`, `test_capture.py`: board folders, names; task state, subagents, hook filter; `verify-init`, `drive`, verify checks; `capture`.
 - `test_second_review.py`, `test_second_review_run.py`, `test_release.py`, `test_release_record.py`, `test_release_carry.py`: `second-review` locks, export, setup, text; `second-review` run (stub reviewers); `release-check`, `release-plan`, `release-notes`; `release-record`; the `accept` and `close` carry of `release-record`.
-- `test_release_scope.py`: `release_scope.py`: unit audit scope, exclusions, agent text, coverage by blob id, `audit_exempt`.
+- `test_release_scope.py`: `release_scope.py`: unit audit scope, exclusions, agent text and its links, coverage by blob id, `audit_exempt`.
 - `test_release_unit_plan.py`: `release-plan --mode unit`: keys, planner line, agent text preload, baseline, threat model copy, work folder.
 - `test_release_unit_check.py`: `release-record` unit mode refusals: files, commits, gaps, scope, coverage.
 - `test_release_unit.py`: `release-record` unit mode: routing, carried rulings, stored files, note untouched on a refusal.
