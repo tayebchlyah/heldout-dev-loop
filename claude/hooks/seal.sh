@@ -3,7 +3,8 @@
 # stop (SubagentStop): run `devloop.py audit`, then `seal-check`; block on a seal violation, a seal-check error or no JSON answer.
 # turn (Stop): run `seal-check`; block on a seal violation, a seal-check error, no JSON answer or an open taint record.
 # stop_hook_active true: no block. Input that is not JSON, no dev-loop.json, or no CLI: exit 0, silent.
-# The CLI is the one of the worktree that holds the hook cwd (CLAUDE_PROJECT_DIR when the input has none).
+# The CLI is the one of the worktree that holds the folder project_dir of git-pin.sh picks for the hook cwd: the cwd in a
+# worktree of the project, else (a nested clone) the project, then on the project. No cwd: the project.
 # Never starts the board.
 . "${0%/*}/git-pin.sh"
 mode=$1
@@ -11,19 +12,24 @@ input=$(cat)
 printf '%s' "$input" | jq -e 'type == "object"' >/dev/null 2>&1 || exit 0
 dir=$(printf '%s' "$input" | jq -r '.cwd // empty')
 [ -n "$dir" ] || dir=$CLAUDE_PROJECT_DIR
-[ -n "$dir" ] || exit 0
+[ -d "$dir" ] || exit 0
+picked=$(project_dir "$dir")
+if [ "$picked" != "$dir" ]; then
+  dir=$picked
+  input=$(printf '%s' "$input" | jq --arg dir "$dir" '.cwd = $dir')
+fi
 top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
 cli="$top/.agents/skills/dev-loop/scripts/devloop.py"
 [ -f "$top/dev-loop.json" ] && [ -f "$cli" ] || exit 0
 cd "$top" || exit 0
 git_pin_repo .
 case "$mode" in
-  stop) printf '%s' "$input" | python3 "$cli" audit >/dev/null 2>&1 ;;
+  stop) printf '%s' "$input" | python3 -I "$cli" audit >/dev/null 2>&1 ;;
   turn) ;;
   *) exit 0 ;;
 esac
 [ "$(printf '%s' "$input" | jq -r '.stop_hook_active // false')" = true ] && exit 0
-check=$(python3 "$cli" seal-check 2>/dev/null)
+check=$(python3 -I "$cli" seal-check 2>/dev/null)
 if ! printf '%s' "$check" | jq -e 'type == "object"' >/dev/null 2>&1; then
   jq -n --arg reason "Held-out seal check failed: seal-check error: no JSON answer. Stop and report it to the user." '{decision: "block", reason: $reason}'
   exit 0

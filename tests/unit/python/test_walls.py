@@ -512,7 +512,7 @@ class GitGuardParityTests(unittest.TestCase):
 
     @staticmethod
     def body(path: Path) -> list[str]:
-        return [line for line in path.read_text().splitlines()
+        return [line.replace(' PROJECT="$(project_dir "$CWD")"', "") for line in path.read_text().splitlines()
                 if not line.startswith(("#", "deny() ", "ask() ", "TESTER="))]
 
     def test_codex_guard_matches_claude_guard(self) -> None:
@@ -520,7 +520,8 @@ class GitGuardParityTests(unittest.TestCase):
 
     def test_codex_checker_matches_claude_checker(self) -> None:
         codex = (CODEX_ASSETS / "hooks" / "git-guard.py").read_text()
-        codex = codex.replace('["python3", "-I", cli, "release-check"', '["python3", cli, "release-check"')
+        codex = codex.replace("git(START, *common)", "git(PROJECT, *common)").replace('git(START, "worktree"', 'git(PROJECT, "worktree"')
+        codex = codex.replace('START = os.environ["CWD"]\n', 'START = os.environ["CWD"]\nPROJECT = os.environ.get("PROJECT") or START\n')
         codex = codex.replace('os.environ.get("KIT_MAIN") or ', '').replace('os.environ.get("KIT_ROOT") or main', 'main')
         code = lambda text: [line for line in text.splitlines() if not line.lstrip().startswith("#")]
         self.assertEqual(code(codex), code((CLAUDE_HOOKS / "git-guard.py").read_text()))

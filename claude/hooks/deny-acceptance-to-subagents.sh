@@ -9,7 +9,9 @@
 # simple command is an operand but options, non-path positions and echo/printf words. Run: no word position.
 # Subagent run rule: every subagent but spec-tester, in every checkout, cannot run the suite.
 # The CLI is the main checkout copy (first entry of git worktree list of cwd, else of $CLAUDE_PROJECT_DIR;
-# a bare first entry: the first worktree on branch main), never the branch copy. Fail closed: no CLI, a CLI error or a bad answer blocks the call;
+# a bare first entry: the first worktree on branch main), never the branch copy. Here cwd is the folder project_dir of
+# git-pin.sh picks: the project when the cwd is in another repo (a nested clone), for skill-wall too, which also gets
+# that folder as its .cwd. Fail closed: no CLI, a CLI error or a bad answer blocks the call;
 # in a bare layout with no worktree of main that holds the kit, the line is "Blocked: guard error: search check failed: no worktree of main holds the kit".
 # Written gaps: a path in a variable or a substitution but $PWD and $HOME, input redirection, git object
 # syntax (git show HEAD:path), a $( ) inside double quotes, paths xargs reads from stdin, a run through a
@@ -27,10 +29,7 @@
 #
 # WHAT THIS IS. A workflow guard against a cooperative agent wandering into the
 # held-out suite, not a security boundary. A subagent that wants past it can
-# always hide a folder in a variable (`d=tests; cd $d && cat acceptance/x`) or
-# wildcard the suite's own name out of the path (`cat tests/*/x`, or a Grep glob
-# of `tests/*/**`). No substring rule closes those; only a resolve-and-compare
-# check would. The walls are hooks; the transcript audit backs them up.
+# always hide a folder in a variable (`d=tests; cd $d && cat acceptance/x`). The walls are hooks; the transcript audit backs them up.
 # Treat a block as a signal to stop and report, never as something to work
 # around: an agent that disguises its input has defeated the hook wall. One exception: after a
 # search-scope block, search again on named source folders or with the suite excluded.
@@ -95,9 +94,10 @@ command -v jq >/dev/null 2>&1 || fail "jq is missing"
 [ -n "$IN" ] || fail "empty hook input"
 printf '%s' "$IN" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "hook input is not a JSON object"
 normalize() { tr 'A-Z' 'a-z' | sed -e 's|//*|/|g' -e 's|/\./|/|g' -e ':a' -e 's|[^/][^/]*/\.\./||g' -e 'ta'; }
+kit_dir() { project_dir "$(printf '%s' "$1" | jq -r '.cwd // empty')"; }
 kit_cli() {
   local dir top
-  for dir in "$(printf '%s' "$1" | jq -r '.cwd // empty')" "$CLAUDE_PROJECT_DIR"; do
+  for dir in "$(kit_dir "$1")" "$CLAUDE_PROJECT_DIR"; do
     [ -n "$dir" ] || continue
     top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || continue
     [ -f "$top/.agents/skills/dev-loop/scripts/devloop.py" ] && { printf '%s' "$top/.agents/skills/dev-loop/scripts/devloop.py"; return; }
@@ -105,7 +105,7 @@ kit_cli() {
 }
 main_cli() {
   local dir main
-  for dir in "$(printf '%s' "$1" | jq -r '.cwd // empty')" "$CLAUDE_PROJECT_DIR"; do
+  for dir in "$(kit_dir "$1")" "$CLAUDE_PROJECT_DIR"; do
     [ -n "$dir" ] || continue
     main=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk 'NR == 1 { first = substr($0, 10) } /^worktree / { p = substr($0, 10); b = "" } /^bare$/ { bare = 1 } /^branch / { b = substr($0, 8) } /^$/ { if (!bare) exit; if (b == "refs/heads/main") { print p; exit } } END { if (!bare) print first }')
     [ -n "$main" ] && [ -f "$main/.agents/skills/dev-loop/scripts/devloop.py" ] && { printf '%s' "$main/.agents/skills/dev-loop/scripts/devloop.py"; return; }
@@ -134,11 +134,11 @@ search_wall() {
   local cli out
   cli=$(main_cli "$1")
   if [ -z "$cli" ]; then
-    git -C "$(printf '%s' "$1" | jq -r '.cwd // empty')" worktree list --porcelain 2>/dev/null | grep -qx bare \
+    git -C "$(kit_dir "$1")" worktree list --porcelain 2>/dev/null | grep -qx bare \
       && fail "search check failed: no worktree of main holds the kit"
     fail "search check failed"
   fi
-  out=$(printf '%s' "$1" | python3 "$cli" search-wall 2>/dev/null) || fail "search check failed"
+  out=$(printf '%s' "$1" | python3 -I "$cli" search-wall 2>/dev/null) || fail "search check failed"
   printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "search check failed"
   [ "$(printf '%s' "$out" | jq -r '.deny')" = true ] || return 0
   printf '%s\n' "$(printf '%s' "$out" | jq -r '.reason')" >&2
@@ -193,7 +193,7 @@ skill_reason() {
   local cli out reason
   cli=$(kit_cli "$1")
   [ -n "$cli" ] || { echo "no kit CLI"; return; }
-  out=$(printf '%s' "$1" | python3 "$cli" skill-wall 2>/dev/null) || { echo "skill check failed"; return; }
+  out=$(printf '%s' "$1" | jq --arg dir "$(kit_dir "$1")" '.cwd = $dir' | python3 -I "$cli" skill-wall 2>/dev/null) || { echo "skill check failed"; return; }
   printf '%s' "$out" | jq -se 'length == 1 and (.[0] | type == "object" and .deny == false)' >/dev/null 2>&1 && return
   reason=$(printf '%s' "$out" | jq -sr 'if length == 1 and (.[0] | type == "object" and (.reason | type) == "string") then .[0].reason else "" end' 2>/dev/null)
   echo "${reason:-skill check failed}"

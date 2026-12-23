@@ -304,20 +304,34 @@ class SealHookTests(unittest.TestCase):
                         self.assertEqual([p.name for p in subagents.iterdir() if p.name.startswith(".")], [])
 
     def test_claude_hooks_use_the_input_cwd_not_the_project_dir(self) -> None:
-        other = self.tmp / "other"
-        other.mkdir()
-        git(other, "init", "-q", "-b", "main")
-        git(other, "commit", "-q", "--allow-empty", "-m", "other")
+        linked = self.tmp / "linked"
+        git(self.repo, "worktree", "add", "-q", str(linked), "main")
         head = git(self.repo, "rev-parse", "HEAD").strip()
         start = {"hook_event_name": "SubagentStart", "agent_id": "w", "agent_type": "implementer"}
-        result = self.hook("claude", "gate-snapshot.sh", start, project=other)
+        result = self.hook("claude", "gate-snapshot.sh", start, project=linked)
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
         self.assertEqual(self.head_file("w").read_text().strip(), head)
-        self.assertFalse(self.head_file("w", other).exists())
+        self.assertFalse(self.head_file("w", linked).exists())
         sha = self.commit(SUITE, "def test_flow():\n    pass\n")
         result = self.hook("claude", "seal.sh", {"hook_event_name": "Stop", "stop_hook_active": False}, "turn",
-                           project=other)
+                           project=linked)
         self.assertIn(f"unsealed {sha} {SUITE}", json.loads(result.stdout)["reason"])
+
+    def test_a_subagent_in_a_nested_clone_is_audited_from_its_start_on_the_project(self) -> None:
+        self.commit("src/earlier.py", "x = 1\n")
+        nested = self.repo / "vendor" / "clone"
+        nested.mkdir(parents=True)
+        git(nested, "init", "-q", "-b", "main")
+        git(nested, "commit", "-q", "--allow-empty", "-m", "clone")
+        agent = {"cwd": str(nested), "agent_id": "n", "agent_type": "implementer"}
+        self.hook("claude", "gate-snapshot.sh", {"hook_event_name": "SubagentStart", **agent})
+        transcript = self.tmp / "nested.jsonl"
+        transcript.write_text(json.dumps(claude_line(f"{L1}\n{L2}\n")) + "\n")
+        stop = {"hook_event_name": "SubagentStop", "stop_hook_active": False,
+                "agent_transcript_path": str(transcript), **agent}
+        self.hook("claude", "seal.sh", stop, "stop")
+        result = self.hook("claude", "seal.sh", {"hook_event_name": "Stop", "stop_hook_active": False}, "turn")
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
 
 class GuardTests(unittest.TestCase):

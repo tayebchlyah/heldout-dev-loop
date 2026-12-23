@@ -131,7 +131,7 @@ for tok in [*words, ";"]:
 # env -S can join a git or gh word to other text (-S'git push', git\_push), so any later git or gh counts after env.
 if printf '%s' "$CMD" | tr -d '\\\\"'"'"'' | grep -Eq -e '(^|[^[:alnum:]_.-])(git|gh)([^[:alnum:]_.-]|$)' \
     -e '(^|[^[:alnum:]_.-])env[^[:alnum:]_.-].*(git|gh)'; then
-  REASON=$(CMD="$LINE" CWD="$CWD" RAW="$RAW" AGENT_ID="$AGENT_ID" python3 -I "$(dirname "$0")/git-guard.py") || REASON="a command the guard failed to check"
+  REASON=$(CMD="$LINE" CWD="$CWD" PROJECT="$(project_dir "$CWD")" RAW="$RAW" AGENT_ID="$AGENT_ID" python3 -I "$(dirname "$0")/git-guard.py") || REASON="a command the guard failed to check"
   WHAT=${REASON%%"$NL"*}
   SUFFIX=${REASON#"$WHAT"}
   [ -n "$REASON" ] && ask "$WHAT" "${SUFFIX#"$NL"}"
