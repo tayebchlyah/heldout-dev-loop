@@ -35,6 +35,8 @@ Reviewers only read: no target code runs, no sandbox needed. You drive the scrip
   - Later steps name only `--packets`, `--replies` and `--marker` of a reviewer run: the rest of the line stays as here.
 - U5. Merge: `node S/unit-review/merge-units.cjs --plan W/plan/plan.json --results W/results --out W/report --repo T [--baseline <baseline>] --check-packets W/check --check-severity low`. `--baseline` whenever `baseline` is not null.
   - Exit 3: a unit has no usable reply, `W/report/report.md` names it under `Not reviewed`. Move its reply file, if there is one, to a new subfolder of `W/_old/`, one per move (a saved reply is never asked again, and a second one has the same name), then U4 and this merge again, before the check below and before the record.
+  - After each merge, in U6 and U7 too, `summary.rejected` of its JSON (`findings.json`, else `cross-unit.json`) must be 0: a rejected finding is in no report. Unit merge: `node -e "const m=require('S/unit-review/merge-units.cjs'); for (const u of require('W/plan/plan.json').units) if (u.packet && m.readUnit('W/results', u).rejected) console.log(u.id)"` names the units. Move the reply of each as above, run its reviewer again, merge again. Cross-unit or chain merge: the count names no prompt, so move all replies of that step, then run its reviewers and that merge again. Still not 0 after two more tries: stop, report it.
+  - A count that no reply of this run explains comes from a finding carried from the baseline: report it, stop. The way out is the user's: they move `report/baseline.json` out of each `$NOTES/Security Audit/Run <N>` folder that has one, and move `W` away, then the next audit plans a new run that reads every unit again.
   - Then the second check: reviewers with `--packets W/check --replies W/check-results --marker "=== FINDINGS TO CHECK ==="`, then the same merge with `--verdicts W/check-results` in place of `--check-packets W/check`. No finding to check: no `W/check` folder, start no reviewer; that merge still runs.
   - After each merge with `--verdicts`, in U6 and U7 too: its output says `N without a verdict`: act before the next step. Each such finding has no `check` in the JSON of that merge (`findings.json`, else `cross-unit.json`); its ID is in one `check-<n>.md` prompt. Move the reply of that prompt, if there is one, as above, then run those checkers and that merge again. Still without a verdict after two more tries: stop, report it.
 - U6. Cross-unit pass.
@@ -53,9 +55,10 @@ Reviewers only read: no target code runs, no sandbox needed. You drive the scrip
   - A new unit reply after the second check changes the later prompts: first move `check-results`, `cross-unit`, `cross-unit-replies`, `check-x`, `check-x-results`, `chains`, `chains-replies`, `check-c`, `check-c-results` and `report/chains` (those that exist) from `W` to a new subfolder of `W/_old/`, then run U5 to U8 again. A new reply of U6 or U7: the same, only with the folders after its own replies folder in this list, then from its merge on. Old replies would answer new prompts.
   - Never edit a file in `W`, never write a reply, a verdict or a report yourself: only move, as above.
 - U9. Record: `release-record --run <output> --harness <harness>`, never `--base`.
-  - `run-incomplete`: close the `gaps`, from U4, as U8 says, then U8 and U9 again.
+  - `run-incomplete`: close the `gaps`, from U4, as U8 says (rejected findings: as U5 says), then U8 and U9 again.
+  - `invalid-run` whose `tail` names a missing finding or another commit in `final.json`: run U8 again (no reviewer runs), then U9. The same error again: stop, report it.
   - `unreviewed`: report the `paths`, stop. Only the user adds an `audit_exempt` entry (`dev-loop.json`), by a pull request, then a new audit runs at the new commit: a full one when `baseline` is null, because an unrecorded run leaves no baseline.
-  - Another `error` (`bad-scope`, `invalid-run` with its `tail`, `already-recorded`): report it, stop.
+  - Another `error` (`bad-scope`, any other `invalid-run` with its `tail`, `already-recorded`): report it, stop.
   - Success: steps 6 and 7 of the six-phase section. The report also names `allowed_gaps` and `not_reviewed` (code paths allowed without review).
 
 ## Six-phase audit (--mode phases)
