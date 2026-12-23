@@ -608,6 +608,12 @@ def write_run(note: Path, text: str, name: str, today: str, block: list[str], ga
     write_atomic(note, out if out.endswith("\n") else out + "\n")
 
 
+def known_prints(text: str) -> tuple[set[str], set[str]]:
+    """The fingerprints open in `## Deferred` and the ones in `## Gardener` of the project note `text`."""
+    garden = {m.group(1) for line in section(text, "Gardener") if (m := FINGERPRINT_RE.search(line))}
+    return {i["fingerprint"] for i in security_items(text)[0] if i["fingerprint"]}, garden
+
+
 def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, env: Mapping[str, str]) -> tuple[dict, int]:
     """Validate a finished audit run, then write its Deferred lines, Gardener line and record line in one write of the
     project note. Exit 0, else 1 with `error` and the note untouched."""
@@ -663,8 +669,7 @@ def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, e
             expected = expected_base(repo, current["sha"], sha)
             if base != expected:
                 return {"error": "bad-base", "expected_base": expected}, 1
-        open_prints = {i["fingerprint"] for i in security_items(text)[0] if i["fingerprint"]}
-        garden_prints = {m.group(1) for line in section(text, "Gardener") if (m := FINGERPRINT_RE.search(line))}
+        open_prints, garden_prints = known_prints(text)
         deferred: list[str] = []
         block: list[str] = []
         carried: list[dict] = []

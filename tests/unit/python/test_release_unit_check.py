@@ -97,6 +97,7 @@ class UnitCheckTest(UnitCase):
             ("final.json", lambda: self.write_run({"gaps": "x"})),
             ("final.json", lambda: self.write_run({"findings": [finding("F 1`")]})),
             ("final.json", lambda: self.write_run({"findings": [finding("F-1\n")]})),
+            ("final.json: finding id F-1 twice", lambda: self.write_run({"findings": [finding(), finding()]})),
             ("final.json", lambda: self.write_run({"findings": [finding(title="\ud800")]})),
             ("final.json", lambda: self.write_run(self.units(total=True))),
             ("final.json", lambda: self.write_run(self.units(failed=1, reviewed=10 ** 4299 * 9,
@@ -248,8 +249,12 @@ class UnitCheckTest(UnitCase):
                 self.assertNotIn("error", result, result)
         self.write_run(plan=skipped("not code", 2), baseline=without(".claude/notes.md"))
         self.assertEqual(self.check(run)["not_reviewed"], [".claude/notes.md"])
+
+    def test_edited_kit_copy_is_unreviewed(self):
         self.commit({KIT_FILE: "edited\n"})
-        run = self.unit_run(baseline=without(KIT_FILE))
+        run = self.unit_run()
+        base = json.loads((self.work / "report" / "baseline.json").read_text())["files"]
+        self.write_run(baseline={"files": {p: v for p, v in base.items() if p != KIT_FILE}})
         self.assertEqual(self.check(run), {"error": "unreviewed", "paths": [KIT_FILE]})
 
     def test_order_and_severity(self):

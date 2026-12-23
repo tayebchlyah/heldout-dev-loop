@@ -127,6 +127,8 @@ def read_final(doc: dict) -> dict:
                                         for k in ("id", "title", "file", "severity"))
         if not ID_RE.fullmatch(ident):
             raise Invalid(f"{name}: bad findings.id")
+        if any(found["fingerprint"] == ident for found in findings):
+            raise Invalid(f"{name}: finding id {ident} twice")
         also = texts(item.get("also", []), name, "findings.also")
         also_ids = [entry.split()[0] for entry in also if entry.split()]
         ids.update([ident, *also_ids])

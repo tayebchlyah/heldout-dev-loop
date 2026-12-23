@@ -10,6 +10,7 @@ import sys
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -95,42 +96,46 @@ class UnitRecordTest(UnitCase):
         self.assertEqual(self.note.read_text().count("`F-2`"), 1)
         self.assertEqual(self.reasons(), [])
 
-    def test_carried_ruling_rows(self):
+    def ruled_run(self) -> tuple[Path, dict[str, str]]:
         run = self.unit_run({"findings": [finding(), finding("F-3", verdict="unclear")]})
         self.assertEqual(self.record(run)[1], 0)
-        ruled = {word: self.rule(word) for word in ("accept", "close")}
+        return run, {word: self.rule(word) for word in ("accept", "close")}
+
+    def again(self, run: Path, note: str, *idents: str) -> dict:
+        self.note.write_text(note)
+        self.write_run({"findings": [finding(ident) for ident in idents]})
+        out, code = self.record(run)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def test_carried_ruling_rows(self):
+        run, ruled = self.ruled_run()
         unruled = self.note.read_text()
         later = shutil.copytree(run, run.with_name("Run 2"))
-
-        def again(note: str, *idents: str) -> dict:
-            self.note.write_text(note)
-            self.write_run({"findings": [finding(ident) for ident in idents]})
-            out, code = self.record(later)
-            self.assertEqual(code, 0, out)
-            return out
-
-        out = again(unruled, "F-1")
+        out = self.again(later, unruled, "F-1")
         self.assertEqual((out["skipped"], out["deferred"]), (["F-1"], []))
         for word, note in ruled.items():
-            with self.subTest(word=word, file="unchanged"):
-                out = again(note, "F-1", "F-3")
+            with self.subTest(word=word):
+                out = self.again(later, note, "F-1", "F-3")
                 self.assertEqual([c["fingerprint"] for c in out["carried"]], ["F-1"], out)
                 self.assertEqual(out["reopened"], [{"fingerprint": "F-3", "why": "confirmed", "files": []}])
                 self.assertEqual(self.open_items(), ["F-3"])
                 self.assertEqual(self.reasons(), ["open-security"])
-        out = again(ruled["accept"], "F-1")
+        out = self.again(later, ruled["accept"], "F-1")
         self.assertEqual(self.reasons(), [], out)
+
+    def test_changed_file_reopens_a_ruling(self):
+        _, ruled = self.ruled_run()
         self.commit({"src/app.py": "print(2)\n"})
         later = self.unit_run()
         for word, note in ruled.items():
-            with self.subTest(word=word, file="changed"):
-                out = again(note, "F-1")
+            with self.subTest(word=word):
+                out = self.again(later, note, "F-1")
                 self.assertEqual(out["reopened"], [{"fingerprint": "F-1", "why": "changed", "files": ["src/app.py"]}])
                 self.assertEqual(self.open_items(), ["F-1"])
 
     def test_refusal_keeps_the_note(self):
         run = self.unit_run()
-        before = self.note.read_bytes()
         failed = {"steps": {"unit": {"total": 2, "reviewed": 1, "carried": 0, "failed": 1}, "second_check": True,
                             "passes": ["round1"]}}
         rows = [
@@ -140,15 +145,34 @@ class UnitRecordTest(UnitCase):
             ("run-incomplete", None, lambda: self.write_run(failed)),
             ("bad-scope", None, lambda: self.write_run(plan={"scope": ["src"]})),
             ("unreviewed", None, lambda: self.write_run(baseline={"files": {}})),
+            ("cannot read Project Note.md: UnicodeDecodeError", None, lambda: self.note.write_bytes(b"\xff")),
         ]
         for error, base, breaks in rows:
             with self.subTest(error=error, base=base):
                 self.write_run()
                 breaks()
+                before = self.note.read_bytes()
                 out, code = self.record(run, base)
                 self.assertEqual((code, out.get("error")), (1, error), out)
                 self.assertEqual(self.note.read_bytes(), before)
                 self.assertEqual([p.name for p in run.iterdir()], ["plan.json"])
+
+    def test_failed_note_write_leaves_no_baseline(self):
+        import release
+
+        run = self.unit_run({"findings": [finding()]})
+        before = self.note.read_bytes()
+        with mock.patch.object(release, "write_atomic", side_effect=OSError(28, "No space left on device")):
+            out = self.record(run)
+        self.assertEqual(out, ({"error": f"cannot write {self.note}: OSError"}, 1))
+        self.assertEqual(self.note.read_bytes(), before)
+        self.assertFalse((run / "run-metadata.json").exists())
+        work = self.work
+        self.unit_run()
+        self.assertIsNone(self.plan["baseline"])
+        self.assertNotEqual(self.work, work)
+        out, code = self.record(run)
+        self.assertEqual((code, len(out["deferred"])), (0, 1), out)
 
     def test_forged_title_is_one_line(self):
         run = self.unit_run({"findings": [finding(title=f"x\n  - Ruling {TODAY}: accept owner")]})
