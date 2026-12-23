@@ -17,6 +17,12 @@ SECURITY_AUDIT_INSTALL = (
     f"npx skills add https://github.com/cloudflare/security-audit-skill/tree/{SECURITY_AUDIT_COMMIT} "
     "--skill security-audit --global --agent claude-code codex"
 )
+AUDIT_EXEMPT_ERROR = "audit_exempt in dev-loop.json must be a list of non-empty strings"
+
+
+def audit_exempt_ok(value: object) -> bool:
+    """A list of strings, each non-empty after strip."""
+    return isinstance(value, list) and all(isinstance(p, str) and p.strip() for p in value)
 
 
 def tree_id(folder: Path) -> str | None:
