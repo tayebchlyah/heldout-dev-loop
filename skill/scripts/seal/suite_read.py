@@ -158,6 +158,8 @@ def read_command(words: list[str], folder: str, home: str, tops: list[tuple[str,
     found = [words[0]] + operands(name, words[1:])
     if name in ("python", "python3") and "-m" in words[1:]:
         found += [path for word in found for path in dotted(word)]
+    if [posixpath.basename(word) for word in peeled(words)[:1]] == ["git"]:
+        found = [word for word in found if not re.search(r"[*?\[]", word)]
     return any(hit(word, folder, home, tops) for word in found)
 
 

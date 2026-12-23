@@ -96,6 +96,13 @@ class SuiteReadTests(unittest.TestCase):
             with self.subTest(tool=tool):
                 self.assertFalse(self.call(tool, tool_input))
 
+    def test_a_wildcard_of_a_git_call_is_a_pathspec(self) -> None:
+        for command, expected in ((f"git diff main -- '**/*.py' ':!{HELD}'", False), ("git diff --stat main -- '**/*.py'", False),
+                                  ("git ls-files '**/*.py'", False), ("env X=1 git ls-files 'tests/*'", False),
+                                  (f"git diff main -- {HELD}", True), ("git diff main -- tests/{unit,acceptance}", True)):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command), expected)
+
     def test_exclusion_forms_are_no_read(self) -> None:
         for command in (f"find . -path ./{HELD} -prune -o -name '*.py' -print", f"find . -not -path '*/{HELD}/*' -name '*.py'",
                         f"rg -g '!{HELD}/**' make", "grep -rn --exclude-dir=acceptance make .",

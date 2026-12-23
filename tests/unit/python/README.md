@@ -10,7 +10,7 @@ One file per subject. A new test file adds its line here.
 - `test_codex_legacy_key.py`: `check_setup.py --harness codex`: a root `sandbox_mode` key (#412), `[permissions.*]` tables with no root `default_permissions` (#416) in the user Codex config, the "User actions required" line; `--user-config`.
 - `test_hooks.py`, `test_seal.py`: board hook launch, Claude gate hook, kit CLI of each Claude hook; `seal`, `audit`.
 - `test_seal_check.py`, `test_search_wall.py`, `test_search_hooks.py`, `test_skill_wall.py`, `test_skill_hooks.py`: `seal-check`, `kit-changed`, `weakened`; `search-wall`: direct, via walls; `skill-wall`: direct, via the wall.
-- `test_suite_run.py`: `search-wall` held-out suite run match (D6): `seal.suite_run`, the shared command `walk`.
+- `test_suite_run.py`: `search-wall` held-out suite run match (D6): `seal.suite_run`, the shared command `walk`, the checkout list of `seal.folders`.
 - `test_suite_collect.py`: `search-wall` collect rule: `seal.suite_collect`, a test runner whose root is in or above the suite.
 - `test_suite_git.py`: `search-wall` git content rule: `seal.suite_git`, a git command that prints the suite.
 - `test_suite_read.py`: `search-wall` read rule (D3): `seal.suite_read`, path fields and read command operands.

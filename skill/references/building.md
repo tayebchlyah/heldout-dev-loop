@@ -17,7 +17,7 @@ Source: pstack 0.15.51 principle skills (https://github.com/cursor/plugins/tree/
 
 ## Read a diff
 
-`git diff <range> -- . ':!tests/acceptance'`, the same pathspec for `git show` and `git log -p`; or names only: `--stat`, `--name-only`. A wall blocks a git command that prints `tests/acceptance`.
+From the repo top: `git diff <range> -- . ':!tests/acceptance'`, the same pathspec for `git show` and `git log -p`; or names only: `--stat`, `--name-only`. A wall blocks a git command that prints `tests/acceptance`.
 
 ## Temp files
 

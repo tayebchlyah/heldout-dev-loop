@@ -43,6 +43,39 @@ class SuiteGitTests(unittest.TestCase):
                     "git diff --no-index src tests", "git diff main && echo \"it's", "GIT_PAGER=cat git show HEAD",
                     f"git diff main -- . ':!TESTS/ACCEPTANCE'"), True)
 
+    def test_revisions_and_option_values_are_no_pathspec(self) -> None:
+        self.check(("git show src --", "git show 'HEAD^{/[Ss]uite}'", "git show 'HEAD^{/fix: bug}'", "git diff 'main@{2020-12-01 10:00}'",
+                    "git show :/src", f"git show 'main@{{2020-12-01 10:00}}:{HELD}/test_x.py'",
+                    "git diff --skip-to src/app.py main", "git diff --rotate-to src/app.py main", "git diff -I src main",
+                    "git log -p --glob 'refs/*'", "git log -p --exclude 'refs/*' --all", "git log -p --decorate-refs src",
+                    "git log -p --decorate-refs-exclude src", "git diff --new-option src main", "git diff --new-option src/app.py HEAD~1",
+                    "git format-patch --stdout --cc src main"), True)
+        self.check(("git diff --word-diff main -- src", "git diff --cached main src", "git show 'main@{2020-12-01 10:00}:src/app.py'",
+                    "git log -p --all src", "git diff --new-option src main -- src", f"git diff --new-option src main . {OUT}",
+                    "git log -p --decorate-refs src -- src", "git diff --exit-code main src"), False)
+
+    def test_stash_and_blame(self) -> None:
+        self.check(("git stash list -p", "git stash list --patch", "git stash show -v", f"git blame {HELD}/test_x.py",
+                    "git -C tests blame acceptance/test_x.py", "cd tests && git annotate acceptance/test_x.py", "git blame 'tests/*/test_x.py'",
+                    "git blame -L 1,5 HEAD -- tests/acceptance/test_x.py", "cd $X && git blame tests/acceptance/test_x.py"), True)
+        self.check(("git blame src/app.py", "git -C tests blame unit/test_app.py", "git blame -L 1,2 main -- src/app.py",
+                    "git stash list --stat", "git blame $F"), False)
+
+    def test_the_folder_of_a_git_dir_or_work_tree_option(self) -> None:
+        for where in ("--git-dir={0}/.git", "--git-dir {0}/.git", "--work-tree={0}", "--git-dir=x/.git --work-tree {0}",
+                      "-C {0} --git-dir=.git", "-C {0} --work-tree=."):
+            line = f"cd / && git {where.format(self.top)}"
+            self.check((f"{line} show HEAD",), True)
+            self.check((f"{line} show HEAD -- src", f"{line} show HEAD -- . {OUT}"), False)
+
+    def test_the_body_of_a_text_heredoc_is_no_command(self) -> None:
+        body = "<<'EOF'\nthe `x` row\ngit show HEAD\nEOF"
+        self.check((f"cat > notes.md {body}", f"mkdir -p \"docs\" && cat > docs/n.md {body}", f"tee notes.md {body}", f"git commit -F - {body}",
+                    f"cat > notes.md {body}\ngit status"), False)
+        self.check((f"bash {body}", f"cat x; bash {body}",f"cat > notes.md {body}\ngit show HEAD", f"cat {body.replace(chr(10), ' | bash' + chr(10), 1)}",
+                    f"cat > >(bash) {body}", f"bash <(cat {body}\n)", "cat > notes.md <<EOF\n`x`\ngit show HEAD\nEOF",
+                    f"git show HEAD; cat {body}"), True)
+
     def test_a_command_that_leaves_the_suite_out(self) -> None:
         self.check((f"git diff main...HEAD -- . {OUT}", f"git diff main . {OUT}", f"git show HEAD -- . {OUT}", f"git log -p -- {OUT}",
                     f"git diff main -- . ':(exclude){HELD}'", f"git diff main -- . ':!{HELD}/**'", f"git diff main -- . ':!{HELD}/'",
@@ -64,8 +97,18 @@ class SuiteGitTests(unittest.TestCase):
         self.addCleanup(path.write_text, text)
         put(path, "changed\n")
         self.check(plain, True)
-        self.check((f"git diff -- . {OUT}", "git diff src", "git diff --stat"), False)
+        self.check((f"git diff -- . {OUT}", "git diff src", "git diff --stat", "git diff --cached src"), False)
         path.write_text(text)
+        fresh = self.top / HELD / "test_new.py"
+        self.addCleanup(fresh.unlink, missing_ok=True)
+        put(fresh, "new\n")
+        self.check(("git add -A && git diff --cached",), True)
+        fresh.unlink()
+        self.check(("git reset --soft main && git diff --cached", "git checkout main~1 -- . ; git diff", "git -C src stash pop && git diff",
+                    "bash -c 'git reset --soft main'; git diff --cached", "git reset --soft main && bash -c 'git diff --cached'",
+                    "git reset --soft main && git diff --cached && echo \"it's"), True)
+        self.check(("git diff --cached && git reset -q", "git stash list && git diff", "git reset -q && git diff src",
+                    "git log -1 && git diff"), False)
         self.check(('git diff > "$T/p.diff"; echo "it\'s\necho "', "git diff main -- src >x; wc x; echo 'a"), False)
 
 

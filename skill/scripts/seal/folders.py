@@ -83,7 +83,7 @@ def git_top(path: str) -> str | None:
 def holds_nested(path: str, suite: str) -> bool:
     """True when `path` is a git top and `suite` belongs to another checkout below it."""
     real = os.path.realpath(path)
-    return os.path.lexists(os.path.join(real, ".git")) and f"{norm(real)}/{ACCEPTANCE_DIR}" != suite
+    return os.path.lexists(os.path.join(real, ".git")) and norm(f"{real}/{ACCEPTANCE_DIR}") != suite
 
 
 def common_dir(top: str) -> str:
@@ -102,7 +102,7 @@ def worktrees(common: str) -> list[str]:
     found = [posixpath.dirname(common)] if posixpath.basename(common) == ".git" else []
     for entry in glob.glob(f"{glob.escape(common)}/worktrees/*/gitdir"):
         try:
-            found.append(os.path.realpath(posixpath.dirname(Path(entry).read_text().strip())))
+            found.append(os.path.realpath(posixpath.dirname(os.path.join(posixpath.dirname(entry), Path(entry).read_text().strip()))))
         except (OSError, UnicodeError):
             continue
     return found
@@ -113,7 +113,10 @@ def checkouts(paths: Iterable[str]) -> list[str]:
     tops: dict[str, None] = {}
     above: list[str] = []
     for path in dict.fromkeys(paths):
-        real = os.path.realpath(path)
+        try:
+            real = os.path.realpath(path)
+        except ValueError:
+            continue
         top = git_top(real)
         if top is not None:
             tops[top] = None
@@ -124,16 +127,27 @@ def checkouts(paths: Iterable[str]) -> list[str]:
     return list(tops)
 
 
+def holds_suite(top: str) -> bool:
+    return os.path.isdir(f"{top}/{ACCEPTANCE_DIR}")
+
+
+def suites_of(tops: Iterable[str], linked: bool = False) -> list[tuple[str, str]]:
+    """The folded top and suite folder of each checkout that holds `dev-loop.json` and the held-out suite; `linked`: or whose repository has a worktree with the suite."""
+    return list(dict.fromkeys((norm(top), norm(f"{top}/{ACCEPTANCE_DIR}")) for top in tops if os.path.isfile(f"{top}/dev-loop.json")
+                              and (holds_suite(top) or linked and any(map(holds_suite, worktrees(common_dir(top)))))))
+
+
 def suites(dirs: Iterable[str]) -> list[tuple[str, str]]:
-    """The folded top and suite folder of each checkout of `dirs` that holds `dev-loop.json` and the held-out suite."""
-    return list(dict.fromkeys((norm(top), norm(f"{top}/{ACCEPTANCE_DIR}")) for top in checkouts(dirs)
-                              if os.path.isfile(f"{top}/dev-loop.json") and os.path.isdir(f"{top}/{ACCEPTANCE_DIR}")))
+    return suites_of(checkouts(dirs))
 
 
 def real_case(path: str) -> str:
     real = ""
     for part in path.split("/")[1:]:
-        names = os.listdir(real or "/") if os.path.isdir(real or "/") else []
+        try:
+            names = os.listdir(real or "/")
+        except OSError:
+            names = []
         real += "/" + next((name for name in names if name.lower() == part.lower()), part)
     return real
 

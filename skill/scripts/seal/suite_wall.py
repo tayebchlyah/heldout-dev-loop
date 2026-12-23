@@ -13,7 +13,7 @@ from pathlib import Path
 
 from autonomy import checked_out_branch, is_feature_worktree
 from devloop import emit, git
-from seal.folders import UNKNOWN_DIR, WILD, absolute, braces, checkouts, common_dir, expand, suites
+from seal.folders import UNKNOWN_DIR, WILD, absolute, braces, checkouts, common_dir, expand, suites_of
 from seal.search import SEARCH_BLOCK_MESSAGE, search_denied, walk
 from seal.suite_collect import collects_suite
 from seal.suite_git import prints_suite
@@ -24,7 +24,7 @@ READ_BLOCK = ("Blocked: held-out suite. In a feature worktree the main session r
               "Stage 6 review table (review-save). Build from the spec, not the tests.")
 SUBAGENT_READ_BLOCK = ("Blocked: held-out suite. Subagents cannot read tests/acceptance. Name the source or unit test files you "
                        "need (cat src/<file>, tests/unit/<file>).")
-GIT_BLOCK = ("Blocked: this git command prints the held-out suite tests/acceptance. Leave the suite out "
+GIT_BLOCK = ("Blocked: this git command prints the held-out suite tests/acceptance. From the repo top, leave the suite out "
              "(git diff <range> -- . ':!tests/acceptance', the same pathspec for git show and git log -p), "
              "or print names only (--stat, --name-only).")
 MAIN_RUN_BLOCK = ("Blocked: held-out suite run. In a feature worktree the main session runs the suite only after the first "
@@ -78,6 +78,9 @@ def command_paths(command: str, folder: str, home: str, level: int = 0) -> Itera
         for text in command_strings(words):
             yield from command_paths(text, where, home, level + 1)
     for value, where in assigned:
+        path = absolute(expand(value, where, home), where, home)
+        if not re.search(r"[$`]", path):
+            yield path
         if command_strings([value]):
             yield from command_paths(value, where, home, level + 1)
 
@@ -99,8 +102,8 @@ def decide(hook: object, env: Mapping[str, str]) -> dict:
     command = tool_input.get("command") if tool in ("Bash", "Monitor") else None
     named = (command_paths(command, folder, home) if isinstance(command, str)
              else (absolute(word, folder, home) for word in tool_words(tool, tool_input, folder)))
-    paths = [*dirs, *named]
-    tops, checked_out = suites(paths), checkouts(paths)
+    checked_out = checkouts([*dirs, *named])
+    tops = suites_of(checked_out)
     if isinstance(command, str):
         repos = {common_dir(top): top for top in reversed(checked_out)}
         argvs = [argv for top in repos.values() for argv in mapped_argvs(Path(top))]
@@ -108,10 +111,12 @@ def decide(hook: object, env: Mapping[str, str]) -> dict:
             return block(SUBAGENT_RUN_BLOCK if agent_id else MAIN_RUN_BLOCK)
     if not agent_id and tops and read_denied(tool, tool_input, folder, home, tops):
         return block(READ_BLOCK)
-    if isinstance(command, str) and tops:
-        if (not agent_id or hook.get("agent_type") == "implementer") and prints_suite(command, folder, home, tops):
-            return block(GIT_BLOCK)
-        if collects_suite(command, folder, home, tops):
+    if isinstance(command, str):
+        if not agent_id or hook.get("agent_type") == "implementer":
+            linked = suites_of(checked_out, linked=True)
+            if linked and prints_suite(command, folder, home, linked):
+                return block(GIT_BLOCK)
+        if tops and collects_suite(command, folder, home, tops):
             return block(COLLECT_BLOCK)
     if tool != "Read" and tops and search_denied(tool, tool_input, folder, home, tops):
         return block(SEARCH_BLOCK_MESSAGE)

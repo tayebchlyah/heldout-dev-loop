@@ -268,8 +268,11 @@ def _separator(op: str) -> bool:
 
 
 def _graft(out: list[tuple[str, str]], start: int, held: list[list[tuple[str, str]]]) -> None:
-    pipe = out[start - 1] if start and out[start - 1] in (("op", "|"), ("op", "|&")) else ("op", GRAFT)
-    out[start:start] = [token for group in held for token in (("op", "("), *group, ("op", ")"), pipe)]
+    at = next((k for k in range(start, len(out)) if out[k][0] != "word" or out[k][1] not in KEYWORDS), len(out))
+    while at > start and out[at - 1][1] in ("!", "time"):
+        at -= 1
+    pipe = out[at - 1] if at and out[at - 1] in (("op", "|"), ("op", "|&")) else ("op", GRAFT)
+    out[at:at] = [token for group in held for token in (("op", "("), *group, ("op", ")"), pipe)]
 
 
 def _substitute(text: str, i: int, quoted: bool) -> tuple[list[tuple[str, str]], int, str]:
@@ -494,18 +497,34 @@ def pathspec(spec: str) -> tuple[set[str], str]:
 
 
 def git_call(args: list[str], folder: str, home: str) -> tuple[str, list[str]]:
-    """The folder a `git` call runs in and its words from the subcommand on."""
+    """The folder a `git` call runs in (`-C`, then `--work-tree`, else the folder of `--git-dir <folder>/.git`) and its words from the subcommand on."""
     i = 0
+    targets: list[str] = []
+    given: dict[str, str] = {}
     while i < len(args) and args[i].startswith("-"):
-        if args[i] == "-C" and i + 1 < len(args):
-            reached, _ = moved(folder, args[i + 1], home)
-            folder = reached[0] if len(reached) == 1 else UNKNOWN_DIR
-        i += 2 if args[i] in ("-C", *GIT_VALUE_OPTIONS) else 1
+        option, eq, value = args[i].partition("=")
+        if not eq and option in ("-C", *GIT_VALUE_OPTIONS):
+            i += 1
+            value = args[i] if i < len(args) else ""
+        if option == "-C":
+            targets.append(value)
+        given[option] = value
+        i += 1
+    git_dir = given.get("--git-dir", "").rstrip("/")
+    if given.get("--work-tree"):
+        targets.append(given["--work-tree"])
+    elif posixpath.basename(git_dir) == ".git":
+        targets.append(posixpath.dirname(git_dir))
+    for target in targets:
+        reached, _ = moved(folder, target, home)
+        folder = reached[0] if len(reached) == 1 else UNKNOWN_DIR
     return folder, args[i:]
 
 
 def is_pathspec(operand: str, folder: str, home: str) -> bool:
-    """True for a git operand before `--` that git takes for a path: magic, a wildcard, or a path that exists."""
+    """True for a git operand before `--` that git takes for a path: magic, a wildcard, or a path that exists; no revision form (`^{`, `@{`, `:/`)."""
+    if operand.startswith(":/") or "^{" in operand or "@{" in operand:
+        return False
     return (re.match(r":[!^(]", operand) is not None or re.search(r"[*?\[]", operand) is not None
             or os.path.lexists(absolute(operand, folder, home)))
 
@@ -617,7 +636,7 @@ class Folders:
         self.last = ""
 
     def enter(self) -> list[str]:
-        return self.ok if self.join == "&&" else self.bad if self.join == "||" else union(self.ok, self.bad)
+        return self.ok if self.join == "&&" else self.bad if self.join == "||" else union(self.ok, self.bad) or self.start
 
     def leave(self, ok: list[str], bad: list[str]) -> None:
         self.before = (self.ok, self.bad, self.join)
@@ -662,7 +681,7 @@ class Folders:
         elif op == "&":
             self.begin(union(self.ok, self.bad, self.start))
         elif not self.waiting:
-            self.join, self.start = ";", union(self.ok, self.bad)
+            self.join, self.start = ";", union(self.ok, self.bad) or self.start
 
     def branch(self, word: str) -> None:
         if not self.frames:
@@ -696,6 +715,7 @@ def walk(command: str, folder: str, home: str, assigned: list[tuple[str, str]] |
     """Each simple command with a folder it can run in: one entry per folder, two after a `cd` that can fail or be skipped."""
     shell = Folders(folder)
     found: list[tuple[list[str], str]] = []
+    made: set[str] = set()
     for item in simple_commands(_parsed(command)):
         if isinstance(item, str):
             shell.operator(item)
@@ -727,6 +747,13 @@ def walk(command: str, folder: str, home: str, assigned: list[tuple[str, str]] |
             if assigns:
                 shell.leave(shell.enter(), shell.enter())
             continue
+        closing = 0
+        while (len(words) > 1 and words[-1] == "}" and len(shell.frames) > closing
+               and shell.frames[-1 - closing].kind in CLOSERS["}"]):
+            words, closing = words[:-1], closing + 1
+        bare = next((k for k, word in enumerate(words) if word not in ("builtin", "command", "-p", "--")), 0)
+        if words[bare] in ("cd", "pushd", "popd"):
+            words = words[bare:]
         name, args = posixpath.basename(words[0]), words[1:]
         if name in ("for", "select", "case"):
             shell.push(name, detached)
@@ -735,7 +762,9 @@ def walk(command: str, folder: str, home: str, assigned: list[tuple[str, str]] |
         ok, bad = entry, entry
         if name not in ("cd", "pushd", "popd"):
             found += [(words, where) for where in entry]
-            if name in ("exit", "return") and not detached:
+            if name == "mkdir":
+                made |= {norm(path) for arg in args if not arg.startswith("-") for where in entry for path in moved(where, arg, home)[0]}
+            if name == "exit" and not detached and shell.join in ("&&", "||") and all(frame.kind == "(" for frame in shell.frames):
                 ok, bad = [], []
         elif not detached:
             targets = [arg for arg in args if not arg.startswith("-")] or (["~"] if name == "cd" else [])
@@ -744,8 +773,11 @@ def walk(command: str, folder: str, home: str, assigned: list[tuple[str, str]] |
             else:
                 moves = [(where, *moved(where, targets[0], home)) for where in entry]
                 ok = union(*[reached for _, reached, _ in moves])
-                bad = [where for where, _, fails in moves if fails or len(targets) > 1]
+                bad = [where for where, reached, fails in moves
+                       if len(targets) > 1 or fails and not (len(reached) == 1 and reached[0] != UNKNOWN_DIR and norm(reached[0]) in made)]
         shell.leave(*((bad, ok) if negated else (ok, bad)))
+        for _ in range(closing):
+            shell.close("}", detached)
     return found
 
 
