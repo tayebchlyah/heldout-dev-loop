@@ -236,6 +236,7 @@ def skill_dir(harness: str, env: Mapping[str, str]) -> Path:
 
 
 def docker_up() -> bool:
+    """True when `docker info` succeeds: the sandbox of an audit has its engine."""
     try:
         return subprocess.run(["docker", "info"], capture_output=True, timeout=10).returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -406,35 +407,64 @@ def excluded(repo: Path, record_sha: str, base: str, head: str) -> list[str]:
     return sorted(p for p in kit_matches(repo, head, changed, ref) & changed if only_upgrades(p))
 
 
+def plan_start(repo: Path, notes: Path | None) -> dict:
+    """The checks and reads every release plan starts with, nothing created: `{"error": ...}`, else `text` (the project
+    note), `audits` (folder), `head`, `runs` (`(n, path)` sorted) and `top` (repo top)."""
+    if notes is None:
+        return {"error": "notes path unresolved"}
+    note = project_note(notes)
+    if note is None:
+        return {"error": "no-project-note"}
+    try:
+        text = note.read_text()
+    except (OSError, ValueError) as exc:
+        return {"error": f"cannot read {note.name}: {type(exc).__name__}"}
+    status = run_git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no")
+    if status.returncode != 0:
+        return {"error": "git status failed"}
+    dirty = [e[3:] for e in status.stdout.split("\0") if e]
+    if dirty:
+        return {"error": "dirty", "paths": dirty}
+    audits = notes.absolute() / AUDITS
+    placeholders = sorted(str(p) for p in audits.rglob(".*.icloud")) if audits.is_dir() else []
+    if placeholders:
+        return {"error": "placeholder", "files": placeholders}
+    head = run_git(repo, "rev-parse", "HEAD")
+    if head.returncode != 0:
+        return {"error": "cannot resolve HEAD"}
+    runs = sorted(
+        (int(m.group(1)), p) for p in audits.iterdir() if p.is_dir() and (m := re.fullmatch(r"Run (\d+)", p.name))
+    ) if audits.is_dir() else []
+    top = run_git(repo, "rev-parse", "--show-toplevel").stdout.strip() or str(repo)
+    return {"text": text, "audits": audits, "head": head.stdout.strip(), "runs": runs, "top": top}
+
+
+def sandbox_images(top: str) -> dict:
+    """`security_audit.images` of `dev-loop.json` in the working tree at `top`, else `{}`."""
+    try:
+        config = json.loads((Path(top) / "dev-loop.json").read_text())
+    except (OSError, ValueError):
+        config = {}
+    audit = config.get("security_audit") if isinstance(config, dict) else None
+    images = audit.get("images") if isinstance(audit, dict) else None
+    return images if isinstance(images, dict) else {}
+
+
+def sandbox_plan(engine: bool, images: dict) -> dict:
+    """The `sandbox` key of a release plan."""
+    return {"engine": engine, "images": images, "runner": str(Path(__file__).resolve().parent / "sandbox-run.py")}
+
+
 def plan(repo: Path, notes: Path | None, harness: str, profile: str | None = None, budget: int | None = None,
          require_sandbox: bool = False) -> tuple[dict, int]:
     """The release-audit plan: run folder (created, the plan in its `plan.json`), scope, sandbox and skill. Exit 0, else 1
     with `error`, nothing created.
     `require_sandbox`: `no-sandbox` (`no-images`, else `no-engine`) after every other check."""
-    if notes is None:
-        return {"error": "notes path unresolved"}, 1
-    note = project_note(notes)
-    if note is None:
-        return {"error": "no-project-note"}, 1
-    try:
-        text = note.read_text()
-    except (OSError, ValueError) as exc:
-        return {"error": f"cannot read {note.name}: {type(exc).__name__}"}, 1
-    status = run_git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no")
-    if status.returncode != 0:
-        return {"error": "git status failed"}, 1
-    dirty = [e[3:] for e in status.stdout.split("\0") if e]
-    if dirty:
-        return {"error": "dirty", "paths": dirty}, 1
-    audits = notes.absolute() / AUDITS
-    placeholders = sorted(str(p) for p in audits.rglob(".*.icloud")) if audits.is_dir() else []
-    if placeholders:
-        return {"error": "placeholder", "files": placeholders}, 1
-    head = run_git(repo, "rev-parse", "HEAD")
-    if head.returncode != 0:
-        return {"error": "cannot resolve HEAD"}, 1
-    head_sha = head.stdout.strip()
-    record = current_record(text)
+    start = plan_start(repo, notes)
+    if "error" in start:
+        return start, 1
+    head_sha, runs = start["head"], start["runs"]
+    record = current_record(start["text"])
     first = record is None
     base = None
     exclude: list[str] = []
@@ -442,19 +472,10 @@ def plan(repo: Path, notes: Path | None, harness: str, profile: str | None = Non
         base = expected_base(repo, record["sha"], head_sha)
         if base is not None:
             exclude = excluded(repo, record["sha"], base, head_sha)
-    runs = sorted(
-        (int(m.group(1)), p) for p in audits.iterdir() if p.is_dir() and (m := re.fullmatch(r"Run (\d+)", p.name))
-    ) if audits.is_dir() else []
     n = runs[-1][0] + 1 if runs else 1
-    out = audits / f"Run {n}"
-    top = run_git(repo, "rev-parse", "--show-toplevel").stdout.strip() or str(repo)
-    try:
-        config = json.loads((Path(top) / "dev-loop.json").read_text())
-    except (OSError, ValueError):
-        config = {}
-    audit = config.get("security_audit") if isinstance(config, dict) else None
-    images = audit.get("images") if isinstance(audit, dict) else None
-    if require_sandbox and not (isinstance(images, dict) and images):
+    out = start["audits"] / f"Run {n}"
+    images = sandbox_images(start["top"])
+    if require_sandbox and not images:
         return {"error": "no-sandbox", "reason": "no-images"}, 1
     engine = docker_up()
     if require_sandbox and not engine:
@@ -464,6 +485,7 @@ def plan(repo: Path, notes: Path | None, harness: str, profile: str | None = Non
     except FileExistsError:
         return {"error": "run-folder-exists", "output": str(out)}, 1
     result = {
+        "mode": "phases",
         "run": f"Run {n}",
         "output": str(out),
         "head": head_sha,
@@ -474,11 +496,7 @@ def plan(repo: Path, notes: Path | None, harness: str, profile: str | None = Non
         "base": base,
         "exclude": exclude,
         "prior_runs": [str(p) for _, p in runs],
-        "sandbox": {
-            "engine": engine,
-            "images": images if isinstance(images, dict) else {},
-            "runner": str(Path(__file__).resolve().parent / "sandbox-run.py"),
-        },
+        "sandbox": sandbox_plan(engine, images),
         "skill": str(skill_dir(harness, os.environ)),
     }
     (out / "plan.json").write_text(json.dumps(result))
@@ -737,6 +755,10 @@ def cmd_release_plan(args: argparse.Namespace) -> int:
         return emit({"error": str(exc)}, 1)
     if "security-audit" in old_layout(notes):
         return emit({"error": "old-notes-layout", "fix": "devloop.py notes-migrate"}, 1)
+    if args.mode == "unit":
+        import release_unit_plan
+
+        return emit(*release_unit_plan.plan(repo, notes, args.harness))
     return emit(*plan(repo, notes, args.harness, args.profile, args.budget, args.require_sandbox))
 
 

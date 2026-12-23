@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-import support  # noqa: F401
+import support
 
 import size
 
+DEVLOOP = support.SKILL_ROOT / "scripts" / "devloop.py"
 KIT_FILE = ".agents/skills/dev-loop/SKILL.md"
 MANIFEST = ".dev-loop/MANIFEST.json"
 NOTE = "# Demo\n\n## Deferred\n\n## Gardener\n\n## Release audits\n"
@@ -36,11 +39,22 @@ class UnitCase(unittest.TestCase):
         self.notes = self.root / "Demo"
         self.notes.mkdir()
         (self.notes / "Project Note.md").write_text(NOTE)
+        self.cache = self.root / "cache"
+        self.skill = self.root / "skill"
+        (self.skill / "unit-review").mkdir(parents=True)
+        (self.skill / "unit-review" / "plan-units.cjs").write_text("")
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "t")
         self.git("config", "user.email", "t@t")
         self.commit({"src/app.py": "print(1)\n", "tests/test_app.py": "pass\n", "README.md": "# Demo\n",
                      KIT_FILE: "kit\n", MANIFEST: manifest({KIT_FILE: sha256("kit\n")})})
+
+    def cli(self, command: str, *args: str, env: dict | None = None) -> tuple[dict, int]:
+        values = {**os.environ, "DEV_LOOP_NOTES": str(self.notes), "DEVLOOP_TEST_SECURITY_AUDIT_DIR": str(self.skill),
+                  "XDG_CACHE_HOME": str(self.cache), **(env or {})}
+        done = subprocess.run([sys.executable, str(DEVLOOP), command, "--repo", str(self.repo), *args],
+                              capture_output=True, text=True, env=values)
+        return json.loads(done.stdout), done.returncode
 
     def git(self, *args: str) -> str:
         return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True, text=True).stdout.strip()

@@ -1,0 +1,97 @@
+"""`release-plan --mode unit`: the run folder, the private work folder and the upstream planner command of a unit audit."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shlex
+from pathlib import Path
+
+import release
+import release_scope
+import size
+
+
+def last_baseline(runs: list[tuple[int, Path]]) -> str | None:
+    for _, run in reversed(runs):
+        try:
+            meta = json.loads((run / "run-metadata.json").read_text())
+        except (OSError, ValueError):
+            continue
+        baseline = run / "report" / "baseline.json"
+        if (isinstance(meta, dict) and meta.get("run_status") == "complete" and meta.get("profile") == "unit"
+                and baseline.is_file()):
+            return str(baseline)
+    return None
+
+
+def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
+    """The plan of a unit audit: run folder and private work folder (created, the plan in `<output>/plan.json`), scope
+    and planner command. Exit 0, else 1 with `error`, nothing created."""
+    start = release.plan_start(repo, notes)
+    if "error" in start:
+        return start, 1
+    skill = release.skill_dir(harness, os.environ)
+    script = skill / "unit-review" / "plan-units.cjs"
+    if not script.is_file():
+        return {"error": "old-skill", "skill": str(skill)}, 1
+    top, head, audits, runs = start["top"], start["head"], start["audits"], start["runs"]
+    scope, exclude = release_scope.planned(Path(top), head, size.tree(Path(top), head))
+    sandbox = release.sandbox_plan(release.docker_up(), release.sandbox_images(top))
+    source = audits / "THREAT-MODEL.md"
+    model = source.read_bytes() if source.is_file() else None
+    baseline = last_baseline(runs)
+
+    n = runs[-1][0] + 1 if runs else 1
+    out = audits / f"Run {n}"
+    xdg = os.environ.get("XDG_CACHE_HOME", "")
+    cache = Path(xdg) if os.path.isabs(xdg) else Path.home() / ".cache"
+    work = cache / "dev-loop" / "audit" / hashlib.sha256(top.encode()).hexdigest()[:12] / f"Run {n}"
+    try:
+        work.parent.mkdir(parents=True, exist_ok=True)
+        work.mkdir(mode=0o700)
+    except OSError as exc:
+        if os.path.lexists(work):
+            return {"error": "run-folder-exists", "output": str(work)}, 1
+        return {"error": f"cannot create {work}: {type(exc).__name__}"}, 1
+    try:
+        out.mkdir(parents=True)
+    except FileExistsError:
+        work.rmdir()
+        return {"error": "run-folder-exists", "output": str(out)}, 1
+
+    threat_model = None
+    if model is not None:
+        copy = work / "context" / "THREAT-MODEL.md"
+        copy.parent.mkdir()
+        copy.write_bytes(model)
+        threat_model = str(copy)
+    planner = ["node", str(script), "--repo", top, "--out", str(work / "plan"), "--skip-symlinks"]
+    planner += [word for path in scope for word in ("--scope", path)]
+    planner += [word for path in exclude for word in ("--exclude", path)]
+    if threat_model is not None:
+        planner += ["--threat-model", threat_model]
+    if baseline is not None:
+        planner += ["--baseline", baseline, "--stale-only"]
+    result = {
+        "mode": "unit",
+        "run": f"Run {n}",
+        "output": str(out),
+        "head": head,
+        "first": release.current_record(start["text"]) is None,
+        "profile": "unit",
+        "budget": None,
+        "scope": "whole",
+        "base": None,
+        "exclude": exclude,
+        "prior_runs": [str(p) for _, p in runs],
+        "sandbox": sandbox,
+        "skill": str(skill),
+        "work": str(work),
+        "threat_model": threat_model,
+        "baseline": baseline,
+        "planner": shlex.join(planner),
+    }
+    (out / "plan.json").write_text(json.dumps(result))
+    return result, 0
