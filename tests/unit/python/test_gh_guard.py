@@ -117,7 +117,8 @@ class GhGuardTests(GuardRepo, unittest.TestCase):
         self.assert_refused(["echo 'api -X POST repos/o/r/releases' | xargs gh", "echo v1.0.0 | xargs gh release view"], CANNOT)
 
     def test_a_line_that_fails_to_parse_asks_when_it_holds_gh(self) -> None:
-        self.assert_refused(["gh pr merge 7 --admin --subject $'Fix the user\\'s bug'",
+        self.assert_refused(["gh pr merge 7 --admin --subject $'Fix the user\\'s bug'"], "a merge that bypasses branch protection")
+        self.assert_refused(["gh pr merge 7 --admin --subject 'Fix the user's bug'",
                              "echo it's; gh api -X POST repos/o/r/releases"], CANNOT)
         self.assert_refused(["gh release delete v1.0.0 -y  # don't keep it", "# Don't wait\ngh release delete v1.0.0\n# It's gone"], "a gh release delete")
         self.assert_allowed(["echo don't", "grep -rn 'don't"])

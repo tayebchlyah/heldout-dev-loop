@@ -279,21 +279,51 @@ MASK = "$" + chr(96) + "{},*?[<>"
 # #465: the substitutions scan() took out of the line: (source, text).
 NESTED = 0x100000
 BODIES = []
+# #465: the marks that stand for a heredoc body, and the program name found inside a mark.
+HEREDOCS, NAMES = set(), {}
 MARK = re.compile(r"\$([\U00100000-\U0010ffff])")
 OPENERS = SHELL_WORDS | {"time"}
+WRAPPERS = {"sudo", "doas", "command", "builtin", "exec", "env", "timeout", "nice", "nohup", "time", "stdbuf", "caffeinate", "setsid",
+            "noglob", "nocorrect", "coproc", "xargs"}
+WRAPPER_VALUE = {"sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from"},
+                 "env": {"-u", "--unset", "-C", "--chdir", "-P", "-S", "--split-string"},
+                 "nice": {"-n", "--adjustment"}, "timeout": {"-s", "--signal", "-k", "--kill-after"},
+                 "doas": {"-u", "-C"}, "stdbuf": {"-i", "-o", "-e"}, "caffeinate": {"-t", "-w"},
+                 "xargs": {"-I", "-n", "-P", "-L", "-s", "-E", "-d", "-J", "-R", "-S", "-a"}}
 SUBST = re.compile(r"\$(?:\\\n)*\(")
 PROCESS = re.compile(r"[<>]\(")
 WORD = re.compile(r"(\w+|[!{])(?=[\s;&|()]|$)")
 COMMENT = re.compile(r"#[^\n]*")
 PIECE = re.compile(r"\\.?|\$\$|<<<|<<(-?)[ \t]*((?:\\.|'[^']*'|\"[^\"]*\"|[^\s;&|()<>\\'\"])+)|<<|.", re.S)
 SINGLE = re.compile(r"'[^']*(?:'|$)")
-ANSI = re.compile(r"'(?:[^'\\]|\\.)*(?:'|\\?\Z)", re.S)
+ANSI = re.compile(r"'((?:[^'\\]|\\.)*)('|\\?\Z)", re.S)
 TICKED = re.compile(r"((?:[^\\" + BT + r"]|\\.)*)(?:" + BT + r"|\\?\Z)", re.S)
+ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{1,2})|([0-7]{1,3})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([ntabefrv\\'\"]))")
+ESCAPES = dict(zip("ntabefrv\\'\"", "\n\t\a\b\x1b\f\r\v\\'\""))
 
 
-def mark(source, text):
+def put_mark(source, text, heredoc=False):
+    n = len(BODIES)
     BODIES.append((source, text))
-    return "$" + chr(NESTED + len(BODIES) - 1)
+    NAMES.pop(n, None)
+    (HEREDOCS.add if heredoc else HEREDOCS.discard)(n)
+    return "$" + chr(NESTED + n)
+
+
+def heredoc_body(word):
+    m = MARK.fullmatch(word)
+    return bool(m) and ord(m[1]) - NESTED in HEREDOCS
+
+
+def ansi(m):
+    # #465: $'...' as a single-quoted word; a decoded surrogate or a character the parser uses as a mark becomes ?.
+    def decode(e):
+        if e[5]:
+            return ESCAPES[e[5]]
+        n = int(e[1] or e[2] or e[3] or e[4], 8 if e[2] else 16)
+        return "?" if 0xD800 <= n <= 0xF8FF or n >= 0x100000 else chr(n)
+
+    return SQ + ESCAPE.sub(decode, m[1]).replace(SQ, "'\"'\"'") + (SQ if m[2] == SQ else "")
 
 
 def ticks(cmd, i, more=""):
@@ -313,7 +343,7 @@ def quoted(cmd, i, end, dq=True):
             i += 2
         elif subst or c == BT:
             text, j = scan(cmd, subst.end(), True) if subst else ticks(cmd, i, '"' if dq else "")
-            out.append(mark(cmd[i:j], text))
+            out.append(put_mark(cmd[i:j], text))
             i = j
         elif c == "{" and out[-1:] == ["$"] or c == '"' and end not in ('"', ""):
             text, i = quoted(cmd, i + 1, "}" if c == "{" else c, dq or c == '"')
@@ -332,7 +362,7 @@ def quoted(cmd, i, end, dq=True):
 
 def scan(cmd, i=0, closing=False):
     # #100: (text, index past the closing ")"); cases: open case statements; start, fresh: a command, a word may begin.
-    out, docs, cases, start, fresh, last = [], [], 0, True, True, ""
+    out, docs, cases, start, fresh, last, begin = [], [], 0, True, True, "", i
     while i < len(cmd):
         c, subst = cmd[i], SUBST.match(cmd, i) or PROCESS.match(cmd, i)
         if cmd.startswith("\\\n", i):
@@ -351,12 +381,14 @@ def scan(cmd, i=0, closing=False):
             elif c not in " \t\n;&|()":
                 start, last = False, ""
         if c == "{" and out[-1:] == ["$"] or c == '"':
+            if c == '"' and out[-1:] == ["$"]:
+                out.pop()
             text, i = quoted(cmd, i + 1, "}" if c == "{" else c, c == '"')
             out.append(c + text)
             fresh = False
         elif subst or c == BT:
             text, j = scan(cmd, subst.end(), True) if subst else ticks(cmd, i)
-            out.append(mark(cmd[i:j], text))
+            out.append(put_mark(cmd[i:j], text))
             i, fresh = j, False
         elif c == "(":
             text, i = scan(cmd, i + 1, True)
@@ -369,21 +401,36 @@ def scan(cmd, i=0, closing=False):
             i, start, fresh = i + 1, True, True
         elif c == "\n":
             out.append(";")
+            line = cmd[begin:i]
+            shell = docs and (re.search(r"\$\{?(SHELL|BASH)\b", line) or STRINGS & {os.path.basename(w) for w in SPLIT.split(line)})
             i += 1
             for dash, word, live in docs:
                 # allow-comment: dependency, bash ends a heredoc in $( ) at EOF), on one line with the parenthesis.
                 end = re.compile("^" + ("\t*" if dash else "") + re.escape(word) + (r"(?=\)|$)" if closing else "$"), re.M).search(cmd, i)
                 if end or live and not closing:
                     body = cmd[i:end.start() if end else len(cmd)]
-                    out.append(scan(quoted(body, 0, "")[0] if live else body)[0] + ";")
+                    text = quoted(body, 0, "")[0] if live else body
+                    if live and shell:
+                        # #465: the shell the body feeds reads \$( and an escaped backtick as substitutions.
+                        for c in "$" + BT:
+                            text = text.replace(chr(0xE000 + MASK.index(c)), c)
+                    out.append(put_mark(body, scan(text)[0], True) + ";")
                     i = end.end() + (cmd[end.end():end.end() + 1] != ")") if end else len(cmd)
-            docs, start, fresh = [], True, True
+            docs, start, fresh, begin = [], True, True, i
         else:
-            m = ((ANSI if out[-1:] == ["$"] else SINGLE) if c == "'" else piece).match(cmd, i)
+            dollar = c == "'" and out[-1:] == ["$"]
+            m = ((ANSI if dollar else SINGLE) if c == "'" else piece).match(cmd, i)
             part = m.group()
             if c == "<" and m.group(2):
                 docs.append((m.group(1), re.sub(r"\\(.)|['\"]", r"\1", m.group(2)), not re.search(r"['\"\\]", m.group(2))))
-            out.append(re.sub(r"['\"\\]", "", part) if piece is COMMENT else part)
+            if dollar:
+                out.pop()
+                out.append(ansi(m))
+            elif piece is COMMENT:
+                # #465: zsh runs a substitution in a comment of $(( )).
+                out.append(quoted(re.sub(r"['\"\\]", "", part), 0, "")[0])
+            else:
+                out.append(part)
             i, start = m.end(), start or part in (";", "&", "|")
             fresh = part in (" ", "\t", ";", "&", "|", "<<", "<<<")
     return "".join(out), i
@@ -414,12 +461,12 @@ def mask_quoted(cmd):
     return "".join(out)
 
 
-def plain(word):
+def literal(word):
     return "".join(MASK[ord(c) - 0xE000] if 0xE000 <= ord(c) < 0xE000 + len(MASK) else c for c in word)
 
 
 def unmask(word):
-    word = plain(word)
+    word = literal(word)
     while MARK.search(word):
         word = MARK.sub(lambda m: BODIES[ord(m.group(1)) - NESTED][0], word)
     return word
@@ -460,38 +507,124 @@ def segments(cmd):
         yield seg, ""
 
 
-def program(word):
-    # #465: the program a word names, also as $SHELL or as an argument in a substitution: $(which git).
-    text = unmask(word)
-    if SHELL_NAME.fullmatch(text) and len(text.split()) == 1:
-        return "sh"
-    if MARK.fullmatch(word):
+def from_body(n):
+    # #465: the program a substitution prints, read from the arguments of its commands: $(which git).
+    if n not in NAMES:
         try:
-            words = [os.path.basename(plain(w)) for seg, _ in segments(mask_quoted(nested(word)[0][1])) for w in seg[1:]]
+            words = [w for seg, _ in segments(mask_quoted(BODIES[n][1])) for w in seg[1:]]
         except ValueError:
             words = []
-        return next((w for w in words if w in STRINGS | {"git", "gh"}), "")
-    return os.path.basename(text)
+        NAMES[n] = next((name for name in map(program, words) if name in STRINGS | {"git", "gh"}), "")
+    return NAMES[n]
+
+
+def program(word):
+    # #465: the program a word names: its text without the marks, else what the substitutions print. $SHELL is sh.
+    text = literal(word)
+    if SHELL_NAME.fullmatch(text) and len(text.split()) == 1:
+        return "sh"
+    bare = os.path.basename(MARK.sub("", text))
+    if bare:
+        return bare
+    return next(filter(None, (from_body(ord(c) - NESTED) for c in MARK.findall(text.rpartition("/")[2]))), "")
+
+
+def command_index(seg):
+    wrapper, duration, i = None, False, 0
+    while i < len(seg):
+        w = seg[i]
+        if re.match(r"[A-Za-z_][A-Za-z0-9_]*=", w) or w in SHELL_WORDS:
+            pass
+        elif os.path.basename(w) in WRAPPERS:
+            wrapper = os.path.basename(w)
+            duration = wrapper == "timeout"
+            if wrapper == "command" and seg[i + 1:i + 2] in (["-v"], ["-V"]):
+                return None
+        elif wrapper and w.startswith("-"):
+            if w in WRAPPER_VALUE.get(wrapper, ()):
+                i += 1
+        elif duration:
+            duration = False
+        else:
+            return i
+        i += 1
+    return None
+
+
+def starts(words):
+    # #465: the positions where a command of the segment begins.
+    at = {command_index(words)} | {k + 1 for k, w in enumerate(words) if w in ("-exec", "-execdir", "-ok", "-okdir")}
+    return {k for k in at if k is not None and k < len(words)}
+
+
+def split_strings(seg):
+    # allow-comment: dependency, env -S (--split-string) runs its value plus the words after it as one command.
+    for e, w in enumerate(seg):
+        if os.path.basename(w) == "env":
+            c = command_index(seg[e:])
+            for k in range(e + 1, len(seg) if c is None else e + c):
+                m = re.fullmatch(r"(?:-[A-Za-z0-9]*?S|--s[a-z-]*)=?(.*)", seg[k], re.S)
+                if m:
+                    rest = seg[k + 1:]
+                    value = m.group(1) or (rest.pop(0) if rest else "")
+                    yield any(t.startswith(("-C", "--chdir")) for t in seg[e + 1:k]), value.replace("\\_", " ") + " " + shlex.join(rest)
+                    return
 
 
 def strings(seg):
-    # #465: the words a shell in the command runs as commands, with the marks of the substitutions they hold.
-    if any(program(w) in STRINGS for w in seg):
-        yield from (w for w in map(plain, seg) if any(c in w for c in " \t\n;&|"))
+    # #465: what a shell at a command position runs, as the shell reads it, with the marks of the substitutions it holds.
+    words = [literal(w) for w in seg]
+    for k in sorted(starts(words)):
+        name, rest = program(seg[k]), words[k + 1:]
+        if name in ("eval", "ssh") and rest:
+            yield " ".join(rest)
+        elif name in SHELLS | {"su"}:
+            flag = False
+            for w in rest:
+                if re.fullmatch(r"[-+][A-Za-z]*c[A-Za-z]*", w):
+                    flag = True
+                elif flag and not w.startswith(("-", "+")):
+                    yield w
+                    break
+
+
+def stand_in(m, runs):
+    # #465: what the text rules of git-guard.sh read in place of a substitution.
+    source = BODIES[ord(m.group(1)) - NESTED][0]
+    if source[0] in "<>":
+        return "/dev/fd/63"
+    return "devloop.py" if runs and "devloop" in source else "$_"
+
+
+def flat_word(word):
+    if word and not SPECIAL.search(word):
+        return word
+    return SQ + re.sub(r"\s", " ", word.replace(SQ, "\u2019")) + SQ
 
 
 def flat(text, first=0):
     try:
-        segs = [seg for seg, _ in segments(mask_quoted(text)) if seg]
-        lines = [MARK.sub("$_", plain(text))]
+        segs = [seg for seg, _ in segments(mask_quoted(text))]
     except ValueError:
-        segs, lines = [], [unmask(text)]
+        segs = []
+    lines = [MARK.sub("$_", literal(text))]
     for seg in segs:
-        words = [unmask(MARK.sub(lambda m: "/dev/fd/63" if nested(m.group(1))[0][0][0] in "<>" else m.group(), w)) for w in seg]
-        lines.append(" ".join("'" + re.sub(r"\s", " ", w.replace("'", "")) + "'" if not w or SPECIAL.search(w) else w for w in words))
-        for line in strings(seg):
-            at = len(BODIES)
-            lines.append(flat(scan(line)[0], at))
+        seg = [w for w in seg if not heredoc_body(w)]
+        if not seg:
+            continue
+        words = [literal(w) for w in seg]
+        at = starts(words)
+        runs = any(n.startswith("python") or n in SHELLS | {"uv", "env"} for n in map(os.path.basename, words))
+        shown = []
+        for k, word in enumerate(words):
+            name = program(word) if k in at and MARK.search(word) else ""
+            if name not in STRINGS | {"git", "gh"}:
+                name = MARK.sub(lambda m: stand_in(m, runs or k in at), word)
+            shown.append(flat_word(name))
+        lines.append(" ".join(shown))
+        for line in [*strings(seg), *(line for _, line in split_strings(words))]:
+            mark_count = len(BODIES)
+            lines.append(flat(scan(line)[0], mark_count))
     return "\n".join(lines + [flat(inner, first) for _, inner in nested(text, first)])
 
 
