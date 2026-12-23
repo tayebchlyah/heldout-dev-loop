@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from devloop import security_audit_dir  # noqa: E402
 
 
-SECURITY_AUDIT_COMMIT = "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
-SECURITY_AUDIT_TREE = "ccbc33ed119b28c3ef7b44a7e2081ab191ad63af"
+SECURITY_AUDIT_COMMIT = "ff8913ca900023b4b50b7d0db54fb9c321d7d29f"
+SECURITY_AUDIT_TREE = "bf3bd9717224b862e74f370be9d34b163c6e3d67"
 SECURITY_AUDIT_INSTALL = (
     f"npx skills add https://github.com/cloudflare/security-audit-skill/tree/{SECURITY_AUDIT_COMMIT} "
     "--skill security-audit --global --agent claude-code codex"

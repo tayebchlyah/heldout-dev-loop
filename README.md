@@ -148,7 +148,7 @@ Credits:
 - `ponytail`: [https://github.com/DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), MIT, v5.4.0. The code volume rules.
 - `pstack`: [https://github.com/cursor/plugins/tree/main/pstack](https://github.com/cursor/plugins/tree/main/pstack), MIT (`pstack/LICENSE`), 0.15.51. The principles, the merge danger ladder, the benchmark checklist and the verify skill.
 - `codex-sandbox`: [https://github.com/openai/codex](https://github.com/openai/codex), Apache-2.0, rust-v0.179.0. The Seatbelt policies; license and NOTICE in `skill/references/licenses/Codex Sandbox.txt`.
-- `security-audit`: [https://github.com/cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill), MIT, pinned commit `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8`. The Stage 6 security verifier and `/release-audit`.
+- `security-audit`: [https://github.com/cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill), MIT, pinned commit `ff8913ca900023b4b50b7d0db54fb9c321d7d29f`. The Stage 6 security verifier and `/release-audit`.
 
 The vendor text under `## Scope, Claude Code` and `## Scope, Codex` in `skill/references/building.md` comes from the Anthropic Claude prompting docs (https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-1 and https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5) and the OpenAI Codex docs (https://developers.openai.com/api/docs/guides/latest-model).
 
