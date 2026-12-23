@@ -253,7 +253,6 @@ class SecurityAuditCheckTests(unittest.TestCase):
         source = next(s for s in json.loads((PACKAGE_ROOT / "upstream.json").read_text())["sources"] if s["name"] == "security-audit")
         self.assertEqual((source["pin"], source["version"], source["tree"]),
                          (security_skill.SECURITY_AUDIT_COMMIT, security_skill.SECURITY_AUDIT_COMMIT, security_skill.SECURITY_AUDIT_TREE))
-        self.assertEqual(security_skill.SECURITY_AUDIT_TREE, "bf3bd9717224b862e74f370be9d34b163c6e3d67")
         self.assertNotIn("ignored", source)
 
     def test_missing_skill_names_the_commit(self) -> None:

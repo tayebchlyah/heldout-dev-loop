@@ -1,4 +1,4 @@
-"""`devloop.py release-record`: the `accept` carry (release_carry.py)."""
+"""`devloop.py release-record`: the `accept` and `close` carry (release_carry.py)."""
 
 from __future__ import annotations
 

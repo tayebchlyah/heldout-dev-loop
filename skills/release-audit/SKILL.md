@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 User asked for the audit before a release tag. Do this, in order. Run in the main worktree, at the commit to tag. CLI: `python3 .agents/skills/dev-loop/scripts/devloop.py <command>`. `$NOTES`: output of `python3 .agents/skills/dev-loop/scripts/notes_path.py`. Pass `--harness claude` or `--harness codex` for the harness you run in.
 
-Mode. `/release-audit` (Codex `$release-audit`) arguments hold `--mode phases`, or `--profile`, `--budget` or `--no-sandbox` (only that mode has them): section "Six-phase audit". Else: section "Unit review". Run one section, never both.
+Mode. `/release-audit` (Codex `$release-audit`) arguments. Only `--mode phases` selects section "Six-phase audit". `--profile`, `--budget` or `--no-sandbox` without `--mode phases`: say that they need `--mode phases`, stop, start nothing. Else: section "Unit review", the unit audit. Run one section, never both.
 
 ## Unit review
 
@@ -63,7 +63,7 @@ Reviewers only read: no target code runs, no sandbox needed. You drive the scrip
 
 ## Six-phase audit (--mode phases)
 
-1. Run `release-plan --mode phases --harness <harness> --require-sandbox`. Arguments of `/release-audit` (Codex `$release-audit`) hold `--no-sandbox`: run it without `--require-sandbox`. JSON: `run`, `output`, `head`, `first`, `profile`, `budget`, `scope`, `base`, `exclude`, `prior_runs`, `sandbox` (`engine`, `images`, `runner`), `skill`. On `error`: stop, report it, change nothing. On `no-sandbox`: stop, report the `reason` and its fix, change nothing. `no-images`: add `security_audit.images` to `dev-loop.json`, or run `/release-audit --no-sandbox` for a source-only audit. `no-engine`: start Docker; in Codex, restart with `codex -c default_permissions=dev-docker`. `--profile quick|standard|deep` and `--budget <n>` replace the computed values, only when the user gave them in the `/release-audit` arguments.
+1. Run `release-plan --mode phases --harness <harness> --require-sandbox`. Arguments of `/release-audit` (Codex `$release-audit`) hold `--no-sandbox`: run it without `--require-sandbox`. JSON: `run`, `output`, `head`, `first`, `profile`, `budget`, `scope`, `base`, `exclude`, `prior_runs`, `sandbox` (`engine`, `images`, `runner`), `skill`. On `error`: stop, report it, change nothing. On `no-sandbox`: stop, report the `reason` and its fix, change nothing. `no-images`: add `security_audit.images` to `dev-loop.json`, or run `/release-audit --mode phases --no-sandbox` for a source-only audit. `no-engine`: start Docker; in Codex, restart with `codex -c default_permissions=dev-docker`. `--profile quick|standard|deep` and `--budget <n>` replace the computed values, only when the user gave them in the `/release-audit` arguments.
 2. Tell the user: the profile, the scope, the budget. A run can take hours and cost tens of dollars (the trial: 30 min, 19 USD for 2 subsystems at `quick`). Go on at once: do not wait for a confirmation.
 3. Build the sandbox paragraph from `sandbox`, text below. `<runner>` = `sandbox.runner` (the path of `sandbox-run.py`), `<names>` = the keys of `sandbox.images`. `<repo top>` = the top folder of the main worktree. Leave `<agent scratch dir>` as written: the `security-audit` skill fills it with each agent's scratch folder. `--no-sandbox` only drops the check of step 1: this step still uses the sandbox when `sandbox` has one, else the run is source-only.
    - `engine` true and at least one image:
@@ -88,9 +88,9 @@ Reviewers only read: no target code runs, no sandbox needed. You drive the scrip
      - `audit-run report --summary <file>`: the three report files, from your security posture summary.
    - The budget, wave and priority rules stay the skill's.
 5. Run `release-record --run <output> [--base <base>] --harness <harness>`. `--base` only when `base` is not null.
-   - `run-incomplete`: read `incomplete_reason` in `<output>/run-metadata.json`, report it. Tell the user the next `/release-audit --mode phases` (Codex `$release-audit --mode phases`) continues the same ledger (it is in `prior_runs`), with `--budget` or `--profile` when the budget ran out. Stop.
+   - `run-incomplete`: read `incomplete_reason` in `<output>/run-metadata.json`, report it. Tell the user the next `/release-audit --mode phases` (Codex `$release-audit --mode phases`) continues the same ledger (it is in `prior_runs`), with `--mode phases --budget` or `--mode phases --profile` when the budget ran out. Stop.
    - Other `error` (`invalid-run`, `bad-run`, `already-recorded`): report it with its `tail`, stop.
 6. Run `release-check --sha HEAD`; run from `/release`, which gave the tag: `release-check --sha HEAD --for <tag>`.
-7. Report: the counts, the Deferred lines written, the `carried` items (an `accept` ruling carried forward), the `reopened` items (with `why` and `files`), the `low` lines written to `## Gardener` (a confirmed `low` or `informational` finding does not block the release), the `release-check` result with its reasons.
+7. Report: the counts, the Deferred lines written, the `carried` items (an `accept` or `close` ruling carried forward), the `reopened` items (with `why` and `files`), the `low` lines written to `## Gardener` (a confirmed `low` or `informational` finding does not block the release), the `release-check` result with its reasons.
 
 Never push a tag. Never edit the project note by hand.

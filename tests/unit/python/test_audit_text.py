@@ -52,6 +52,16 @@ class AuditTextTests(unittest.TestCase):
         self.assertIn("--mode phases", phases.split("\n1. ")[1].split("\n2. ")[0])
         self.assertIn("`/release-audit --mode phases`", phases.split("\n5. ")[1].split("\n6. ")[0])
 
+    def test_mode_argument_and_carried_rulings(self) -> None:
+        text = (ROOT / "skills" / "release-audit" / "SKILL.md").read_text()
+        mode = text.split("\nMode. ")[1].split("\n\n")[0]
+        for phrase in ['Only `--mode phases` selects section "Six-phase audit"',
+                       "`--profile`, `--budget` or `--no-sandbox` without `--mode phases`", "stop, start nothing"]:
+            self.assertIn(phrase, mode, phrase)
+        self.assertNotIn("--mode phases --mode", text)
+        self.assertNotIn("/release-audit --no-sandbox", (ROOT / "docs" / "configuration.md").read_text() + text)
+        self.assertIn("(an `accept` or `close` ruling carried forward)", text)
+
     def test_release_steps_name_the_kit_source_run(self) -> None:
         text = (ROOT / "reference" / "release.md").read_text()
         section = text.split("\n## First unit audit\n")[1].split("\n## ")[0]
