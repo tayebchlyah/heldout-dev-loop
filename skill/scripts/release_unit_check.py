@@ -206,7 +206,7 @@ def rank(record: dict) -> int:
     return {"confirmed": 2, "refuted": 0, "not-security": 0}.get(record["verdict"], 1)
 
 
-# The join of sameDefect in the skill's unit-review/merge-units.cjs: allow-comment: dependency
+# sameDefect of unit-review/merge-units.cjs at ff8913ca900023b4b50b7d0db54fb9c321d7d29f: allow-comment: dependency
 def same_defect(a: dict, b: dict) -> bool:
     if a["file"] != b["file"]:
         return False

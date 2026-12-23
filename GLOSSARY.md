@@ -108,6 +108,10 @@ A feature whose pull request is merged and whose spec records the merge date.
 **Deferred**:
 A finding left for later, held in the project note, at most 20 open.
 
+**Unit audit**:
+The default release audit: read-only reviewers read the repo one unit at a time, and a later one reads again only the units whose files changed. Its unit is a group of files one reviewer reads, not the coverage unit of the six-phase audit.
+_Avoid_: unit release audit, unit review audit
+
 ## Notes and board
 
 **Notes folder**:
