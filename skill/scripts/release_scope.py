@@ -2,7 +2,8 @@
 paths that make an audit stale (`changed_code`).
 
 `entries` is `size.tree(top, commit)`, `kit` the copies of `kit_copies`. The audit leaves out test and doc files of a test
-folder that are no `agent_text`, and `kit`. No path of a harness folder is a test or a document, and a skill named `test`
+folder that are no `agent_text` and behind no harness link, and `kit`. A harness link is a symlink in a harness folder or
+named as one; each regular file at or under its target, or the target of a link reached from it, is code. No path of a harness folder is a test or a document, and a skill named `test`
 or `tests` is no test folder. `agent_text` is the text an agent loads as instructions: always planned, and it goes without
 review only when empty or matched by `audit_exempt`. A `doc` skip or an unlisted doc file is allowed only for a
 plain file with a document name outside the harness folders, a `not code` skip only for a plain file: mode 100644 and no
@@ -42,7 +43,7 @@ DOC_NAME = re.compile(r"(licen[sc]e|notice|copying|authors|contributors|changelo
 
 def test_folders(path: str) -> list[str]:
     dirs = path.split("/")[:-1]
-    return [d for parent, d in zip(["", *dirs], dirs) if not (d in TEST_FOLDERS and parent == "skills")]
+    return [d for parent, d in zip(["", *dirs], dirs) if not (d in TEST_FOLDERS and merge_check.apfs_fold(parent) == "skills")]
 
 
 def in_harness(path: str) -> bool:
@@ -60,26 +61,25 @@ def out_of_audit(path: str) -> bool:
     return merge_check.is_test_or_doc("/".join([*test_folders(path), path.split("/")[-1]]))
 
 
-def is_code(path: str, agent: set[str]) -> bool:
-    return path in agent or not out_of_audit(path)
+def is_code(path: str, code: set[str]) -> bool:
+    return path in code or not out_of_audit(path)
 
 
 def changed_code(repo: Path, base: str, commit: str, paths: list[str]) -> list[str]:
-    """The paths of `paths` (`merge_check.changed_paths`) that are code, with the agent text of both commits. A changed
-    symlink counts when the change makes unchanged text agent text. A tree git cannot read: every path."""
+    """The paths of `paths` (`merge_check.changed_paths`) that are code: by name or place, by the agent text or harness
+    links of either commit, or a symlink or submodule in either commit. A tree git cannot read: every path."""
     if not any(out_of_audit(p) for p in paths):
         return paths
     try:
         top = Path(os.fsdecode(size.git(repo, "rev-parse", "--show-toplevel")).strip())
-        new = size.tree(top, commit)
-        before, after = agent_text(top, size.tree(top, base), set()), agent_text(top, new, set())
+        code = set()
+        for entries in (size.tree(top, base), size.tree(top, commit)):
+            code |= split(top, entries, set())[2]
+            code |= {p for p in entries if entries[p][0] in (LINK, SUBMODULE)}
     except size.GitError:
         return paths
-    agent = before | after
-    if after - before - set(paths):
-        agent |= {p for p in new if new[p][0] == LINK}
-    agent = {os.fsencode(p).decode(errors="replace") for p in agent}
-    return [p for p in paths if is_code(p, agent)]
+    code = {os.fsencode(p).decode(errors="replace") for p in code}
+    return [p for p in paths if is_code(p, code)]
 
 
 def agent_text(top: Path, entries: dict, kit: set[str]) -> set[str]:
@@ -90,7 +90,7 @@ def agent_text(top: Path, entries: dict, kit: set[str]) -> set[str]:
     return split(top, entries, kit)[1]
 
 
-def split(top: Path, entries: dict, kit: set[str]) -> tuple[set[str], set[str]]:
+def split(top: Path, entries: dict, kit: set[str]) -> tuple[set[str], set[str], set[str]]:
     tests = {p for p in entries
              if entries[p][0] != SUBMODULE and TEST_FOLDERS & set(test_folders(p)) and out_of_audit(p)}
     folded = {p: merge_check.apfs_fold(p) for p in entries}
@@ -110,20 +110,28 @@ def split(top: Path, entries: dict, kit: set[str]) -> tuple[set[str], set[str]]:
     targets = {folded[p]: merge_check.apfs_fold(os.fsdecode(data[entries[p][1]])) for p in links}
     todo = [p for p in links
             if AGENT_NAME.fullmatch(name[p]) or name[p] in HARNESS_FOLDERS | AGENT_FOLDERS or placed(p)]
-    seen = set(todo)
-    while todo:
-        link = todo.pop()
-        end = link_end(targets, folded[link])
-        if end is None:
-            continue
-        for path, at in folded.items():
-            if at == end and link in text or path in text and (at == end or not end or at.startswith(end + "/")):
-                found.add(path)
-                if entries[path][0] == LINK and path not in seen:
-                    seen.add(path)
-                    todo.append(path)
+
+    def reached(todo: list[str], readable: set[str]) -> set[str]:
+        found, seen = set(), set(todo)
+        while todo:
+            link = todo.pop()
+            end = link_end(targets, folded[link])
+            if end is None:
+                continue
+            for path, at in folded.items():
+                if at == end and link in readable or path in readable and (
+                        at == end or not end or at.startswith(end + "/")):
+                    found.add(path)
+                    if entries[path][0] == LINK and path not in seen:
+                        seen.add(path)
+                        todo.append(path)
+        return found
+
+    found |= reached(todo, text)
+    harness = reached([p for p in links if in_harness(p) or name[p] in HARNESS_FOLDERS], set(entries))
     agent = {p for p in found - kit if entries[p][0] in FILE_MODES}
-    return kit | (tests - agent), agent
+    code = agent | {p for p in harness - kit if entries[p][0] in FILE_MODES}
+    return kit | (tests - code), agent, code
 
 
 def link_end(targets: dict[str, str], link: str) -> str | None:
@@ -197,13 +205,13 @@ def blobs(top: Path, ids: list[str]) -> dict[str, bytes]:
 def planned(top: Path, entries: dict, kit: set[str]) -> tuple[list[str], list[str]]:
     """`(scope, exclude)` of the unit planner, both sorted: the top entries and each large source file to plan, and the
     highest folders or files that hold only paths the audit leaves out."""
-    left_out, agent = split(top, entries, kit)
+    left_out, _, code = split(top, entries, kit)
     inside = set(entries) - left_out
     mixed = {folder for path in inside for folder in folders(path)}
     exclude = {next((f for f in folders(path) if f not in mixed), path) for path in left_out}
     scope = {p.split("/")[0] for p in entries} - exclude
     scope |= {p for p in inside if entries[p][2] > CODE_LIMIT and entries[p][0] not in (LINK, SUBMODULE)
-              and is_code(p, agent)}
+              and is_code(p, code)}
     return sorted(scope), sorted(exclude)
 
 
@@ -226,13 +234,13 @@ def coverage(top: Path, commit: str, entries: dict, kit: set[str], reviewed: dic
     listed = {p for paths in skipped.values() for p in paths}
     docs, not_code, lockfiles = (set(skipped.get(reason, [])) for reason in SKIP_REASONS)
     unreviewed, not_reviewed = [], []
-    left_out, agent = split(top, entries, kit)
+    left_out, agent, code = split(top, entries, kit)
     for path in sorted(set(entries) - left_out):
         mode, blob, length = entries[path]
         has_blob = mode != SUBMODULE
         if mode not in (LINK, SUBMODULE) and reviewed.get(path) == blob:
             continue
-        test_or_doc = not is_code(path, agent)
+        test_or_doc = not is_code(path, code)
         allowed = any(fnmatch.fnmatchcase(path, p) for p in patterns) or has_blob and (
             test_or_doc or mode == LINK or length == 0 or path in lockfiles and path not in agent)
         if not allowed and has_blob:

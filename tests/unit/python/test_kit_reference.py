@@ -122,7 +122,12 @@ class KitReferenceTests(KitFixture):
             (self.repo / path).parent.mkdir(parents=True)
             rehash(self.repo, path, (self.repo / source).read_text())
         rehash(self.repo, OTHER, "evil\n")
-        head = self.commit()
+        git(self.repo, "add", "-A")
+        blob = git(self.repo, "rev-parse", f"{self.sha}:package.json")
+        subprocess.run([*GIT, "-C", str(self.repo), "update-index", "--add", "--cacheinfo", "100644", blob, b"src/caf\xe9.py"],
+                       check=True)
+        git(self.repo, "commit", "-q", "-m", "c")
+        head = git(self.repo, "rev-parse", "HEAD")
         entries = size.tree(self.repo, head)
         self.assertEqual(release_scope.kit_copies(self.repo, head, entries), ({COPY, OTHER}, [COPY, OTHER]))
         git(self.repo, "tag", "v3.0.0", self.sha)

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -95,6 +96,7 @@ class ReleaseScopeTests(UnitCase):
             ("edited kit copy", {KIT_FILE: "edited"}, {}, [KIT_FILE], [], {}),
             ("loaded by a harness, beside a plain test folder", dict.fromkeys([*harness, "src/test/run.sh"], "a"), {},
              sorted(harness), [], {}),
+            ("skill named test, folder in another case", {"Skills/test/SKILL.md": "a"}, {}, ["Skills/test/SKILL.md"], [], {}),
             ("harness folder in another case", {".Claude/agents/y.test.md": "a"}, {}, [".Claude/agents/y.test.md"], [], {}),
             ("not code, upper-case doc ending", {"gen.py": "a", "NOTES.MD": "a"}, {"not code": ["gen.py"]}, [],
              ["NOTES.MD", "gen.py"], {"overflow": True}),
@@ -191,6 +193,23 @@ class ReleaseScopeTests(UnitCase):
         self.assertEqual(unreviewed, [p for p in agent if p != "k/agents/empty.md"])
         self.assertIn("k/agents/empty.md", not_reviewed)
 
+    def test_files_behind_a_harness_link_are_code(self) -> None:
+        links = {".claude/hooks": "../tests/hooks", ".claude/settings.json": "../tests/fx/settings.json",
+                 "tests/.claude": "home", "tests/hooks/more": "../more"}
+        behind = ["tests/fx/settings.json", "tests/home/settings.json", "tests/hooks/h.sh", "tests/more/m.sh"]
+        for link, target in links.items():
+            (self.repo / link).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / link).symlink_to(target)
+        self.git("add", "-f", *links)
+        base = self.commit(dict.fromkeys(behind, "a"))
+        excluded = self.planned()[1]
+        self.assertEqual([p for p in behind if any(p == e or p.startswith(e + "/") for e in excluded)], [])
+        self.assertEqual(self.coverage(absent=tuple(behind)), (behind, [".claude/hooks", ".claude/settings.json"]))
+        self.assertEqual(self.agent_text(), [])
+        head = self.commit(dict.fromkeys(behind, "b"))
+        self.assertEqual(release.stale_paths(self.repo, base, head, False), behind)
+        self.assertTrue(release.code_commit(self.repo, head, False))
+
     def test_more_doc_files_than_upstream_lists(self) -> None:
         names = [f"guide/{n}.md" for n in range(60)]
         self.commit(dict.fromkeys(names, "a"))
@@ -249,12 +268,31 @@ class ChangedCodeTests(UnitCase):
 
     def test_link_that_makes_old_text_agent_text_is_code(self) -> None:
         base = self.commit({"docs/no.md": "a"})
-        for link, expected in (("tests/AGENTS.md", ["tests/AGENTS.md"]), ("tests/plain.md", None)):
+        for link, expected in (("tests/AGENTS.md", ["tests/AGENTS.md"]), ("tests/plain.md", ["tests/plain.md"])):
             with self.subTest(link):
                 self.git("reset", "-q", "--hard", base)
                 (self.repo / link).symlink_to("../docs/no.md")
                 self.git("add", link)
                 self.assertEqual(release.stale_paths(self.repo, base, self.commit({}), False), expected)
+
+    def test_changed_links_submodules_and_bytes_are_code(self) -> None:
+        links = ("tests/gone", "tests/moved")
+        (self.repo / "tests" / "gone").symlink_to("test_app.py")
+        (self.repo / "tests" / "moved").symlink_to("test_app.py")
+        self.git("add", *links)
+        base = self.commit({"docs/x/SKILL.md": "a"})
+        (self.repo / "tests" / "moved").unlink()
+        (self.repo / "tests" / "moved").symlink_to("other.py")
+        (self.repo / "tests" / "gone").unlink()
+        self.git("add", "-A", *links)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{base},tests/vendor")
+        head = self.commit({})
+        self.assertEqual(release.stale_paths(self.repo, base, head, False), [*links, "tests/vendor"])
+
+        blob = self.git("rev-parse", f"{base}:docs/x/SKILL.md")
+        subprocess.run(["git", "-C", str(self.repo), "update-index", "--add", "--cacheinfo", "100644", blob,
+                        b"docs/x/caf\xe9.md"], check=True)
+        self.assertEqual(release.stale_paths(self.repo, head, self.commit({}), False), ["docs/x/caf\ufffd.md"])
 
 
 if __name__ == "__main__":
