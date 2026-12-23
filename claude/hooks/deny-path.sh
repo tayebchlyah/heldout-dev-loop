@@ -22,7 +22,8 @@
 # segment or a capital letter does not walk past the wall.
 # Search rule (#91), when a fragment is tests/acceptance: a subagent but spec-tester cannot run a recursive search (Grep, Glob, grep -r,
 # rg, git grep, find) whose root is tests/acceptance or a folder above it, unless it excludes the
-# suite; the engine is devloop.py search-wall of the kit, skipped when no kit CLI is found, and a
+# suite; the engine is devloop.py search-wall of the kit of the folder project_dir of git-pin.sh picks for the cwd
+# (the project for a nested clone), skipped when no kit CLI is found, and a
 # CLI error blocks. Not walled: wrappers (xargs, env, command, sh -c, bash -c, eval), and ls -R, tree,
 # fd, ag, ack, git ls-files. The audit path rule backs up the search tools.
 # Tool walls (#97): this hook runs only for implementer and spec-tester (their frontmatter), and from
@@ -48,7 +49,7 @@ esac
 WORD='(^|[^[:alnum:]_.-])([efr]?grep|rg|find)([^[:alnum:]_.-]|$)'
 kit_cli() {
   local dir top
-  for dir in "$(printf '%s' "$1" | jq -r '.cwd // empty')" "$CLAUDE_PROJECT_DIR"; do
+  for dir in "$(project_dir "$(printf '%s' "$1" | jq -r '.cwd // empty')")" "$CLAUDE_PROJECT_DIR"; do
     [ -n "$dir" ] || continue
     top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || continue
     [ -f "$top/.agents/skills/dev-loop/scripts/devloop.py" ] && { printf '%s' "$top/.agents/skills/dev-loop/scripts/devloop.py"; return; }
@@ -58,7 +59,7 @@ search_wall() {
   local cli out
   cli=$(kit_cli "$1")
   [ -n "$cli" ] || return 0
-  out=$(printf '%s' "$1" | python3 "$cli" search-wall 2>/dev/null) || fail "search check failed"
+  out=$(printf '%s' "$1" | python3 -I "$cli" search-wall 2>/dev/null) || fail "search check failed"
   printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1 || fail "search check failed"
   [ "$(printf '%s' "$out" | jq -r '.deny')" = true ] || return 0
   printf '%s\n' "$(printf '%s' "$out" | jq -r '.reason')" >&2

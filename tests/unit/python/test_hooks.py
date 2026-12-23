@@ -213,6 +213,123 @@ class ClaudeGateTests(unittest.TestCase):
                     self.assertFalse(marker.exists())
 
 
+class KitCliTests(unittest.TestCase):
+    STUB = ("import json, os, sys\nif sys.argv[1] == 'board' and 'KIT_BOARD' not in os.environ:\n    sys.exit()\n"
+            "text = '' if sys.argv[1] == 'seal-check' else sys.stdin.read()\n"
+            "with open(os.environ['KIT_LOG'], 'a') as log:\n"
+            "    log.write(json.dumps([KIT, sys.argv[1], json.loads(text)['cwd'] if text else os.getcwd()]) + '\\n')\n"
+            "print(json.dumps({'deny': False, 'reason': None}))\n")
+    IMPLEMENTER = {"agent_id": "a", "agent_type": "implementer"}
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.log = self.tmp / "log"
+        self.main = self.repo(self.tmp / "main")
+        self.git(self.main, "add", "-A")
+        self.git(self.main, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture")
+        self.tree = self.worktree(self.main, "tree", "-b", "feat/tree")
+        self.nested = self.repo(self.main / "vendor" / "clone")
+        write(self.nested / "json.py", "raise SystemExit('module of the clone')\n")
+
+    def git(self, repo: Path, *args: str) -> None:
+        subprocess.run(["git", "-C", str(repo), *args], check=True, stderr=subprocess.DEVNULL)
+
+    def kit(self, top: Path) -> Path:
+        write(top / ".agents/skills/dev-loop/scripts/devloop.py", f"KIT = {top.name!r}\n{self.STUB}")
+        return top
+
+    def repo(self, top: Path) -> Path:
+        top.mkdir(parents=True)
+        self.git(top, "init", "-q", "-b", "main")
+        write(top / "dev-loop.json", "{}\n")
+        write(top / "src" / "app.py", "x = 1\n")
+        return self.kit(top)
+
+    def worktree(self, repo: Path, name: str, *branch: str) -> Path:
+        self.git(repo, "worktree", "add", "-q", *branch, str(self.tmp / name), "main")
+        return self.kit(self.tmp / name)
+
+    def planted(self) -> Path:
+        core = self.nested / "core"
+        write(core / "HEAD", "ref: refs/heads/main\n")
+        write(core / "commondir", "../../../.git\n")
+        gate = """echo '["planted", "gate", ""]' >> "$KIT_LOG\""""
+        write(core / "dev-loop.json", json.dumps({"commands": {"gate": gate}}))
+        return core
+
+    def runs(self, script: str, args: tuple[str, ...], payload: dict, project: Path, cwd: Path,
+             quiet: bool = True, **extra: str) -> list[list[str]]:
+        self.log.write_text("")
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project), "KIT_LOG": str(self.log), "PYTHONPATH": ".", **extra}
+        result = subprocess.run(["bash", str(CLAUDE_HOOKS / script), *args], env=env, cwd=cwd, timeout=60,
+                                input=json.dumps({**payload, "cwd": str(cwd)}), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        if quiet:
+            self.assertEqual(result.stdout, "", result.stderr)
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def check(self, *rows: tuple) -> None:
+        for script, args, payload, in_nested, in_tree in rows:
+            for name, cwd, expected in [("nested clone", self.nested, in_nested),
+                                        ("subfolder of a linked worktree", self.tree / "src", in_tree)]:
+                with self.subTest(hook=script, command=expected[-1][1], cwd=name):
+                    self.assertEqual(self.runs(script, args, payload, self.main, cwd),
+                                     [[kit, command, str(folder)] for kit, command, folder in expected])
+
+    def test_search_walls_run_the_cli_of_the_project(self) -> None:
+        main, src, nested = self.main, self.tree / "src", self.nested
+        search = {**self.IMPLEMENTER, "tool_name": "Bash", "tool_input": {"command": "grep -rn x src"}}
+        self.check(("deny-acceptance-to-subagents.sh", (), search, [["main", "search-wall", nested]],
+                    [["main", "search-wall", src]]),
+                   ("deny-path.sh", ("tests/acceptance",), search, [["main", "search-wall", nested]],
+                    [["tree", "search-wall", src]]))
+
+    def test_skill_wall_and_pause_work_on_the_project(self) -> None:
+        main, src = self.main, self.tree / "src"
+        skill = {**self.IMPLEMENTER, "tool_name": "Skill", "tool_input": {"skill": "guide"}}
+        self.check(("deny-acceptance-to-subagents.sh", (), skill, [["main", "skill-wall", main]],
+                    [["tree", "skill-wall", src]]),
+                   ("pause.sh", (), {}, [["main", "pause", main]], [["tree", "pause", src]]))
+
+    def test_seal_works_on_the_project(self) -> None:
+        main, src = self.main, self.tree / "src"
+        self.check(("seal.sh", ("stop",), {}, [["main", "audit", main], ["main", "seal-check", main]],
+                    [["tree", "audit", src], ["tree", "seal-check", self.tree]]))
+
+    def test_seal_ignores_a_planted_git_dir_with_its_own_work_tree(self) -> None:
+        core = self.planted()
+        self.git(self.main, "config", "extensions.worktreeConfig", "true")
+        write(core / "config.worktree", "[core]\n\tworktree = ..\n")
+        self.assertEqual(self.runs("seal.sh", ("stop",), {}, self.main, core),
+                         [["main", "audit", str(self.main)], ["main", "seal-check", str(self.main)]])
+
+    def test_gate_runs_no_command_of_a_planted_git_dir(self) -> None:
+        self.assertEqual(self.runs("gate.sh", (), {"hook_event_name": "Stop"}, self.main, self.planted()), [])
+
+    def test_git_guard_runs_only_the_release_check_of_the_project(self) -> None:
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
+        self.git(self.nested, *identity, "commit", "-q", "--allow-empty", "-m", "clone")
+        self.git(self.nested, "tag", "v1.0.0")
+        self.git(self.main, "tag", "v1.0.0")
+        for command, path, expected in [("git push origin v1.0.0", "", []),
+                                        (f"git -C {self.main} push origin v1.0.0", ".",
+                                         [["main", "release-check", str(self.nested)]])]:
+            with self.subTest(command=command):
+                payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+                self.assertEqual(self.runs("git-guard.sh", (), payload, self.main, self.nested, quiet=False,
+                                           PYTHONPATH=path), expected)
+
+    def test_board_imports_no_module_of_the_cwd(self) -> None:
+        self.runs("board.sh", ("stop",), {}, self.main, self.nested, KIT_BOARD="1")
+        end = time.monotonic() + 30
+        while not self.log.read_text().endswith("\n") and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
+                         [["main", "board", str(self.nested)]])
+
+
 class HookGitPinTests(unittest.TestCase):
     """Each kit hook sources git-pin.sh before its first git or CLI call, and the pin starts no repo program (#155)."""
 

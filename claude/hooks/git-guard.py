@@ -1,6 +1,7 @@
 # The checker of git-guard.sh: the git push rule and the gh rule (#89: gh api, release, family writes,
 # pr merge --admin, extension and agent runs, and gh words it cannot read).
 # Run as python3 -I git-guard.py, with the env CMD (the command line), CWD (the hook cwd),
+# PROJECT (project_dir of git-pin.sh for CWD: the hook's own project),
 # RAW (set when the heredoc pass failed) and AGENT_ID (set for a subagent).
 # Prints nothing, or the rule on line 1 and the release-check suffix on line 2.
 import fnmatch, json, os, re, subprocess, sys, urllib.parse
@@ -54,6 +55,7 @@ API_FLAGS = {**dict.fromkeys(["-i", "--include", "--paginate", "--slurp", "--sil
                               "-t", "--template", "-p", "--preview", "--hostname", "--cache", "--input"], True)}
 EXPANDS = set("${}*?[~" + chr(96))
 START = os.environ["CWD"]
+PROJECT = os.environ.get("PROJECT") or START
 # Git refuses an alias that shadows a builtin. Empty when git cannot list them, so
 # every command from an unknown folder asks.
 _r = subprocess.run(["git", "--list-cmds=builtins"], capture_output=True, text=True)
@@ -133,7 +135,7 @@ def unreliable(cmd, segs):
 def other_repo(repo):
     # The command targets a repository other than the hook's own project.
     common = ("rev-parse", "--path-format=absolute", "--git-common-dir")
-    return git(repo, *common) != git(START, *common)
+    return git(repo, *common) != git(PROJECT, *common)
 
 
 def release_suffix(repo, args):
@@ -143,12 +145,12 @@ def release_suffix(repo, args):
         return ""
     if other_repo(repo):
         return "; release-check failed: another repository"
-    main = git(START, "worktree", "list", "--porcelain")[1].partition("\n")[0].removeprefix("worktree ")
+    main = git(PROJECT, "worktree", "list", "--porcelain")[1].partition("\n")[0].removeprefix("worktree ")
     cli = os.path.join(main, ".agents", "skills", "dev-loop", "scripts", "devloop.py")
     if not main or not os.path.isfile(cli):
         return "; release-check failed: no CLI"
     try:
-        r = subprocess.run(["python3", cli, "release-check", "--no-build", "--repo", repo, *args],
+        r = subprocess.run(["python3", "-I", cli, "release-check", "--no-build", "--repo", repo, *args],
                            capture_output=True, text=True, errors="replace", timeout=3)
     except subprocess.TimeoutExpired:
         return "; release-check failed: timeout"

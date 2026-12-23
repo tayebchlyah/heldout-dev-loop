@@ -5,6 +5,9 @@
 # The index refresh of git status (GIT_OPTIONAL_LOCKS=0) and of porcelain git diff (diff.autoRefreshIndex) is off: the
 # index write runs the post-index-change hook, and core.hooksPath may point into the worktree (#238). No lazy fetch
 # (GIT_NO_LAZY_FETCH=1): a promisor remote's uploadpack is a program the repo names (#281).
+# project_dir <cwd>: <cwd> when its git dir is the git common dir of CLAUDE_PROJECT_DIR or a linked worktree's (or the
+# variable is empty), else CLAUDE_PROJECT_DIR. The git dir, not the common dir: a folder a nested clone commits (HEAD,
+# commondir) can claim the project's common dir, never its git dir (#470).
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
 __gp_add() {
   export "GIT_CONFIG_KEY_$__gp_n=$1" "GIT_CONFIG_VALUE_$__gp_n=$2" "GIT_CONFIG_COUNT=$((__gp_n + 1))"
@@ -25,5 +28,13 @@ git_pin_repo() {
 $__gp_names
 __GP_EOF__
   unset __gp_n __gp_names __gp_name
+}
+project_dir() {
+  [ -n "$CLAUDE_PROJECT_DIR" ] || { printf '%s' "$1"; return; }
+  __pd=$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  case "$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" in
+    "$__pd"|"$__pd"/worktrees/*) printf '%s' "$1" ;;
+    *) printf '%s' "$CLAUDE_PROJECT_DIR" ;;
+  esac
 }
 git_pin_repo .
