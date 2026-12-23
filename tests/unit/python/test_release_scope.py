@@ -30,7 +30,7 @@ class ReleaseScopeTests(UnitCase):
     def test_scope_and_exclude_of_a_plain_repo(self) -> None:
         scope, exclude = self.planned()
         self.assertEqual((scope, exclude), ([".dev-loop", "README.md", "src"], [".agents", "tests"]))
-        self.assertEqual(release_scope.recorded(scope, exclude), {".dev-loop", "README.md", "src", "!.agents", "!tests"})
+        self.assertEqual(release_scope.upstream_scope(scope, exclude), {".dev-loop", "README.md", "src", "!.agents", "!tests"})
 
     def test_kit_copy_rows(self) -> None:
         self.commit({KIT_FILE: "edited\n"})
@@ -107,6 +107,32 @@ class ReleaseScopeTests(UnitCase):
                 if files and "absent" not in extra:
                     extra = {"absent": tuple(files), **extra}
                 self.assertEqual(self.coverage(skipped, **extra), (unreviewed, not_reviewed))
+
+    def test_skipped_rows(self) -> None:
+        script = "#!/bin/sh\n"
+        refused = {"docs/install.sh": "a", "src/NOTICE.js": "a", "src/LICENSE-run.sh": "a", "documentation/lib.py": "a",
+                   "src/install.md": script, "bin/run.command": script, "bin/x.ksh": script, "guide/hook.md": script,
+                   "guide/tool.txt": "a", ".agents/skills/dev-loop/references/building.md": "a",
+                   ".agents/skills/proj/steps.md": "a", ".codex/notes.md": "a", ".Claude/notes.md": "a"}
+        allowed = {"LICENSE": "a", "LICENSE-MIT": "a", "src/Licence_apache": "a", "notes.md": "a"}
+        not_code = {"config.xyz": "a"}
+        executable = ("docs/install.sh", "src/install.md", "bin/run.command", "guide/tool.txt")
+        files = {**refused, **allowed, **not_code}
+        for name in executable:
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).touch(mode=0o755)
+        self.commit(files)
+        self.assertEqual({p for p, e in self.entries().items() if e[0] == "100755"}, set(executable))
+        passed = ([], sorted([*allowed, *not_code]))
+        for name, skipped, overflow, expected in (
+            ("listed as doc", {"doc": [*refused, *allowed], "not code": list(not_code)}, False,
+             (sorted(refused), passed[1])),
+            ("unlisted doc files", {"not code": list(not_code)}, True, (sorted(refused), passed[1])),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.coverage(skipped, absent=tuple(files), overflow=overflow), expected)
+        scripts = ["bin/run.command", "bin/x.ksh", "docs/install.sh", "guide/tool.txt", "src/install.md"]
+        self.assertEqual(self.coverage({"not code": scripts}, absent=tuple(scripts)), (scripts, []))
 
     def test_more_doc_files_than_upstream_lists(self) -> None:
         names = [f"guide/{n}.md" for n in range(60)]

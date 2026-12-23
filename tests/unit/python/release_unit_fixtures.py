@@ -107,7 +107,7 @@ class UnitCase(unittest.TestCase):
         found = final_doc.get("findings")
         files = {
             "final.json": final_doc,
-            "plan/plan.json": {"commit": head, "scope": sorted(release_scope.recorded(scope, self.plan["exclude"])),
+            "plan/plan.json": {"commit": head, "scope": sorted(release_scope.upstream_scope(scope, self.plan["exclude"])),
                                "skipped": {},
                                "files": {p: {"blob": blob[p], "bytes": 9, "lines": 1, "kind": "code", "unit": "unit"}
                                          for p in blob if p.startswith("src/")},
