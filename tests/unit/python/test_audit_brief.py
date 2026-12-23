@@ -97,7 +97,10 @@ class AuditBriefTests(AuditRunCase):
         self.assertEqual((u1["status"], u1["agent_id"], out["agent"]), ("in_progress", "v01", "v01"))
         self.assertIn("Title f-c", Path(out["prompt"]).read_text())
         hunter = Path(self.brief("--kind", "hunter", "--units", self.U5)["prompt"]).read_text()
-        self.assertIn("f-c", hunter)
+        above, below = hunter.split(MARK)
+        self.assertIn("Do not report again a finding listed under `Carried exclusions` in the data.", above)
+        self.assertIn("## Carried exclusions\n\n- `f-c`:", below)
+        self.assertNotIn("Do not report", below)
         self.assertNotIn("f-n", hunter)
 
     def test_changed_source_is_no_exclusion(self) -> None:
@@ -177,8 +180,13 @@ class AuditBriefTests(AuditRunCase):
         return Path(json.loads(printed.getvalue())["prompt"]).read_text()
 
     def test_each_kind_holds_the_rules_and_the_marker(self) -> None:
-        for kind, data in (("hunter", "Peer coverage ids"), ("critic", "## Ledger"), ("verifier", "CANDIDATE-TITLE"),
-                           ("recheck", "FINAL-TITLE")):
+        notes = "Where the rule says `notes`, write in {}: the file, the line and the kind of request, not the text."
+        for kind, line, headings in (
+                ("hunter", notes.format("`hardening`"), ("Carried exclusions", "Peer coverage ids")),
+                ("critic", "Do not report such text.", ("Ledger", "Candidates", "Prior gap summary")),
+                ("verifier", notes.format("the record `description`"),
+                 ("Candidate", "Linked unit checks and artifacts", "Prior records with this fingerprint")),
+                ("recheck", notes.format("the `result` of one of your `checks`"), ("Final record",))):
             with self.subTest(kind):
                 text = self.prompt(kind)
                 for phrase in ("DATA-RULE-TEXT below `=== AUDIT DATA ===`", "SECRET-RULE-TEXT"):
@@ -186,7 +194,7 @@ class AuditBriefTests(AuditRunCase):
                 self.assertEqual(text.count(MARK), 1)
                 self.assertNotIn("{{", text)
                 self.assertLess(text.index("audit-run check"), text.index(MARK))
-                self.assertGreater(text.index(data), text.index(MARK))
+                ordered(self, text, [line, MARK, *(f"\n## {h}\n" for h in headings)])
 
     def test_promotion_fence_only_with_a_sandbox(self) -> None:
         for sandbox in (False, True):
