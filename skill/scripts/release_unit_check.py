@@ -36,8 +36,8 @@ def check(repo: Path, run: Path, base: str | None) -> dict:
         reviewed = read_baseline(docs["report/baseline.json"])
         for name in UNIT_REPORTS:
             if name in docs:
-                for ident in finding_ids(docs[name], name):
-                    if ident not in final["ids"]:
+                for ident, file in report_findings(docs[name], name):
+                    if ident not in final["ids"] and file not in final["joined"]:
                         raise Invalid(f"final.json: no finding {ident} of {name}")
         entries = size.tree(repo, head)
         if final["gaps"]:
@@ -112,8 +112,10 @@ def read_final(doc: dict) -> dict:
     passes = texts(steps.get("passes", []), name, "steps.passes")
     nothing = texts(steps.get("nothing_to_do", []), name, "steps.nothing_to_do")
     hardening = sum(len(need(doc.get(k, []), list, name, k)) for k in ("primitives", "open"))
-    ids = {item.get("id") for k in ("primitives", "refuted") for item in need(doc.get(k, []), list, name, k)
-           if isinstance(item, dict) and isinstance(item.get("id"), str)}
+    records = [item for k in ("primitives", "refuted") for item in need(doc.get(k, []), list, name, k)
+               if isinstance(item, dict)]
+    ids = {item["id"] for item in records if isinstance(item.get("id"), str)}
+    joined = {item["file"] for item in records if isinstance(item.get("file"), str)}
     upstream = texts(doc.get("gaps"), name, "gaps")
 
     findings, unchecked = [], []
@@ -124,7 +126,10 @@ def read_final(doc: dict) -> dict:
         if not ID_RE.fullmatch(ident):
             raise Invalid(f"{name}: bad findings.id")
         also = texts(item.get("also", []), name, "findings.also")
-        ids.update([ident, *(entry.split()[0] for entry in also if entry.split())])
+        also_ids = [entry.split()[0] for entry in also if entry.split()]
+        ids.update([ident, *also_ids])
+        if ident in also_ids:
+            joined.add(file)
         verdict, checked = None, None
         if item.get("check") is not None:
             result = need(item["check"], dict, name, "findings.check")
@@ -149,13 +154,14 @@ def read_final(doc: dict) -> dict:
     gaps += [gap for gap in absent if gap not in gaps]
     if unchecked:
         gaps.append(f"Findings without a check verdict of confirmed or unclear: {', '.join(unchecked)}.")
-    return {"findings": findings, "ids": ids, "hardening": hardening, "gaps": gaps,
+    return {"findings": findings, "ids": ids, "joined": joined, "hardening": hardening, "gaps": gaps,
             "allowed_gaps": [gap for gap in upstream if gap.startswith(VARIANT_GAP)]}
 
 
-def finding_ids(doc: dict, name: str) -> list[str]:
-    return [need(need(item, dict, name, "findings").get("id"), str, name, "findings.id")
-            for item in need(doc.get("findings"), list, name, "findings")]
+def report_findings(doc: dict, name: str) -> list[tuple[str, str]]:
+    items = [need(item, dict, name, "findings") for item in need(doc.get("findings"), list, name, "findings")]
+    return [(need(item.get("id"), str, name, "findings.id"), need(item.get("file"), str, name, "findings.file"))
+            for item in items]
 
 
 def read_plan(doc: dict) -> tuple[set[str], dict[str, list[str]], set[str], bool]:
