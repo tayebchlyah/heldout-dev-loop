@@ -34,11 +34,9 @@ CORE-HUNTING-TEXT
 INNER-AFTER-TEXT
 {FENCE}
 
-#### Promotion procedure - copy into every hunter prompt
+#### Promotion procedure
 
-{FENCE}text
-PROMOTION-TEXT
-{FENCE}
+PROMOTION-POINTER-TEXT
 
 #### Core validation rules - include in every hunter prompt
 
@@ -69,12 +67,6 @@ VALIDATION = f"""# Validation and reporting
 VERIFIER-PROMPT-TEXT
 {FENCE}
 
-Copy this promotion procedure verbatim:
-
-{FENCE}text
-VERIFIER-PROMOTION-TEXT
-{FENCE}
-
 ### Phase 4: findings
 
 PHASE-4-TEXT
@@ -86,6 +78,30 @@ PHASE-5-TEXT
 ### Phase 6: report
 
 PHASE-6-TEXT
+"""
+
+SKILL = f"""# Security audit
+
+#### Promotion procedure
+
+{FENCE}text
+PROMOTION-TEXT
+{FENCE}
+"""
+
+PROMPT_PARTS = """# Prompt parts
+
+## DATA_RULE
+
+DATA-RULE-TEXT below `{{MARKER}}`
+
+## SECRET_RULE
+
+SECRET-RULE-TEXT
+
+## OTHER
+
+{{X}}
 """
 
 ATTACK = """# Attack Classes
@@ -129,6 +145,8 @@ if (fs.existsSync(exitFile)) {
 def stub_skill(folder: Path) -> None:
     """Write the stub skill: the headings, fences and blocks the steps read, a schema, two logging validators."""
     folder.mkdir(parents=True, exist_ok=True)
+    (folder / "SKILL.md").write_text(SKILL)
+    (folder / "prompt-parts.md").write_text(PROMPT_PARTS)
     (folder / "HUNTING.md").write_text(HUNTING)
     (folder / "VALIDATION-AND-REPORTING.md").write_text(VALIDATION)
     (folder / "ATTACK-CLASSES.md").write_text(ATTACK)
@@ -192,6 +210,12 @@ class AuditRunCase(unittest.TestCase):
         if code == 0:
             self.run_dir = Path(out["output"])
         return out, code
+
+    def sandboxed(self) -> None:
+        self.release_plan()
+        plan = json.loads(self.path("plan.json").read_text())
+        plan["sandbox"] = {"engine": True, "images": {"a": "img:1"}, "runner": "r"}
+        self.path("plan.json").write_text(json.dumps(plan))
 
     def step(self, name: str, *args: str) -> tuple[dict, int]:
         return self.devloop("audit-run", name, "--run", str(self.run_dir), "--repo", str(self.repo), *args)

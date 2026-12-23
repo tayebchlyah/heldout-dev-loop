@@ -51,6 +51,7 @@ class AuditSeedTests(AuditRunCase):
         self.assertEqual(meta["execution_policy"], "sandboxed-source-and-local-only")
         self.assertEqual(meta["result_transport"], "file: agents/<agent-id>/scratch/result.json")
         self.assertEqual(self.state()["briefs"], {})
+        self.assertIs(self.state()["sandbox"], False)
 
     def test_carry_rules(self) -> None:
         ids = self.carry_setup()
@@ -113,6 +114,13 @@ class AuditSeedTests(AuditRunCase):
         self.assertEqual(out["prior"], "Run 1")
         (unit,) = self.ledger()
         self.assertEqual((unit["coverage_id"], unit["status"], unit["prior_status"]), (u7["coverage_id"], "planned", "prior_deferred"))
+
+    def test_unit_run_is_no_prior(self) -> None:
+        start = self.git("rev-parse", "HEAD")
+        self.prior_run(1, "complete", [self.prior_unit("u5", "deferred")], [], start)
+        unit_run = self.prior_run(2, "complete", [], [], start)
+        (unit_run / "run-metadata.json").write_text(json.dumps({"run_status": "complete", "profile": "unit"}))
+        self.assertEqual(self.seed()["prior"], "Run 1")
 
     def test_diff_scope_carries_out_of_scope(self) -> None:
         base = self.git("rev-parse", "HEAD")

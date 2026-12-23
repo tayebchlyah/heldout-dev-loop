@@ -3,19 +3,27 @@
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import json
 import shlex
 import subprocess
 import shutil
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import support  # noqa: E402, F401
 
+from audit import brief  # noqa: E402
 from audit_fixtures import AuditRunCase, validator_exit  # noqa: E402
+
+
+MARK = "\n=== AUDIT DATA ===\n"
 
 
 def ordered(test: unittest.TestCase, text: str, marks: list[str]) -> None:
@@ -40,7 +48,7 @@ class AuditBriefTests(AuditRunCase):
             self.assertEqual((u["status"], u["agent_id"]), ("in_progress", "h01"))
         prompt = Path(out["prompt"]).read_text()
         ordered(self, prompt, ["CONTEXT-TEXT", "ARCHITECTURE-TEXT", a, b, "ACCESS-CONTROL-TEXT", "AI-CORE-TEXT",
-                               "CORE-HUNTING-TEXT", "PROMOTION-TEXT", "VALIDATION-RULES-TEXT", "STRUCTURED-RESULT-TEXT",
+                               "CORE-HUNTING-TEXT", "VALIDATION-RULES-TEXT", "STRUCTURED-RESULT-TEXT",
                                "BRANCH-confirmed", "BRANCH-needs_validation", "agents/h01/scratch/result.json",
                                "audit-run check"])
         self.assertNotIn("BRANCH-rejected", prompt)
@@ -106,7 +114,7 @@ class AuditBriefTests(AuditRunCase):
         self.write_context()
         self.put_candidate("f-1", {"proposed_verdict": "confirmed", "fingerprint": "f-1", "title": "T"})
         prompt = Path(self.brief("--kind", "verifier", "--fingerprint", "f-1")["prompt"]).read_text()
-        ordered(self, prompt, ["VERIFIER-PROMPT-TEXT", "VERIFIER-PROMOTION-TEXT", "PHASE-5-TEXT"])
+        ordered(self, prompt, ["VERIFIER-PROMPT-TEXT", "PHASE-5-TEXT"])
 
     def test_skill_changed(self) -> None:
         (a,) = self.add_units(self.entry("a.py"))
@@ -139,17 +147,68 @@ class AuditBriefTests(AuditRunCase):
         self.write_context()
         self.put_candidate("f-1", {"proposed_verdict": "confirmed", "fingerprint": "f-1", "title": "CANDIDATE-TITLE"})
         prompt = Path(self.brief("--kind", "verifier", "--fingerprint", "f-1")["prompt"]).read_text()
-        ordered(self, prompt, ["CONTEXT-TEXT", "ARCHITECTURE-TEXT", "VERIFIER-PROMPT-TEXT", "VERIFIER-PROMOTION-TEXT",
-                               "CANDIDATE-TITLE", "BRANCH-confirmed", "BRANCH-needs_validation", "BRANCH-rejected",
-                               "agents/v01/scratch/result.json", "audit-run check"])
+        ordered(self, prompt, ["CONTEXT-TEXT", "ARCHITECTURE-TEXT", "VERIFIER-PROMPT-TEXT", "BRANCH-confirmed",
+                               "BRANCH-needs_validation", "BRANCH-rejected", "agents/v01/scratch/result.json",
+                               "audit-run check", "CANDIDATE-TITLE"])
         self.assertNotIn("PHASE-5-TEXT", prompt)
         state = self.state()
         state["final"]["f-1"] = {"verdict": "confirmed", "fingerprint": "f-1", "title": "FINAL-TITLE"}
         self.path("audit-run.json").write_text(json.dumps(state))
         recheck = Path(self.brief("--kind", "recheck", "--fingerprint", "f-1")["prompt"]).read_text()
-        ordered(self, recheck, ["CONTEXT-TEXT", "PHASE-5-TEXT", "FINAL-TITLE", "BRANCH-rejected",
-                                "VERIFIER-PROMOTION-TEXT", "agents/r01/scratch/result.json", "audit-run check"])
+        ordered(self, recheck, ["CONTEXT-TEXT", "PHASE-5-TEXT", "BRANCH-rejected", "agents/r01/scratch/result.json",
+                                "audit-run check", "FINAL-TITLE"])
         self.assertNotIn("ARCHITECTURE-TEXT", recheck)
+
+    def prompt(self, kind: str) -> str:
+        if self.run_dir is None or not self.path("run-metadata.json").exists():
+            self.add_units(self.entry("a.py"))
+            self.write_context()
+            self.put_candidate("f-1", {"proposed_verdict": "confirmed", "fingerprint": "f-1", "title": "CANDIDATE-TITLE"})
+            state = self.state()
+            state["final"]["f-1"] = {"verdict": "confirmed", "fingerprint": "f-1", "title": "FINAL-TITLE"}
+            self.path("audit-run.json").write_text(json.dumps(state))
+        args = argparse.Namespace(repo=str(self.repo), run_folder=str(self.run_dir), kind=kind, final=False,
+                                  units=[self.ledger()[0]["coverage_id"]] if kind == "hunter" else None,
+                                  fingerprint="f-1" if kind in ("verifier", "recheck") else None)
+        printed = io.StringIO()
+        with unittest.mock.patch.dict("os.environ", self.env), contextlib.redirect_stdout(printed):
+            code = brief.cmd_brief(args)
+        self.assertEqual(code, 0, printed.getvalue())
+        return Path(json.loads(printed.getvalue())["prompt"]).read_text()
+
+    def test_each_kind_holds_the_rules_and_the_marker(self) -> None:
+        for kind, data in (("hunter", "Peer coverage ids"), ("critic", "## Ledger"), ("verifier", "CANDIDATE-TITLE"),
+                           ("recheck", "FINAL-TITLE")):
+            with self.subTest(kind):
+                text = self.prompt(kind)
+                for phrase in ("DATA-RULE-TEXT below `=== AUDIT DATA ===`", "SECRET-RULE-TEXT"):
+                    self.assertLess(text.index(phrase), text.index(MARK))
+                self.assertEqual(text.count(MARK), 1)
+                self.assertNotIn("{{", text)
+                self.assertLess(text.index("audit-run check"), text.index(MARK))
+                self.assertGreater(text.index(data), text.index(MARK))
+
+    def test_promotion_fence_only_with_a_sandbox(self) -> None:
+        for sandbox in (False, True):
+            if sandbox:
+                self.sandboxed()
+            for kind, agent in (("hunter", "h01"), ("verifier", "v01"), ("recheck", None)):
+                with self.subTest(kind, sandbox=sandbox):
+                    text = self.prompt(kind)
+                    self.assertEqual("PROMOTION-TEXT" in text, sandbox)
+                    if agent:
+                        self.assertEqual(f"agents/{agent}/artifacts/" in text, sandbox)
+
+    def test_missing_rule_part_is_skill_changed(self) -> None:
+        (a,) = self.add_units(self.entry("a.py"))
+        self.write_context()
+        parts = self.skill / "prompt-parts.md"
+        parts.write_text(parts.read_text().replace("## SECRET_RULE", "## GONE"))
+        before = self.snapshot()
+        out, code = self.step("brief", "--kind", "hunter", "--units", a)
+        self.assertEqual((code, out["error"], out["file"], out["section"]),
+                         (1, "skill-changed", "prompt-parts.md", "## SECRET_RULE"))
+        self.assertEqual(self.snapshot(), before)
 
     def refused_agent_exists(self, plant) -> None:
         self.hunter_brief("a.py")
