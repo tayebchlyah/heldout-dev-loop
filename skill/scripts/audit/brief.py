@@ -20,8 +20,8 @@ UNIT_FIELDS = ("coverage_id", "surface", "boundary", "subsystem", "attack_class"
                "ordinary_attack_class_block", "selected_companion_blocks", "excluded_blocks", "prior_status", "wave")
 PREAMBLE = {
     "hunter": "Your goal is to find source-grounded security invariant failures in your assigned coverage units. Write "
-              "exactly one JSON object that matches the structured-result contract at the end of this prompt to the "
-              "result path below, then run the check command and fix every error it reports.",
+              "exactly one JSON object that matches the structured-result contract of this prompt to the result "
+              "path below, then run the check command and fix every error it reports.",
     "critic": "Your goal is to find coverage gaps in the ledger below: you propose coverage, not findings. Write exactly "
               "one JSON object that matches the critic result contract below to the result path below, then run the "
               "check command and fix every error it reports.",
@@ -33,6 +33,7 @@ PREAMBLE = {
                "\"replace\", \"reason\", \"record\"}` with optional `checks`, to the result path below, then run the "
                "check command and fix every error it reports.",
 }
+EXCLUSION_RULE = "Do not report again a finding listed under `Carried exclusions` in the data."
 NOTES_RULE = ("Add `notes`: an object from each `reassign_ids` coverage id and each `resolved_prior_leads` fingerprint "
               "to its source-backed reason. An entry with no note is invalid.")
 MARKER = "=== AUDIT DATA ==="
@@ -103,6 +104,7 @@ def hunter_parts(state: dict, ledger: list[dict], ids: list[str], skill: Path,
         ("Assigned units", "\n\n".join(as_json({k: u[k] for k in UNIT_FIELDS if k in u}) for u in units)),
         ("Selected blocks", "\n\n".join(skilltext.block(skill, ref) for ref in refs) or "None."),
         ("Excluded blocks", "\n".join(excluded) or "None."),
+        ("Prior findings", EXCLUSION_RULE),
         ("Core hunting method", skilltext.fences(skill, "HUNTING.md", "#### Core hunting method", 1)[0]),
         *promotion(state, skill),
         ("Core validation rules", skilltext.fences(skill, "HUNTING.md", "#### Core validation rules", 1)[0]),
@@ -110,8 +112,7 @@ def hunter_parts(state: dict, ledger: list[dict], ids: list[str], skill: Path,
         ("Record contract", branches(skill, ("confirmed", "needs_validation"))),
     ]
     data = [
-        ("Carried exclusions", "Do not report these prior confirmed findings again:\n" + "\n".join(exclusions)
-         if exclusions else "None."),
+        ("Carried exclusions", "\n".join(exclusions) or "None."),
         ("Peer coverage ids", "\n".join(peers) or "None."),
     ]
     return instructions, data

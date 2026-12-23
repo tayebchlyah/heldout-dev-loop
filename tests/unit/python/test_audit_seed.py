@@ -53,6 +53,16 @@ class AuditSeedTests(AuditRunCase):
         self.assertEqual(self.state()["briefs"], {})
         self.assertIs(self.state()["sandbox"], False)
 
+    def test_sandbox_needs_an_engine_and_images(self) -> None:
+        for engine, images in ((True, {}), (False, {"a": "img:1"})):
+            with self.subTest(engine=engine, images=images):
+                self.release_plan()
+                plan = json.loads(self.path("plan.json").read_text())
+                plan["sandbox"] = {"engine": engine, "images": images, "runner": "r"}
+                self.path("plan.json").write_text(json.dumps(plan))
+                self.seed()
+                self.assertIs(self.state()["sandbox"], False)
+
     def test_carry_rules(self) -> None:
         ids = self.carry_setup()
         out = self.seed()
