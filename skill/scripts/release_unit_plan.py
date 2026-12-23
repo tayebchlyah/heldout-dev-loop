@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 from pathlib import Path
 
 import release
@@ -37,10 +38,16 @@ def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
     if not script.is_file():
         return {"error": "old-skill", "skill": str(skill)}, 1
     top, head, audits, runs = start["top"], start["head"], start["audits"], start["runs"]
-    scope, exclude = release_scope.planned(Path(top), head, size.tree(Path(top), head))
+    try:
+        scope, exclude = release_scope.planned(Path(top), head, size.tree(Path(top), head))
+    except size.GitError as exc:
+        return {"error": str(exc)}, 1
     sandbox = release.sandbox_plan(release.docker_up(), release.sandbox_images(top))
     source = audits / "THREAT-MODEL.md"
-    model = source.read_bytes() if source.is_file() else None
+    try:
+        model = source.read_bytes() if source.is_file() else None
+    except OSError as exc:
+        return {"error": f"cannot read THREAT-MODEL.md: {type(exc).__name__}"}, 1
     baseline = last_baseline(runs)
 
     n = runs[-1][0] + 1 if runs else 1
@@ -57,16 +64,14 @@ def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
         return {"error": f"cannot create {work}: {type(exc).__name__}"}, 1
     try:
         out.mkdir(parents=True)
-    except FileExistsError:
+    except OSError as exc:
         work.rmdir()
-        return {"error": "run-folder-exists", "output": str(out)}, 1
+        if isinstance(exc, FileExistsError):
+            return {"error": "run-folder-exists", "output": str(out)}, 1
+        return {"error": f"cannot create {out}: {type(exc).__name__}"}, 1
 
-    threat_model = None
-    if model is not None:
-        copy = work / "context" / "THREAT-MODEL.md"
-        copy.parent.mkdir()
-        copy.write_bytes(model)
-        threat_model = str(copy)
+    copy = work / "context" / "THREAT-MODEL.md"
+    threat_model = None if model is None else str(copy)
     planner = ["node", str(script), "--repo", top, "--out", str(work / "plan"), "--skip-symlinks"]
     planner += [word for path in scope for word in ("--scope", path)]
     planner += [word for path in exclude for word in ("--exclude", path)]
@@ -93,5 +98,15 @@ def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
         "baseline": baseline,
         "planner": shlex.join(planner),
     }
-    (out / "plan.json").write_text(json.dumps(result))
+    try:
+        if model is not None:
+            path = copy
+            path.parent.mkdir()
+            path.write_bytes(model)
+        path = out / "plan.json"
+        path.write_text(json.dumps(result))
+    except OSError as exc:
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(out, ignore_errors=True)
+        return {"error": f"cannot write {path}: {type(exc).__name__}"}, 1
     return result, 0
