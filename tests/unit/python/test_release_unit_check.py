@@ -59,6 +59,8 @@ class UnitCheckTest(UnitCase):
             (self.units(failed=1), ["failed"]),
             (self.units(reviewed=1), ["1 of 2"]),
             (self.steps(second_check=False), ["second check"]),
+            ({**self.steps(second_check=False), "gaps": ["The second check did not run."]}, ["second check"]),
+            ({**self.steps(passes=[]), "gaps": ["The cross-unit pass did not run."]}, ["cross-unit"]),
             (self.steps(passes=[]), ["cross-unit"]),
             (self.steps(passes=[], nothing_to_do=nothing), None),
             (self.steps(passes=[], nothing_to_do=["cross-unit pass, round 2 (no prompt)"]), ["cross-unit"]),
@@ -106,10 +108,15 @@ class UnitCheckTest(UnitCase):
             ("report/cross-unit.json", lambda: self.put("report/cross-unit.json", "1")),
             ("report/report.md", lambda: self.link("report/report.md", meta)),
             ("plan.json", lambda: meta.write_text(json.dumps({"head": head, "work": "work"}))),
+            ("report/findings.json", lambda: self.link_folder(self.work / "report")),
+            ("a" * 40, lambda: self.unknown_commit(meta)),
         ]
         for row, (name, breaks) in enumerate(rows):
             with self.subTest(row=row, name=name):
                 meta.write_text(planned)
+                if (self.work / "report").is_symlink():
+                    (self.work / "report").unlink()
+                    (self.work / "report.kept").rename(self.work / "report")
                 (self.work / "report" / "report.md").unlink(missing_ok=True)
                 self.write_run()
                 breaks()
@@ -120,6 +127,60 @@ class UnitCheckTest(UnitCase):
     def link(self, name: str, target: Path) -> None:
         (self.work / name).unlink()
         (self.work / name).symlink_to(target)
+
+    def link_folder(self, folder: Path) -> None:
+        kept = folder.with_name(folder.name + ".kept")
+        folder.rename(kept)
+        folder.symlink_to(kept)
+
+    def unknown_commit(self, meta: Path) -> None:
+        unknown = "a" * 40
+        meta.write_text(json.dumps({**json.loads(meta.read_text()), "head": unknown}))
+        for name in ("final.json", "plan/plan.json", "report/findings.json", "report/cross-unit.json",
+                     "report/baseline.json"):
+            doc = json.loads((self.work / name).read_text())
+            self.put(name, json.dumps({**doc, "commit": unknown}))
+
+    def test_linked_parent(self):
+        run = self.unit_run()
+        linked = {}
+        for name, folder in (("run", run), ("work", self.work)):
+            (self.root / name).symlink_to(folder.parent)
+            linked[name] = self.root / name / folder.name
+        meta = run / "plan.json"
+        meta.write_text(json.dumps({**json.loads(meta.read_text()), "work": str(linked["work"])}))
+        result = self.check(linked["run"])
+        self.assertNotIn("error", result, result)
+
+    def test_kept_id_rows(self):
+        run = self.unit_run()
+        head = self.plan["head"]
+        kept = [{"findings": [finding("X-9")]}, {"primitives": [{"id": "X-9"}]}, {"refuted": [{"id": "X-9"}]},
+                {"findings": [finding(also=["X-9 (chain step)"])]}]
+        dropped = [{}, {"open": [{"id": "X-9"}]}, {"findings": [finding(also=["F-2 (X-9)"])]}]
+        for name in ("report/findings.json", "report/cross-unit.json"):
+            report = {"commit": head, "findings": [{"id": "X-9"}]}
+            rows = [(final, report, None) for final in kept]
+            rows += [(final, report, "final.json") for final in dropped]
+            rows += [(kept[0], broken, name) for broken in
+                     ({}, {**report, "commit": "a" * 40}, {"commit": head}, {**report, "findings": {}},
+                      {**report, "findings": ["X-9"]}, {**report, "findings": [{"id": 9}]})]
+            for final, doc, named in rows:
+                with self.subTest(name=name, final=final, doc=doc):
+                    self.write_run(final)
+                    self.put(name, json.dumps(doc))
+                    result = self.check(run)
+                    if named is None:
+                        self.assertNotIn("error", result, result)
+                        continue
+                    self.assertEqual(result.get("error"), "invalid-run", result)
+                    self.assertIn(named, result["tail"])
+        for final in ({"refuted": {}}, {"findings": [finding(also="F-2")]}):
+            with self.subTest(final=final):
+                self.write_run(final)
+                result = self.check(run)
+                self.assertEqual(result.get("error"), "invalid-run", result)
+                self.assertIn("final.json", result["tail"])
 
     def test_scope_rows(self):
         run = self.unit_run()

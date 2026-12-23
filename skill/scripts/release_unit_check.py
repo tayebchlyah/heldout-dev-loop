@@ -15,6 +15,7 @@ import size
 REQUIRED = ("final.json", "FINAL-REPORT.md", "plan/plan.json", "report/findings.json", "report/baseline.json",
             "report/report.md")
 OPTIONAL = "report/cross-unit.json"
+UNIT_REPORTS = ("report/findings.json", OPTIONAL)
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 SEVERITIES = ("low", "medium", "high", "critical")
@@ -33,6 +34,11 @@ def check(repo: Path, run: Path, base: str | None) -> dict:
         final = read_final(docs["final.json"])
         scope, skipped, in_units, overflow = read_plan(docs["plan/plan.json"])
         reviewed = read_baseline(docs["report/baseline.json"])
+        for name in UNIT_REPORTS:
+            if name in docs:
+                for ident in finding_ids(docs[name], name):
+                    if ident not in final["ids"]:
+                        raise Invalid(f"final.json: no finding {ident} of {name}")
         entries = size.tree(repo, head)
         if final["gaps"]:
             return {"error": "run-incomplete", "gaps": final["gaps"]}
@@ -59,8 +65,7 @@ def load(run: Path) -> tuple[str, dict[str, bytes], dict[str, dict]]:
     files = {name: plain_file(work, name) for name in names}
     docs = {name: parse(data, name) for name, data in files.items() if name.endswith(".json")}
     head = meta.get("head")
-    commits = {"plan.json": head, **{name: docs[name].get("commit")
-                                     for name in ("final.json", "plan/plan.json", "report/baseline.json")}}
+    commits = {"plan.json": head, **{name: doc.get("commit") for name, doc in docs.items()}}
     for name, commit in commits.items():
         if not (isinstance(commit, str) and SHA_RE.fullmatch(commit) and commit == head):
             raise Invalid(f"{name}: not the 40 digit commit of the run")
@@ -107,6 +112,8 @@ def read_final(doc: dict) -> dict:
     passes = texts(steps.get("passes", []), name, "steps.passes")
     nothing = texts(steps.get("nothing_to_do", []), name, "steps.nothing_to_do")
     hardening = sum(len(need(doc.get(k, []), list, name, k)) for k in ("primitives", "open"))
+    ids = {item.get("id") for k in ("primitives", "refuted") for item in need(doc.get(k, []), list, name, k)
+           if isinstance(item, dict) and isinstance(item.get("id"), str)}
     upstream = texts(doc.get("gaps"), name, "gaps")
 
     findings, unchecked = [], []
@@ -116,6 +123,8 @@ def read_final(doc: dict) -> dict:
                                         for k in ("id", "title", "file", "severity"))
         if not ID_RE.fullmatch(ident):
             raise Invalid(f"{name}: bad findings.id")
+        also = texts(item.get("also", []), name, "findings.also")
+        ids.update([ident, *(entry.split()[0] for entry in also if entry.split())])
         verdict, checked = None, None
         if item.get("check") is not None:
             result = need(item["check"], dict, name, "findings.check")
@@ -132,14 +141,21 @@ def read_final(doc: dict) -> dict:
     gaps = [gap for gap in upstream if not gap.startswith(VARIANT_GAP)]
     if failed > 0 or reviewed + carried < total:
         gaps.append(f"Units not reviewed: {failed} failed, {reviewed + carried} of {total} reviewed or carried.")
+    absent = []
     if not second_check:
-        gaps.append("The second check did not run.")
+        absent.append("The second check did not run.")
     if "round1" not in passes and not any(entry.startswith("cross-unit pass (") for entry in nothing):
-        gaps.append("The cross-unit pass did not run.")
+        absent.append("The cross-unit pass did not run.")
+    gaps += [gap for gap in absent if gap not in gaps]
     if unchecked:
         gaps.append(f"Findings without a check verdict of confirmed or unclear: {', '.join(unchecked)}.")
-    return {"findings": findings, "hardening": hardening, "gaps": gaps,
+    return {"findings": findings, "ids": ids, "hardening": hardening, "gaps": gaps,
             "allowed_gaps": [gap for gap in upstream if gap.startswith(VARIANT_GAP)]}
+
+
+def finding_ids(doc: dict, name: str) -> list[str]:
+    return [need(need(item, dict, name, "findings").get("id"), str, name, "findings.id")
+            for item in need(doc.get("findings"), list, name, "findings")]
 
 
 def read_plan(doc: dict) -> tuple[set[str], dict[str, list[str]], set[str], bool]:

@@ -96,11 +96,13 @@ class UnitCase(unittest.TestCase):
         scope = [words[i + 1] for i, word in enumerate(words) if word == "--scope"]
         left_out = release_scope.outside(self.repo, head, entries)
         blob = {path: entry[1] for path, entry in entries.items() if path not in left_out}
+        final_doc = {"commit": head,
+                     "steps": {"unit": {"total": 1, "reviewed": 1, "carried": 0, "failed": 0},
+                               "second_check": True, "passes": ["round1"], "nothing_to_do": []},
+                     "findings": [], "primitives": [], "open": [], "gaps": [], **(final or {})}
+        found = final_doc.get("findings")
         files = {
-            "final.json": {"commit": head,
-                           "steps": {"unit": {"total": 1, "reviewed": 1, "carried": 0, "failed": 0},
-                                     "second_check": True, "passes": ["round1"], "nothing_to_do": []},
-                           "findings": [], "primitives": [], "open": [], "gaps": [], **(final or {})},
+            "final.json": final_doc,
             "plan/plan.json": {"commit": head, "scope": sorted(release_scope.recorded(scope, self.plan["exclude"])),
                                "skipped": {},
                                "files": {p: {"blob": blob[p], "bytes": 9, "lines": 1, "kind": "code", "unit": "unit"}
@@ -109,8 +111,8 @@ class UnitCase(unittest.TestCase):
             "report/baseline.json": {"commit": head,
                                      "files": {p: {"blob": b, "unit": "unit"} for p, b in blob.items()},
                                      **(baseline or {})},
-            "report/findings.json": {},
-            "report/cross-unit.json": {},
+            "report/findings.json": {"commit": head, "findings": [{"id": item["id"]} for item in found or []]},
+            "report/cross-unit.json": {"commit": head, "findings": []},
         }
         for name, content in files.items():
             self.put(name, json.dumps(content))
