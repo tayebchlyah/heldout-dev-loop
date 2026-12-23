@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -13,8 +14,10 @@ from pathlib import Path
 
 import support
 
+import release_scope
 import size
 
+GAP = "The variant search did not run: 1 finding needs it (UNIT-REVIEW.md, Variant search): F-1."
 DEVLOOP = support.SKILL_ROOT / "scripts" / "devloop.py"
 KIT_FILE = ".agents/skills/dev-loop/SKILL.md"
 MANIFEST = ".dev-loop/MANIFEST.json"
@@ -27,6 +30,11 @@ def manifest(files: dict[str, str]) -> str:
 
 def sha256(text: str) -> str:
     return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def finding(id: str = "F-1", severity: str = "medium", verdict: str = "confirmed", **extra) -> dict:
+    return {"id": id, "title": "Injection", "file": "src/app.py", "severity": severity,
+            "check": {"verdict": verdict}, **extra}
 
 
 class UnitCase(unittest.TestCase):
@@ -74,3 +82,42 @@ class UnitCase(unittest.TestCase):
 
     def entries(self, rev: str = "HEAD") -> dict:
         return size.tree(self.repo, rev)
+
+    def unit_run(self, final: dict | None = None, plan: dict | None = None, baseline: dict | None = None) -> Path:
+        self.plan, code = self.cli("release-plan", "--mode", "unit")
+        self.assertEqual(code, 0, self.plan)
+        self.work = Path(self.plan["work"])
+        self.write_run(final, plan, baseline)
+        return Path(self.plan["output"])
+
+    def write_run(self, final: dict | None = None, plan: dict | None = None, baseline: dict | None = None) -> None:
+        head, entries = self.plan["head"], self.entries(self.plan["head"])
+        words = shlex.split(self.plan["planner"])
+        scope = [words[i + 1] for i, word in enumerate(words) if word == "--scope"]
+        left_out = release_scope.outside(self.repo, head, entries)
+        blob = {path: entry[1] for path, entry in entries.items() if path not in left_out}
+        files = {
+            "final.json": {"commit": head,
+                           "steps": {"unit": {"total": 1, "reviewed": 1, "carried": 0, "failed": 0},
+                                     "second_check": True, "passes": ["round1"], "nothing_to_do": []},
+                           "findings": [], "primitives": [], "open": [], "gaps": [], **(final or {})},
+            "plan/plan.json": {"commit": head, "scope": sorted(release_scope.recorded(scope, self.plan["exclude"])),
+                               "skipped": {},
+                               "files": {p: {"blob": blob[p], "bytes": 9, "lines": 1, "kind": "code", "unit": "unit"}
+                                         for p in blob if p.startswith("src/")},
+                               **(plan or {})},
+            "report/baseline.json": {"commit": head,
+                                     "files": {p: {"blob": b, "unit": "unit"} for p, b in blob.items()},
+                                     **(baseline or {})},
+            "report/findings.json": {},
+            "report/cross-unit.json": {},
+        }
+        for name, content in files.items():
+            self.put(name, json.dumps(content))
+        self.put("FINAL-REPORT.md", "# Final report\n")
+        self.put("report/report.md", "# Report\n")
+
+    def put(self, name: str, content: str | bytes) -> None:
+        path = self.work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())

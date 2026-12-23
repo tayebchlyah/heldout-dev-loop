@@ -1,0 +1,163 @@
+"""Check of a finished unit audit run before it is recorded: the files of its work folder, the commit, the upstream
+steps, the scope and the coverage. Every file is untrusted. Writes nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+import release_scope
+import size
+
+REQUIRED = ("final.json", "FINAL-REPORT.md", "plan/plan.json", "report/findings.json", "report/baseline.json",
+            "report/report.md")
+OPTIONAL = "report/cross-unit.json"
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+SEVERITIES = ("low", "medium", "high", "critical")
+VARIANT_GAP = "The variant search did not run:"
+
+
+class Invalid(Exception):
+    pass
+
+
+def check(repo: Path, run: Path, base: str | None) -> dict:
+    if base is not None:
+        return {"error": "bad-base"}
+    try:
+        head, files, docs = load(run)
+        final = read_final(docs["final.json"])
+        scope, skipped, in_units, overflow = read_plan(docs["plan/plan.json"])
+        reviewed = read_baseline(docs["report/baseline.json"])
+        entries = size.tree(repo, head)
+        if final["gaps"]:
+            return {"error": "run-incomplete", "gaps": final["gaps"]}
+        planned = release_scope.planned(repo, head, entries)
+        expected = release_scope.recorded(*planned)
+        if scope != expected:
+            return {"error": "bad-scope", "expected": sorted(expected), "found": sorted(scope)}
+        unreviewed, not_reviewed = release_scope.coverage(repo, head, entries, reviewed, skipped, in_units, overflow)
+    except (Invalid, OSError, size.GitError) as exc:
+        return {"error": "invalid-run", "tail": str(exc)}
+    if unreviewed:
+        return {"error": "unreviewed", "paths": unreviewed}
+    return {"sha": head, "exclude": planned[1], "findings": final["findings"], "hardening": final["hardening"],
+            "files": files, "allowed_gaps": final["allowed_gaps"], "not_reviewed": not_reviewed}
+
+
+def load(run: Path) -> tuple[str, dict[str, bytes], dict[str, dict]]:
+    meta = parse(plain_file(run, "plan.json"), "plan.json")
+    work = need(meta.get("work"), str, "plan.json", "work")
+    if not os.path.isabs(work):
+        raise Invalid("plan.json: work is no absolute path")
+    work = Path(work)
+    names = [*REQUIRED, *([OPTIONAL] if os.path.lexists(work / OPTIONAL) else [])]
+    files = {name: plain_file(work, name) for name in names}
+    docs = {name: parse(data, name) for name, data in files.items() if name.endswith(".json")}
+    head = meta.get("head")
+    commits = {"plan.json": head, **{name: docs[name].get("commit")
+                                     for name in ("final.json", "plan/plan.json", "report/baseline.json")}}
+    for name, commit in commits.items():
+        if not (isinstance(commit, str) and SHA_RE.fullmatch(commit) and commit == head):
+            raise Invalid(f"{name}: not the 40 digit commit of the run")
+    return head, files, docs
+
+
+def plain_file(folder: Path, name: str) -> bytes:
+    path = folder / name
+    if not path.is_file() or path.resolve() != folder.resolve() / name:
+        raise Invalid(f"{name}: missing, or no plain file")
+    return path.read_bytes()
+
+
+def parse(data: bytes, name: str) -> dict:
+    try:
+        value = json.loads(data.decode())
+    except (ValueError, RecursionError) as exc:
+        raise Invalid(f"{name}: {type(exc).__name__}") from None
+    return need(value, dict, name, "top value")
+
+
+def need(value: object, kind: type, name: str, key: str):
+    if not isinstance(value, kind) or kind is int and (isinstance(value, bool) or not 0 <= value < 2 ** 63):
+        raise Invalid(f"{name}: bad {key}")
+    if kind is str:
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            raise Invalid(f"{name}: bad {key}") from None
+    return value
+
+
+def texts(value: object, name: str, key: str) -> list[str]:
+    return [need(item, str, name, key) for item in need(value, list, name, key)]
+
+
+def read_final(doc: dict) -> dict:
+    name = "final.json"
+    steps = need(doc.get("steps"), dict, name, "steps")
+    unit = need(steps.get("unit"), dict, name, "steps.unit")
+    total, reviewed, carried, failed = (need(unit.get(k), int, name, f"steps.unit.{k}")
+                                        for k in ("total", "reviewed", "carried", "failed"))
+    second_check = need(steps.get("second_check", False), bool, name, "steps.second_check")
+    passes = texts(steps.get("passes", []), name, "steps.passes")
+    nothing = texts(steps.get("nothing_to_do", []), name, "steps.nothing_to_do")
+    hardening = sum(len(need(doc.get(k, []), list, name, k)) for k in ("primitives", "open"))
+    upstream = texts(doc.get("gaps"), name, "gaps")
+
+    findings, unchecked = [], []
+    for item in need(doc.get("findings"), list, name, "findings"):
+        need(item, dict, name, "findings")
+        ident, title, file, severity = (need(item.get(k), str, name, f"findings.{k}")
+                                        for k in ("id", "title", "file", "severity"))
+        if not ID_RE.fullmatch(ident):
+            raise Invalid(f"{name}: bad findings.id")
+        verdict, checked = None, None
+        if item.get("check") is not None:
+            result = need(item["check"], dict, name, "findings.check")
+            verdict = need(result.get("verdict"), str, name, "findings.check.verdict")
+            checked = result.get("severity")
+            if checked is not None:
+                need(checked, str, name, "findings.check.severity")
+        if verdict not in ("confirmed", "unclear"):
+            unchecked.append(ident)
+        findings.append({"fingerprint": ident, "title": title, "file": file,
+                         "verdict": "confirmed" if verdict == "confirmed" else "needs-validation",
+                         "low": (checked if checked in SEVERITIES else severity) in ("low", "informational")})
+
+    gaps = [gap for gap in upstream if not gap.startswith(VARIANT_GAP)]
+    if failed > 0 or reviewed + carried < total:
+        gaps.append(f"Units not reviewed: {failed} failed, {reviewed + carried} of {total} reviewed or carried.")
+    if not second_check:
+        gaps.append("The second check did not run.")
+    if "round1" not in passes and not any(entry.startswith("cross-unit pass (") for entry in nothing):
+        gaps.append("The cross-unit pass did not run.")
+    if unchecked:
+        gaps.append(f"Findings without a check verdict of confirmed or unclear: {', '.join(unchecked)}.")
+    return {"findings": findings, "hardening": hardening, "gaps": gaps,
+            "allowed_gaps": [gap for gap in upstream if gap.startswith(VARIANT_GAP)]}
+
+
+def read_plan(doc: dict) -> tuple[set[str], dict[str, list[str]], set[str], bool]:
+    name = "plan/plan.json"
+    scope = set(texts(doc.get("scope"), name, "scope"))
+    skipped, overflow = {}, False
+    for reason, entry in need(doc.get("skipped"), dict, name, "skipped").items():
+        need(entry, dict, name, "skipped")
+        skipped[reason] = texts(entry.get("files"), name, "skipped.files")
+        count = need(entry.get("count"), int, name, "skipped.count")
+        overflow |= reason in release_scope.SKIP_REASONS and count > len(skipped[reason])
+    files = need(doc.get("files"), dict, name, "files")
+    for entry in files.values():
+        need(entry, dict, name, "files")
+    return scope, skipped, set(files), overflow
+
+
+def read_baseline(doc: dict) -> dict[str, str]:
+    name = "report/baseline.json"
+    return {path: need(need(entry, dict, name, "files").get("blob"), str, name, "files.blob")
+            for path, entry in need(doc.get("files"), dict, name, "files").items()}
