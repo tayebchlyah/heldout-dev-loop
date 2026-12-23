@@ -135,14 +135,13 @@ class ReleaseScopeTests(UnitCase):
         self.assertEqual(self.coverage({"not code": scripts}, absent=tuple(scripts)), (scripts, []))
 
     def agent_text(self) -> list[str]:
-        entries = self.entries()
-        return sorted(release_scope.agent_text(entries, release_scope.outside(self.repo, "HEAD", entries)))
+        return sorted(release_scope.agent_text(self.repo, "HEAD", self.entries()))
 
     def test_agent_text_rows(self) -> None:
         agent = {"kit/SKILL.md": "a", "kit/references/a.md": "a", "kit/docs/b.rst": "a", "kit/README.md": "a",
                  "kit/x/prompt.TXT": "a", "claude/agents/one.md": "a", "Agents/two.adoc": "a", ".codex/notes.md": "a",
-                 "kit/docs/large.md": "x" * 40000}
-        other = {"docs/usage.md": "a", "guide/a.md": "a", "agents.md": "a", "kit/logo.svg": "a", "kit/tests/c.md": "a",
+                 "kit/docs/large.md": "x" * 40000, "agents.md": "a"}
+        other = {"docs/usage.md": "a", "guide/a.md": "a", "kit/logo.svg": "a", "kit/tests/c.md": "a",
                  "tests/fixture/SKILL.md": "a", "tests/fixture/references/d.md": "a", "claude/agents/tool.toml": "a"}
         self.commit({**agent, **other})
         self.assertEqual(self.agent_text(), sorted(agent))
@@ -153,11 +152,38 @@ class ReleaseScopeTests(UnitCase):
         self.assertEqual(self.coverage(absent=tuple(agent), overflow=True), (sorted(agent), []))
         self.commit({"dev-loop.json": json.dumps({"audit_exempt": ["kit/*"]})})
         self.assertEqual(self.coverage(absent=tuple(agent))[0],
-                         [".codex/notes.md", "Agents/two.adoc", "claude/agents/one.md"])
+                         [".codex/notes.md", "Agents/two.adoc", "agents.md", "claude/agents/one.md"])
 
     def test_agent_text_of_a_skill_at_the_repo_root(self) -> None:
         self.commit({"skill.md": "a", "references/a.md": "a"})
         self.assertEqual(self.agent_text(), ["README.md", "references/a.md", "skill.md"])
+
+    def test_agent_text_behind_names_and_links(self) -> None:
+        links = {"linked/SKILL.md": "../body/skill-body", "CLAUDE.md": "docs/guide.md",
+                 ".claude/commands/go.md": "../../docs/go.prompt", ".claude/skills/s": "../../tests/shared",
+                 "tests/shared/more": "../../docs/more", ".codex/chain": "../alias", "alias": "hop", "hop": "docs/chain",
+                 ".agents/through": "../dirlink/q.md", "dirlink": "docs/through", ".claude/case": "../Docs/Case.md",
+                 ".claude/loop": "loop2", ".claude/loop2": "loop", ".claude/up": "../../x", ".claude/abs": "/docs/no.md",
+                 "docs/unread": "no.md", "tests/fixture/link": "../../docs/no.md"}
+        named = ["tests/AGENTS.override.md", "docs/CLAUDE.local.md", "tests/x/GEMINI.md", "n/AGENT\u017f.md"]
+        placed = ["f/x.md", "k/commands/run.mdc", "k/agents/prompt", "k/agents/a.mdx", "k/agents/b.markdown",
+                  "k/agents/c.text", "k/agents/d.org", "linked/steps.md", "k/agents/bin.md", "k/agents/empty.md"]
+        reached = ["body/skill-body", "docs/guide.md", "docs/go.prompt", "tests/shared/a.md", "docs/more/m.md",
+                   "docs/chain/c.md", "docs/through/q.md", "docs/case.md"]
+        content = {**dict.fromkeys([*named, *placed, *reached], "a"), "f/\u017fKILL.md": "a", "k/agents/bin.md": "a\0",
+                   "k/agents/empty.md": ""}
+        other = ["docs/no.md", "docs/more/m.py", "tests/shared/b.py", "tests/fixture/commands/x.md"]
+        for link, target in links.items():
+            (self.repo / link).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / link).symlink_to(target)
+        self.git("add", "-f", *links)
+        self.commit({**content, **dict.fromkeys(other, "a")})
+        agent = sorted(content)
+        self.assertEqual(self.agent_text(), agent)
+        self.assertEqual([e for e in self.planned()[1] if e in agent or any(a.startswith(e + "/") for a in agent)], [])
+        unreviewed, not_reviewed = self.coverage({"doc": agent}, absent=tuple(agent))
+        self.assertEqual(unreviewed, [p for p in agent if p != "k/agents/empty.md"])
+        self.assertIn("k/agents/empty.md", not_reviewed)
 
     def test_more_doc_files_than_upstream_lists(self) -> None:
         names = [f"guide/{n}.md" for n in range(60)]

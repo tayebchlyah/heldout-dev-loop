@@ -164,7 +164,7 @@ def read_final(doc: dict) -> dict:
         absent.append("The second check did not run.")
     if "round1" not in passes and not any(entry.startswith("cross-unit pass (") for entry in nothing):
         absent.append("The cross-unit pass did not run.")
-    if primitives >= 2 and "chains" not in passes and not any(entry.startswith("chain step (") for entry in nothing):
+    if primitives >= 2 and "chains" not in passes:
         absent.append("The chain step did not run.")
     gaps += [gap for gap in absent if gap not in gaps]
     if unchecked:
