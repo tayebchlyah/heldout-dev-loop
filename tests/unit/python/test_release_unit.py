@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import support  # noqa: E402, F401
 
-from release_unit_fixtures import GAP, NOTE, UnitCase, finding  # noqa: E402
+from release_unit_fixtures import GAP, KIT_FILE, NOTE, UnitCase, finding  # noqa: E402
 
 TODAY = date.today().isoformat()
 STORED = ("final.json", "FINAL-REPORT.md", "plan/plan.json", "report/findings.json", "report/baseline.json",
@@ -79,7 +79,7 @@ class UnitRecordTest(UnitCase):
         self.assertEqual(json.loads((run / "run-metadata.json").read_text()), {
             "run_id": "Run 1", "source_ref": {"commit": head, "dirty": False}, "profile": "unit", "budget": None,
             "scope_paths": {"scope": "whole", "exclude": self.plan["exclude"]}, "allowed_gaps": [],
-            "not_reviewed": [], "run_status": "complete"})
+            "not_reviewed": [], "kit_not_verified": [KIT_FILE], "run_status": "complete"})
         shutil.rmtree(self.work)
         self.unit_run()
         self.assertEqual(self.plan["baseline"], str(run / "report" / "baseline.json"))

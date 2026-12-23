@@ -25,9 +25,10 @@ from pathlib import Path
 
 import ci_skip
 import release_carry
+import release_scope
 from autonomy import write_atomic
 from devloop import AUDITS, emit, old_layout, security_audit_dir
-from merge_check import GitFailed, changed_paths, is_test_or_doc, read_config
+from merge_check import GitFailed, changed_paths, read_config
 from notes_path import NotesPathError, resolve
 from release_rulings import FINGERPRINT_RE, TAG_RE, deferred_items, section, security_items  # noqa: F401
 
@@ -88,7 +89,7 @@ def code_commit(repo: Path, sha: str, build: bool) -> bool:
         paths = changed_paths(repo, base, sha)
     except GitFailed:
         return True
-    code = [p for p in paths if not is_test_or_doc(p)]
+    code = release_scope.changed_code(repo, base, sha, paths)
     if not code:
         return False
     try:
@@ -144,7 +145,7 @@ def stale_paths(repo: Path, record_sha: str, target: str, build: bool) -> list[s
         return [p for p in run_git(repo, "ls-tree", "-r", "--name-only", "-z", target).stdout.split("\0") if p]
     if not ancestor:
         return paths
-    code = [p for p in paths if not is_test_or_doc(p)]
+    code = release_scope.changed_code(repo, record_sha, target, paths)
     if not code:
         return None
     try:
@@ -153,7 +154,7 @@ def stale_paths(repo: Path, record_sha: str, target: str, build: bool) -> list[s
         return code
     kit = {p for p in blocked if p.startswith(KIT_ROOTS) or p == MANIFEST}
     merged = blocked & ci_skip.MERGED
-    if build and (kit or merged) and (kit | merged).issuperset(p for p in blocked if not is_test_or_doc(p)):
+    if build and (kit or merged) and (kit | merged).issuperset(blocked.intersection(code)):
         if (ref := kit_reference(repo, record_sha)) is not None:
             if kit:
                 blocked -= ci_skip.kit_allowed(repo, record_sha, target, kit, ref)

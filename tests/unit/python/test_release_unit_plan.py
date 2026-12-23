@@ -20,7 +20,7 @@ import support  # noqa: E402, F401
 
 import release  # noqa: E402
 import size  # noqa: E402
-from release_unit_fixtures import UnitCase  # noqa: E402
+from release_unit_fixtures import KIT_FILE, UnitCase  # noqa: E402
 
 PHASES_KEYS = {"run", "output", "head", "first", "profile", "budget", "scope", "base", "exclude", "prior_runs",
                "sandbox", "skill"}
@@ -64,7 +64,7 @@ class UnitPlanTest(UnitCase):
         work = self.work(self.cache)
         expected = {"mode": "unit", "run": "Run 1", "output": str(audits / "Run 1"), "head": self.git("rev-parse", "HEAD"),
                     "first": True, "profile": "unit", "budget": None, "scope": "whole", "base": None,
-                    "exclude": [".agents", "tests"], "prior_runs": [], "skill": str(self.skill), "work": str(work),
+                    "exclude": [".agents", "tests"], "kit_not_verified": [KIT_FILE], "prior_runs": [], "skill": str(self.skill), "work": str(work),
                     "threat_model": None, "baseline": None}
         self.assertEqual({k: out[k] for k in expected}, expected)
         self.assertEqual(set(out), set(expected) | {"sandbox", "planner"})

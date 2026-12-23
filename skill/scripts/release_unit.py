@@ -82,6 +82,7 @@ def record(repo: Path, note: Path, run: Path, base: str | None) -> tuple[dict, i
                 "scope_paths": {"scope": "whole", "exclude": checked["exclude"]},
                 "allowed_gaps": checked["allowed_gaps"],
                 "not_reviewed": checked["not_reviewed"],
+                "kit_not_verified": checked["kit_not_verified"],
                 "run_status": "complete",
             }))
             target = note
@@ -95,7 +96,7 @@ def record(repo: Path, note: Path, run: Path, base: str | None) -> tuple[dict, i
                     metadata.unlink(missing_ok=True)
     return {"record": line, "deferred": deferred, "carried": carried, "reopened": reopened, "low": low,
             "skipped": skipped, "gardener": gardener, "allowed_gaps": checked["allowed_gaps"],
-            "not_reviewed": checked["not_reviewed"]}, 0
+            "not_reviewed": checked["not_reviewed"], "kit_not_verified": checked["kit_not_verified"]}, 0
 
 
 def holds_record(note: Path, name: str) -> bool:

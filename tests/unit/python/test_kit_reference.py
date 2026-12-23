@@ -23,6 +23,8 @@ from support import ROOT  # noqa: E402
 
 import ci_skip  # noqa: E402
 import release  # noqa: E402
+import release_scope  # noqa: E402
+import size  # noqa: E402
 
 GIT = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "init.defaultBranch=main"]
 SOURCE_PARTS = ("bin", "lib", "skill", "skills", "claude", "codex")
@@ -112,6 +114,19 @@ class KitReferenceTests(KitFixture):
         write_source(self.repo)
         (self.repo / "lib" / "kit.mjs").unlink()
         self.assertIsNone(release.kit_reference(self.repo, self.commit()))
+
+    def test_unit_audit_compares_kit_copies_with_the_release_tag(self) -> None:
+        (self.repo / ".dev-loop").mkdir()
+        (self.repo / release.MANIFEST).write_text('{"files": {}}')
+        for path, source in ((COPY, "skill/SKILL.md"), (OTHER, "skills/release/SKILL.md")):
+            (self.repo / path).parent.mkdir(parents=True)
+            rehash(self.repo, path, (self.repo / source).read_text())
+        rehash(self.repo, OTHER, "evil\n")
+        head = self.commit()
+        entries = size.tree(self.repo, head)
+        self.assertEqual(release_scope.kit_copies(self.repo, head, entries), ({COPY, OTHER}, [COPY, OTHER]))
+        git(self.repo, "tag", "v3.0.0", self.sha)
+        self.assertEqual(release_scope.kit_copies(self.repo, head, entries), ({COPY}, []))
 
     def test_none_without_node(self) -> None:
         bin_dir = self.tmp / "bin"

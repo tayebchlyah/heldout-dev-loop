@@ -12,20 +12,24 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import support  # noqa: E402, F401
 
+import release  # noqa: E402
 import release_scope  # noqa: E402
 from release_unit_fixtures import KIT_FILE, MANIFEST, UnitCase, manifest, sha256  # noqa: E402
 
 
 class ReleaseScopeTests(UnitCase):
     def planned(self) -> tuple[list[str], list[str]]:
-        return release_scope.planned(self.repo, "HEAD", self.entries())
+        return release_scope.planned(self.repo, self.entries(), self.kit())
+
+    def kit(self) -> set[str]:
+        return release_scope.kit_copies(self.repo, "HEAD", self.entries())[0]
 
     def coverage(self, skipped: dict | None = None, in_units: set[str] = frozenset(), absent: tuple = (),
                  reviewed: dict | None = None, overflow: bool = False) -> tuple[list[str], list[str]]:
         entries = self.entries()
         seen = {p: e[1] for p, e in entries.items() if p not in absent}
-        return release_scope.coverage(self.repo, "HEAD", entries, seen | (reviewed or {}), skipped or {}, set(in_units),
-                                      overflow)
+        return release_scope.coverage(self.repo, "HEAD", entries, self.kit(), seen | (reviewed or {}), skipped or {},
+                                      set(in_units), overflow)
 
     def test_scope_and_exclude_of_a_plain_repo(self) -> None:
         scope, exclude = self.planned()
@@ -135,7 +139,7 @@ class ReleaseScopeTests(UnitCase):
         self.assertEqual(self.coverage({"not code": scripts}, absent=tuple(scripts)), (scripts, []))
 
     def agent_text(self) -> list[str]:
-        return sorted(release_scope.agent_text(self.repo, "HEAD", self.entries()))
+        return sorted(release_scope.agent_text(self.repo, self.entries(), self.kit()))
 
     def test_agent_text_rows(self) -> None:
         agent = {"kit/SKILL.md": "a", "kit/references/a.md": "a", "kit/docs/b.rst": "a", "kit/README.md": "a",
@@ -225,6 +229,32 @@ class ReleaseScopeTests(UnitCase):
             with self.subTest(submodule=committed):
                 self.commit({"dev-loop.json": json.dumps({"audit_exempt": committed})})
                 self.assertEqual(self.coverage({"doc": ["deps/sub.md"]}), expected)
+
+
+class ChangedCodeTests(UnitCase):
+    def test_changed_paths(self) -> None:
+        base = self.commit({"docs/x/SKILL.md": "a"})
+        code = [".claude/skills/x/tests/run.sh", ".codex/README.md", "docs/x/new.md", "skills/test/SKILL.md", "tests/AGENTS.md"]
+        plain = ["docs/guide.md", "docs/x/tests/a.md", "tests/fixture/SKILL.md", "tests/unit/test_a.py"]
+        middle = self.commit(dict.fromkeys(plain, "a"))
+        head = self.commit(dict.fromkeys(code, "a"))
+        self.assertIsNone(release.stale_paths(self.repo, base, middle, False))
+        self.assertEqual(release.stale_paths(self.repo, base, head, False), code)
+        self.assertEqual([release.code_commit(self.repo, c, False) for c in (middle, head)], [False, True])
+
+    def test_text_that_only_the_audited_commit_loads_is_code(self) -> None:
+        base = self.commit({"docs/x/SKILL.md": "a", "docs/x/old.md": "a"})
+        head = self.commit({"docs/x/SKILL.md": None, "docs/x/old.md": "b"})
+        self.assertEqual(release.stale_paths(self.repo, base, head, False), ["docs/x/SKILL.md", "docs/x/old.md"])
+
+    def test_link_that_makes_old_text_agent_text_is_code(self) -> None:
+        base = self.commit({"docs/no.md": "a"})
+        for link, expected in (("tests/AGENTS.md", ["tests/AGENTS.md"]), ("tests/plain.md", None)):
+            with self.subTest(link):
+                self.git("reset", "-q", "--hard", base)
+                (self.repo / link).symlink_to("../docs/no.md")
+                self.git("add", link)
+                self.assertEqual(release.stale_paths(self.repo, base, self.commit({}), False), expected)
 
 
 if __name__ == "__main__":
