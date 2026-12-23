@@ -583,6 +583,18 @@ class MergeCheckTests(MergeCheckCase):
                     out = self.ok(wt)
                     self.assertEqual((out["merge"], out["reasons"][:2]), want)
 
+    def test_audit_exempt_path_waits_for_a_human(self) -> None:
+        self.commit(self.repo, "vendor/old.py", "o\n")
+        self.main_config({"audit_exempt": ["vendor/*"]})
+        wt = self.feature()
+        git(wt, "mv", "vendor/old.py", "moved.py")
+        self.commit(wt, "vendor/new_code.py", "n\n")
+        self.gate_green(wt, self.head(wt))
+        paths = [{"reason": "audit-exempt", "path": p} for p in ("vendor/new_code.py", "vendor/old.py")]
+        self.assertEqual(self.ok(wt)["reasons"], paths)
+        self.main_config({"audit_exempt": ["vendor/*", ""]})
+        self.assertEqual(self.reasons(self.ok(wt), "audit-exempt"), [{"reason": "audit-exempt", "key": "audit_exempt"}])
+
     def test_walled_skills_change(self) -> None:
         rows = [
             ("branch adds a name", {"version": "2.1.0"}, {"version": "2.1.0", "walled_skills": ["pg-guide"]}, True),

@@ -16,6 +16,7 @@ import devloop
 from devloop import emit, find_plan, frontmatter, git, specs
 from notes_path import NotesPathError, main_ref, resolve
 from seal.skills import listed_names, skill_roots
+from security_skill import audit_exempt_ok
 from status import branch_pattern, feature_slug, names_branch, rebasing
 import source_dirs
 
@@ -240,6 +241,10 @@ def merge_check(args: argparse.Namespace) -> int:
             reasons.append({"reason": "config-changed"})
         if (head_config or {}).get("audit_exempt", []) != config.get("audit_exempt", []):
             reasons.append({"reason": "audit-exempt", "key": "audit_exempt"})
+        exempt = config.get("audit_exempt", [])
+        if audit_exempt_ok(exempt):
+            reasons.extend({"reason": "audit-exempt", "path": p} for p in landing_paths
+                           if any(fnmatch.fnmatchcase(p, glob) for glob in exempt))
         roots = [apfs_fold(root) for name in listed_names(config) for root in skill_roots(repo, ref, name)]
         reasons.extend({"reason": "walled-skill", "path": p} for p in landing_paths
                        if any(apfs_fold(p) == root or apfs_fold(p).startswith(f"{root}/") for root in roots))
