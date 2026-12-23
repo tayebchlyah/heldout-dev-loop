@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 import runpy
+import subprocess
 import sys
 import time
 import unittest
@@ -25,12 +26,23 @@ RESET_WORD = RESET.removesuffix(" --hard")
 
 
 class SubstitutionTests(GuardRepo, unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        run, reads = subprocess.run, {}
+
+        def read_once(args: list[str], **options: object) -> subprocess.CompletedProcess:
+            if tuple(args) not in reads:
+                reads[tuple(args)] = run(args, **options)
+            return reads[tuple(args)]
+
+        self.git_reads = mock.patch.object(subprocess, "run", read_once)
+
     def rule(self, command: str, harness: str = "claude") -> str:
         out = io.StringIO()
         env = {"CMD": command, "CWD": str(self.repo), "RAW": "", "AGENT_ID": ""}
         sys.modules.pop("shell_text", None)
         with mock.patch.dict(os.environ, env), mock.patch.object(sys, "path", list(sys.path)), \
-                contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
+                self.git_reads, contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
             runpy.run_path(str(PACKAGE_ROOT / harness / "hooks" / "git-guard.py"), run_name="__main__")
         return out.getvalue().partition("\n")[0]
 
