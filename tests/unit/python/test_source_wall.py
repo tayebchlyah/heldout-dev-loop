@@ -13,6 +13,7 @@ from pathlib import Path
 
 from source_fixtures import key, set_branch, set_main, source_repo
 from support import git_in
+from source_wall import decide
 from test_devloop import DEVLOOP
 
 SUITE = "tests/" + "acceptance"
@@ -115,15 +116,27 @@ class SourceWallTests(unittest.TestCase):
                        (call(r, "Grep", {"pattern": "func", "glob": "{internal,x}/**"}), True)])
 
     def test_word_after_a_command_substitution(self) -> None:
-        set_main(self.repo, key(["internal/", "bin/"]))
+        set_main(self.repo, key(["internal/", "bin/", "src/", "lib/core/"]))
         top = "git rev-parse --show-toplevel"
         denied = [f"cat $({top})/internal/x.go", f"cat `{top}`/internal/x.go", f'cat $({top})"/internal/x.go"',
                   f"cat $(echo $({top}))/internal/x.go", f"cat ${{R:-$({top})}}/internal/x.go",
                   f"cd $({top})/internal && cat x.go", f"cat $({top})/internal/x.go\necho '",
-                  f"cat \"$({top})/internal/x.go\"\necho '"]
+                  f"cat \"$({top})/internal/x.go\"\necho '",
+                  "docker run -v $(pwd)/internal:/s alpine cat /s/x.go",
+                  'docker run -v "$(pwd)/internal:/s" alpine cat /s/x.go', "PYTHONPATH=$(pwd)/internal:/x python3 -m app",
+                  'cat "$(dirname "/a/my dir")/my dir/internal/x.go"', "Y=$PWD; cat ${Y:-a b}/internal/x.go",
+                  "cat ${ pwd; }/internal/x.go", "cat $(case x in x) pwd;; esac)/internal:/s",
+                  "cat $(pwd)/$((1))/internal:/s", "cat $(pwd)/lib//core/x.go", "cat $(pwd)/lib/./core/x.go",
+                  "cat lib//core/*.go"]
         allowed = [f"cat $({top})/docs/guide.md", f'cat "$({top})/docs/guide.md"', f"cat `{top}`/docs/guide.md",
-                   "echo $(pwd) /bin/ls", "case x in x)/bin/ls;; esac"]
-        self.verdicts([(bash(self.repo, c), True) for c in denied] + [(bash(self.repo, c), False) for c in allowed])
+                   "echo $(pwd) /bin/ls", "case x in x)/bin/ls;; esac",
+                   "case $(uname) in Darwin)/bin/ls docs;; esac", "n=$(date +%s);/bin/ls # don't",
+                   "d=$(date); sed -E 's/(foo)/src/' docs/guide.md"]
+        env = dict(os.environ, HOME=str(self.repo.parent))
+        for command, deny in [(c, True) for c in denied] + [(c, False) for c in allowed]:
+            with self.subTest(command=command):
+                out, code = decide(bash(self.repo, command), self.repo, env)
+                self.assertEqual((code, out["mode"], out["deny"]), (0, "configured", deny), out)
 
     def test_heredoc_bodies_as_bash_reads_them_slow(self) -> None:
         set_main(self.repo, key(["internal/"]))
