@@ -49,6 +49,7 @@ class UnitCase(unittest.TestCase):
         (self.notes / "Project Note.md").write_text(NOTE)
         self.cache = self.root / "cache"
         self.skill = self.root / "skill"
+        self.tracked: dict[str, tuple[dict, set[str]]] = {}
         (self.skill / "unit-review").mkdir(parents=True)
         (self.skill / "unit-review" / "plan-units.cjs").write_text("")
         self.git("init", "-q", "-b", "main")
@@ -91,10 +92,13 @@ class UnitCase(unittest.TestCase):
         return Path(self.plan["output"])
 
     def write_run(self, final: dict | None = None, plan: dict | None = None, baseline: dict | None = None) -> None:
-        head, entries = self.plan["head"], self.entries(self.plan["head"])
+        head = self.plan["head"]
+        if head not in self.tracked:
+            entries = self.entries(head)
+            self.tracked[head] = entries, release_scope.outside(self.repo, head, entries)
+        entries, left_out = self.tracked[head]
         words = shlex.split(self.plan["planner"])
         scope = [words[i + 1] for i, word in enumerate(words) if word == "--scope"]
-        left_out = release_scope.outside(self.repo, head, entries)
         blob = {path: entry[1] for path, entry in entries.items() if path not in left_out}
         final_doc = {"commit": head,
                      "steps": {"unit": {"total": 1, "reviewed": 1, "carried": 0, "failed": 0},

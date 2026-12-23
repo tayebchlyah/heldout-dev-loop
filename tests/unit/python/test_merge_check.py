@@ -565,23 +565,30 @@ class MergeCheckTests(MergeCheckCase):
                 out = self.config_change(main, branch)
                 self.assertEqual(out["reasons"], [{"reason": "config-changed"}] if changed else [], out)
 
-    def test_audit_exempt_change_waits_for_a_human(self) -> None:
-        human = ("human", [{"reason": "config-changed"}, {"reason": "audit-exempt", "key": "audit_exempt"}])
+    EXEMPT_CHANGED = ("human", [{"reason": "config-changed"}, {"reason": "audit-exempt", "key": "audit_exempt"}])
+
+    def audit_exempt_rows(self, main: dict, rows: tuple) -> None:
         wt = self.feature()
-        for main, rows in (({}, (({"audit_exempt": ["vendor/*"]}, human), ({"audit_exempt": []}, ("auto", [])))),
-                           ({"audit_exempt": ["a"]}, (({"audit_exempt": ["a", "b"]}, human), (None, human)))):
-            self.main_config(main)
-            for branch, want in rows:
-                with self.subTest(main=main, branch=branch):
-                    git(wt, "reset", "-q", "--hard", "origin/main")
-                    if branch is None:
-                        git(wt, "rm", "-q", "dev-loop.json")
-                        git(wt, "commit", "-q", "-m", "drop")
-                    else:
-                        self.commit(wt, "dev-loop.json", json.dumps(branch))
-                    self.gate_green(wt, self.head(wt))
-                    out = self.ok(wt)
-                    self.assertEqual((out["merge"], out["reasons"][:2]), want)
+        self.main_config(main)
+        for branch, want in rows:
+            with self.subTest(main=main, branch=branch):
+                git(wt, "reset", "-q", "--hard", "origin/main")
+                if branch is None:
+                    git(wt, "rm", "-q", "dev-loop.json")
+                    git(wt, "commit", "-q", "-m", "drop")
+                else:
+                    self.commit(wt, "dev-loop.json", json.dumps(branch))
+                self.gate_green(wt, self.head(wt))
+                out = self.ok(wt)
+                self.assertEqual((out["merge"], out["reasons"][:2]), want)
+
+    def test_new_audit_exempt_key_waits_for_a_human(self) -> None:
+        self.audit_exempt_rows({}, (({"audit_exempt": ["vendor/*"]}, self.EXEMPT_CHANGED),
+                                    ({"audit_exempt": []}, ("auto", []))))
+
+    def test_audit_exempt_change_waits_for_a_human(self) -> None:
+        self.audit_exempt_rows({"audit_exempt": ["a"]}, (({"audit_exempt": ["a", "b"]}, self.EXEMPT_CHANGED),
+                                                         (None, self.EXEMPT_CHANGED)))
 
     def test_audit_exempt_path_waits_for_a_human(self) -> None:
         self.commit(self.repo, "vendor/old.py", "o\n")
