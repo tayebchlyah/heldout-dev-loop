@@ -30,6 +30,8 @@ PWD = re.compile(r"\$PWD(?![A-Za-z0-9_])|\$\{PWD\}")
 PUNCTUATION = "();<>|&\n"
 SEPARATORS = ("&&", ";", "\n")
 CD_OPS = re.compile(r"[;&|<>()]")
+AFTER_CLOSE = re.compile(r"\)([^\s()]+)")
+QUOTES = re.compile(r"['\"\\]")
 GLOB_RISK = re.compile(r"[$`\[{]|(^|/)\.")
 Folders = tuple[str | None, ...]
 
@@ -78,12 +80,19 @@ def _remainder(text: str, variants: Sequence[str]) -> str:
     return text if rel is None else rel
 
 
-def _tokens(text: str) -> list[str]:
+def _lexed(text: str) -> Iterator[tuple[str, bool]]:
     lex = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION)
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
     lex.commenters = ""
-    return list(lex)
+    after_close = False
+    for token in lex:
+        yield token, after_close
+        after_close = token.endswith(")") and _is_operator(token) and text[lex.instream.tell() - 1] not in lex.whitespace
+
+
+def _tokens(text: str) -> list[str]:
+    return [token for token, _ in _lexed(text)]
 
 
 def _is_operator(token: str) -> bool:
@@ -163,17 +172,20 @@ def _leading_moves(words: Sequence[str], start: str, env: Mapping[str, str]) -> 
 def _command_candidates(command: str, start: str, env: Mapping[str, str]) -> Iterator[tuple[str, Folders]]:
     text = strip_heredocs(command).replace("\\\n", "")
     try:
-        words = [(word, word) for word in _tokens(text)]
-        moves = _leading_moves([word for word, _ in words], start, env)
+        words = [(word, word, after_close) for word, after_close in _lexed(text)]
+        moves = _leading_moves([word for word, _, _ in words], start, env)
     except ValueError:
-        words = [(word, re.sub(r"['\"\\]", "", word)) for word in text.split()]
+        words = [(word, QUOTES.sub("", word), False) for word in text.split()]
         moves = {}
     folders: Folders = (start,)
     seen: Folders = (start,)
     current: str | None = start
     moving = False
-    for i, (word, bare) in enumerate(words):
-        parts = dict.fromkeys([*_word_parts(word), *_word_parts(bare), *_word_parts(re.sub(r"['\"\\]", "", word))])
+    for i, (word, bare, after_close) in enumerate(words):
+        parts = dict.fromkeys([*_word_parts(word), *_word_parts(bare), *_word_parts(QUOTES.sub("", word))])
+        if "$(" in text:
+            for tail in ([word] if after_close else []) + AFTER_CLOSE.findall(word):
+                parts |= dict.fromkeys(("$(" + tail, "$(" + QUOTES.sub("", tail)))
         for part in parts:
             if part:
                 yield part, folders

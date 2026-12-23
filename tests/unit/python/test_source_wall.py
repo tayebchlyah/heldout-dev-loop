@@ -114,6 +114,17 @@ class SourceWallTests(unittest.TestCase):
                        (bash(r, "cat internal{,}/x.go"), True), (bash(r, "cat internal${E}/x.go"), True),
                        (call(r, "Grep", {"pattern": "func", "glob": "{internal,x}/**"}), True)])
 
+    def test_word_after_a_command_substitution(self) -> None:
+        set_main(self.repo, key(["internal/", "bin/"]))
+        top = "git rev-parse --show-toplevel"
+        denied = [f"cat $({top})/internal/x.go", f"cat `{top}`/internal/x.go", f'cat $({top})"/internal/x.go"',
+                  f"cat $(echo $({top}))/internal/x.go", f"cat ${{R:-$({top})}}/internal/x.go",
+                  f"cd $({top})/internal && cat x.go", f"cat $({top})/internal/x.go\necho '",
+                  f"cat \"$({top})/internal/x.go\"\necho '"]
+        allowed = [f"cat $({top})/docs/guide.md", f'cat "$({top})/docs/guide.md"', f"cat `{top}`/docs/guide.md",
+                   "echo $(pwd) /bin/ls", "case x in x)/bin/ls;; esac"]
+        self.verdicts([(bash(self.repo, c), True) for c in denied] + [(bash(self.repo, c), False) for c in allowed])
+
     def test_heredoc_bodies_as_bash_reads_them_slow(self) -> None:
         set_main(self.repo, key(["internal/"]))
         r = self.repo
