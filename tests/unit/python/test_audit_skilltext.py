@@ -35,9 +35,8 @@ class AuditSkillTextTests(unittest.TestCase):
         self.assertNotIn("CONSOLIDATION-TEXT", text)
 
     def test_verifier_fences_and_phase_5_span(self) -> None:
-        a, b = skilltext.fences(self.skill, "VALIDATION-AND-REPORTING.md", "#### Candidate-verifier prompt", 2)
+        (a,) = skilltext.fences(self.skill, "VALIDATION-AND-REPORTING.md", "#### Candidate-verifier prompt", 1)
         self.assertIn("VERIFIER-PROMPT-TEXT", a)
-        self.assertIn("VERIFIER-PROMOTION-TEXT", b)
         span = skilltext.span(self.skill, "VALIDATION-AND-REPORTING.md", "### Phase 5", "### Phase 6")
         self.assertIn("PHASE-5-TEXT", span)
         self.assertNotIn("PHASE-6-TEXT", span)
@@ -51,6 +50,24 @@ class AuditSkillTextTests(unittest.TestCase):
         self.assertIn("AI-CORE-TEXT", core)
         self.assertNotIn("AI-MOVES-TEXT", core)
         self.assertIn("AI-VALIDATION-TEXT", skilltext.block(self.skill, "AI-AND-LLM.md#Validation rules"))
+
+    def test_part_fills_the_marker(self) -> None:
+        self.assertEqual(skilltext.part(self.skill, "DATA_RULE", "M"), "DATA-RULE-TEXT below `M`")
+        parts = self.skill / "prompt-parts.md"
+        parts.write_text(parts.read_text() + "\n## EMPTY\n\n## LONG_NAME\n\nLONG-TEXT\n")
+        for name in ("OTHER", "GONE", "EMPTY", "LONG"):
+            with self.subTest(name), self.assertRaises(skilltext.SkillChanged) as caught:
+                skilltext.part(self.skill, name, "M")
+            self.assertEqual((caught.exception.file, caught.exception.section), ("prompt-parts.md", f"## {name}"))
+        parts.unlink()
+        with self.assertRaises(skilltext.SkillChanged):
+            skilltext.part(self.skill, "DATA_RULE", "M")
+
+    def test_promotion_fence_stands_in_the_skill_file(self) -> None:
+        (fence,) = skilltext.fences(self.skill, "SKILL.md", "#### Promotion procedure", 1)
+        self.assertIn("PROMOTION-TEXT", fence)
+        with self.assertRaises(skilltext.SkillChanged):
+            skilltext.fences(self.skill, "HUNTING.md", "#### Promotion procedure", 1)
 
     def test_schema_branch(self) -> None:
         self.assertIn("BRANCH-needs_validation", skilltext.schema_branch(self.skill, "needs_validation"))
