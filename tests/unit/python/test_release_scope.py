@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Tests for `release_scope.py`: unit audit scope, exclusions, coverage."""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import support  # noqa: E402, F401
+
+import release_scope  # noqa: E402
+from release_unit_fixtures import KIT_FILE, MANIFEST, UnitCase, manifest, sha256  # noqa: E402
+
+
+class ReleaseScopeTests(UnitCase):
+    def planned(self) -> tuple[list[str], list[str]]:
+        return release_scope.planned(self.repo, "HEAD", self.entries())
+
+    def coverage(self, skipped: dict | None = None, in_units: set[str] = frozenset(), absent: tuple = (),
+                 reviewed: dict | None = None, overflow: bool = False) -> tuple[list[str], list[str]]:
+        entries = self.entries()
+        seen = {p: e[1] for p, e in entries.items() if p not in absent}
+        return release_scope.coverage(self.repo, "HEAD", entries, seen | (reviewed or {}), skipped or {}, set(in_units),
+                                      overflow)
+
+    def test_scope_and_exclude_of_a_plain_repo(self) -> None:
+        scope, exclude = self.planned()
+        self.assertEqual((scope, exclude), ([".dev-loop", "README.md", "src"], [".agents", "tests"]))
+        self.assertEqual(release_scope.recorded(scope, exclude), {".dev-loop", "README.md", "src", "!.agents", "!tests"})
+
+    def test_kit_copy_rows(self) -> None:
+        self.commit({KIT_FILE: "edited\n"})
+        scope, exclude = self.planned()
+        self.assertIn(".agents", scope)
+        self.assertEqual(exclude, ["tests"])
+
+        self.commit({KIT_FILE: "kit\n", ".agents/skills/mine/SKILL.md": "mine\n"})
+        scope, exclude = self.planned()
+        self.assertIn(".agents", scope)
+        self.assertEqual(exclude, [".agents/skills/dev-loop", "tests"])
+
+        link = ".claude/skills/dev-loop"
+        (self.repo / ".claude/skills").mkdir(parents=True)
+        (self.repo / link).symlink_to("../x")
+        for target, excluded in (("../x", True), ("../y", False)):
+            with self.subTest(target=target):
+                self.git("add", "-f", link)
+                self.commit({MANIFEST: manifest({KIT_FILE: sha256("kit\n"), link: f"link:{target}"})})
+                self.assertEqual(".claude" in self.planned()[1], excluded)
+
+    def test_large_code_file_is_named(self) -> None:
+        self.commit({"src/big.json": "x" * 40000, "docs/big.md": "x" * 40000})
+        self.assertEqual([s for s in self.planned()[0] if "big" in s], ["src/big.json"])
+
+    def test_test_folder_under_github_is_in_scope(self) -> None:
+        self.commit({".github/tests/a.yml": "a: 1\n"})
+        scope, exclude = self.planned()
+        self.assertIn(".github", scope)
+        self.assertEqual([e for e in exclude if e.startswith(".github")], [])
+
+    def test_coverage_rows(self) -> None:
+        base = self.git("rev-parse", "HEAD")
+        rows = (
+            ("missing", {}, {}, ["src/app.py"], [], {"absent": ("src/app.py",)}),
+            ("other blob", {}, {}, ["src/app.py"], [], {"reviewed": {"src/app.py": "0" * 40}}),
+            ("generated", {}, {"generated": ["src/app.py"]}, ["src/app.py"], [], {"absent": ("src/app.py",)}),
+            ("large data file", {"src/SKILL.md": "a"}, {"large data file": ["src/SKILL.md"]}, ["src/SKILL.md"], [], {}),
+            ("lockfile", {"package-lock.json": "{}"}, {"lockfile": ["package-lock.json"]}, [], ["package-lock.json"], {}),
+            ("doc", {"notes.md": "a"}, {"doc": ["notes.md"]}, [], ["notes.md"], {}),
+            ("empty", {"src/__init__.py": ""}, {}, [], ["src/__init__.py"], {}),
+            ("binary", {"a.bin": b"a\0"}, {}, [], ["a.bin"], {}),
+            ("readme", {}, {}, [], [], {"absent": ("README.md",)}),
+            ("doc file in a unit", {"src/SKILL.md": "a"}, {}, ["src/SKILL.md"], [], {"in_units": {"src/SKILL.md"}, "overflow": True}),
+            ("doc file listed as generated", {"notes.md": "a"}, {"generated": ["notes.md"]}, ["notes.md"], [],
+             {"overflow": True}),
+            ("edited kit copy", {KIT_FILE: "edited"}, {}, [KIT_FILE], [], {}),
+        )
+        for name, files, skipped, unreviewed, not_reviewed, extra in rows:
+            with self.subTest(name):
+                self.git("reset", "-q", "--hard", base)
+                self.commit(files)
+                if files and "absent" not in extra:
+                    extra = {"absent": tuple(files), **extra}
+                self.assertEqual(self.coverage(skipped, **extra), (unreviewed, not_reviewed))
+
+    def test_more_doc_files_than_upstream_lists(self) -> None:
+        names = [f"guide/{n}.md" for n in range(60)]
+        self.commit(dict.fromkeys(names, "a"))
+        for overflow, unreviewed in ((True, []), (False, sorted(names[50:]))):
+            with self.subTest(overflow=overflow):
+                got = self.coverage({"doc": names[:50]}, absent=tuple(names), overflow=overflow)
+                self.assertEqual(got[0], unreviewed)
+
+    def test_paths_with_spaces_and_accents(self) -> None:
+        names = ["src/a b.py", "src/é.py"]
+        self.commit(dict.fromkeys(names, "a = 1\n"))
+        self.assertEqual(self.coverage(), ([], []))
+        self.assertEqual(self.coverage(absent=tuple(names)), (names, []))
+
+    def test_audit_exempt_is_read_at_the_commit(self) -> None:
+        self.commit({"vendor/x.js": "x\n"})
+        absent = {"skipped": {"vendored": ["vendor/x.js"]}, "absent": ("vendor/x.js",)}
+        for name, committed, edited, covered in (
+            ("glob", ["vendor/*"], None, True),
+            ("working tree only", [], ["vendor/*"], False),
+            ("not a glob of the file", ["vendor"], None, False),
+            ("not a list of strings", ["vendor/*", " "], None, False),
+        ):
+            with self.subTest(name):
+                self.commit({"dev-loop.json": json.dumps({"audit_exempt": committed})})
+                if edited:
+                    (self.repo / "dev-loop.json").write_text(json.dumps({"audit_exempt": edited}))
+                expected = ([], ["vendor/x.js"]) if covered else (["vendor/x.js"], [])
+                self.assertEqual(self.coverage(**absent), expected)
+
+        head = self.git("rev-parse", "HEAD")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{head},deps/sub.md")
+        for committed, expected in (([], (["deps/sub.md"], [])), (["deps/*"], ([], ["deps/sub.md"]))):
+            with self.subTest(submodule=committed):
+                self.commit({"dev-loop.json": json.dumps({"audit_exempt": committed})})
+                self.assertEqual(self.coverage({"doc": ["deps/sub.md"]}), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
