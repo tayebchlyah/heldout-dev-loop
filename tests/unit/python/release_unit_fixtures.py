@@ -95,7 +95,7 @@ class UnitCase(unittest.TestCase):
         head = self.plan["head"]
         if head not in self.tracked:
             entries = self.entries(head)
-            self.tracked[head] = entries, release_scope.outside(self.repo, head, entries)
+            self.tracked[head] = entries, release_scope.split(self.repo, entries, release_scope.kit_copies(self.repo, head, entries)[0])[0]
         entries, left_out = self.tracked[head]
         words = shlex.split(self.plan["planner"])
         scope = [words[i + 1] for i, word in enumerate(words) if word == "--scope"]

@@ -51,17 +51,20 @@ def check(repo: Path, run: Path, base: str | None) -> dict:
         entries = size.tree(repo, head)
         if final["gaps"]:
             return {"error": "run-incomplete", "gaps": final["gaps"]}
-        planned = release_scope.planned(repo, head, entries)
+        kit, not_verified = release_scope.kit_copies(repo, head, entries)
+        planned = release_scope.planned(repo, entries, kit)
         expected = release_scope.upstream_scope(*planned)
         if scope != expected:
             return {"error": "bad-scope", "expected": sorted(expected), "found": sorted(scope)}
-        unreviewed, not_reviewed = release_scope.coverage(repo, head, entries, reviewed, skipped, in_units, overflow)
+        unreviewed, not_reviewed = release_scope.coverage(repo, head, entries, kit, reviewed, skipped, in_units,
+                                                          overflow)
     except (Invalid, OSError, size.GitError) as exc:
         return {"error": "invalid-run", "tail": str(exc)}
     if unreviewed:
         return {"error": "unreviewed", "paths": unreviewed}
     return {"sha": head, "exclude": planned[1], "findings": final["findings"], "hardening": final["hardening"],
-            "files": files, "allowed_gaps": final["allowed_gaps"], "not_reviewed": not_reviewed}
+            "files": files, "allowed_gaps": final["allowed_gaps"], "not_reviewed": not_reviewed,
+            "kit_not_verified": not_verified}
 
 
 def load(run: Path) -> tuple[str, dict[str, bytes], dict[str, dict]]:

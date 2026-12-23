@@ -10,8 +10,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+import ci_skip
 import devloop
-from ci_skip import MERGED
 from devloop import emit
 from seal import ACCEPTANCE_DIR, merge_base, run_git
 
@@ -146,8 +146,8 @@ def run_check(top: Path, mode: str) -> dict:
     if mode != "committed":
         paths += names(top, "ls-files", "--others", "--exclude-standard")
     for path in sorted(set(paths)):
-        backup = any(path.startswith(f"{m}.bak-") and len(path) > len(m) + 5 for m in MERGED)
-        if path in kit or path in MERGED or backup or any(fnmatch.fnmatchcase(path, p) for p in patterns):
+        backup = any(path.startswith(f"{m}.bak-") and len(path) > len(m) + 5 for m in ci_skip.MERGED)
+        if path in kit or path in ci_skip.MERGED or backup or any(fnmatch.fnmatchcase(path, p) for p in patterns):
             continue
         if mode == "committed":
             if path not in head or head[path][0] in ("120000", "160000"):

@@ -40,8 +40,9 @@ def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
     top, head, audits, runs = start["top"], start["head"], start["audits"], start["runs"]
     try:
         entries = size.tree(Path(top), head)
-        scope, exclude = release_scope.planned(Path(top), head, entries)
-        agent_text = sorted(release_scope.agent_text(Path(top), head, entries))
+        kit, not_verified = release_scope.kit_copies(Path(top), head, entries)
+        scope, exclude = release_scope.planned(Path(top), entries, kit)
+        agent_text = sorted(release_scope.agent_text(Path(top), entries, kit))
     except size.GitError as exc:
         return {"error": str(exc)}, 1
     sandbox = release.sandbox_plan(release.docker_up(), release.sandbox_images(top))
@@ -93,6 +94,7 @@ def plan(repo: Path, notes: Path | None, harness: str) -> tuple[dict, int]:
         "scope": "whole",
         "base": None,
         "exclude": exclude,
+        "kit_not_verified": not_verified,
         "prior_runs": [str(p) for _, p in runs],
         "sandbox": sandbox,
         "skill": str(skill),
