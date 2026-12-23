@@ -4,8 +4,8 @@ Fixtures: `audit_run_tools_support.py`.
 
 Fixture choices the spec leaves open:
 - "In this order" (oracle 9): `context.md`, then `architecture.md`, then the unit ids and block texts (each id of
-  a unit before that unit's blocks may hold: the first id comes before every block), then the three `HUNTING.md`
-  fences, the `## Structured hunter result` section, both schema branches, the result path, the `check` line.
+  a unit before that unit's blocks may hold: the first id comes before every block), then the two `HUNTING.md`
+  fences (as Unit Review Release Audit replaced them), the `## Structured hunter result` section, both schema branches, the result path, the `check` line.
 - The `check` line is a line that holds `audit-run check` and `--agent h01`.
 - "Holds a block" means its text from the bold line or `## ` heading to the next block, verbatim.
 - A carried exclusion is matched by its fingerprint text in `prompt.md`.
@@ -17,9 +17,9 @@ import json
 import unittest
 
 from audit_run_tools_support import (ACCESS_BLOCK, AI_CORE, AI_CORE_BLOCK, ARCHITECTURE, BRANCHES, CONTEXT,
-                                     HUNT_FENCE, INJECTION, INJECTION_BLOCK, PROMOTION_FENCE, RULES_FENCE,
-                                     VERIFIER_FENCE, AuditCase, candidate, check_of, cid, entry, hunter_result,
-                                     labels, needs_validation, snapshot, unit_out, verifier_result, write_skill)
+                                     HUNT_FENCE, INJECTION, INJECTION_BLOCK, RULES_FENCE, VERIFIER_FENCE,
+                                     AuditCase, candidate, check_of, cid, entry, hunter_result, labels,
+                                     needs_validation, snapshot, unit_out, verifier_result, write_skill)
 
 
 def uid(name: str) -> str:
@@ -53,7 +53,7 @@ class BriefTests(AuditCase):
         self.assertTrue(min(ids) >= 0 and min(blocks) >= 0, (ids, blocks))
         self.assertLess(min(ids), min(blocks), "a block comes before the unit ids")
         pos = max(ids + blocks)
-        for part in (HUNT_FENCE, PROMOTION_FENCE, RULES_FENCE, "RESULT-CONTRACT-MARK"):
+        for part in (HUNT_FENCE, RULES_FENCE, "RESULT-CONTRACT-MARK"):
             pos = self.after(text, part, pos)
         marks = [text.find(BRANCHES[v], pos) for v in ("confirmed", "needs_validation")]
         self.assertTrue(min(marks) >= 0, "a schema branch is missing after the result section")
@@ -113,7 +113,7 @@ class BriefTests(AuditCase):
         run = self.start()
         (a,) = run.add(entry("app"))
         for case, drop, name in (("block", f"ATTACK-CLASSES.md:{ACCESS_BLOCK}", "ATTACK-CLASSES.md"),
-                                 ("heading", "HUNTING.md:#### Promotion procedure\n\n", "HUNTING.md"),
+                                 ("heading", "HUNTING.md:#### Core validation rules\n\n", "HUNTING.md"),
                                  ("schema branch", "schema:needs_validation", "report-schema.json")):
             with self.subTest(case=case):
                 write_skill(run.repo.skill, drop=(drop,))

@@ -11,6 +11,8 @@ Fixture choices the spec leaves open (taken from the documented loop):
 - The notes folder comes from `DEV_LOOP_NOTES`; as Feature Folders replaced it, the spec sits in
   `<notes>/Features/<name>/Spec.md`, the plan in `Plan.md` beside it with `spec: Spec.md`, the ledger in
   `.superpowers/sdd/Plan/progress.md` with its `plan-path` file, in the feature worktree (untracked).
+- The pinned commit of the `security-audit` skill (O17, O18) is matched by the prefix that the Unit Review Release Audit
+  spec gives, which supersedes the commit of this spec's line 17.
 - A Track S feature has no spec and lives on branch `fix/<slug>`.
 """
 
@@ -38,7 +40,7 @@ CHECKER = REPO_ROOT / "skill" / "scripts" / "check_setup.py"
 INSTALLER = REPO_ROOT / "bin" / "install.mjs"
 CODEX_AGENTS = REPO_ROOT / "codex" / "agents"
 
-PIN_COMMIT = "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
+PIN_COMMIT = "ff8913c"
 SLUG = "token-refresh"
 TITLE = "Token Refresh"
 S_SLUG = "banner-typo"
