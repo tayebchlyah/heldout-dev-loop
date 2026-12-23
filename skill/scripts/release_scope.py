@@ -1,7 +1,8 @@
 """Scope and coverage of a unit audit: the paths the audit plans, and the paths it must have reviewed.
 
 `entries` is `size.tree(top, commit)`. `outside` is what the audit leaves out: test and doc files of a test folder,
-and unchanged kit copies. `coverage` returns `(unreviewed, not_reviewed)`: paths that need a review, and code allowed
+and unchanged kit copies. No path of a harness folder is a test or a document, and a skill named `test` or `tests` is
+no test folder. `coverage` returns `(unreviewed, not_reviewed)`: paths that need a review, and code allowed
 without one. `reviewed` maps a path to the blob id reviewed, `skipped` a skip reason to its paths. `overflow`: upstream
 counted more `doc`, `not code` or `lockfile` files than it lists.
 """
@@ -24,10 +25,24 @@ SKIP_REASONS = ("doc", "not code", "lockfile")
 FILE_MODES = ("100644", "100755")
 LINK = "120000"
 SUBMODULE = "160000"
+HARNESS_FOLDERS = {".claude", ".codex", ".agents", ".dev-loop"}
+TEST_FOLDERS = {"test", "tests"}
+
+
+def test_folders(path: str) -> list[str]:
+    dirs = path.split("/")[:-1]
+    return [d for parent, d in zip(["", *dirs], dirs) if not (d in TEST_FOLDERS and parent == "skills")]
+
+
+def is_test_or_doc(path: str) -> bool:
+    if HARNESS_FOLDERS & set(merge_check.apfs_fold(path).split("/")[:-1]):
+        return False
+    return merge_check.is_test_or_doc("/".join([*test_folders(path), path.split("/")[-1]]))
 
 
 def outside(top: Path, commit: str, entries: dict) -> set[str]:
-    found = {p for p in entries if {"test", "tests"} & set(p.split("/")[:-1]) and merge_check.is_test_or_doc(p)}
+    found = {p for p in entries
+             if entries[p][0] != SUBMODULE and TEST_FOLDERS & set(test_folders(p)) and is_test_or_doc(p)}
     manifest = release.manifest_at(top, commit)
     files = manifest.get("files") if manifest else None
     if not isinstance(files, dict):
@@ -67,7 +82,7 @@ def planned(top: Path, commit: str, entries: dict) -> tuple[list[str], list[str]
     exclude = {next((f for f in folders(path) if f not in mixed), path) for path in left_out}
     scope = {p.split("/")[0] for p in entries} - exclude
     scope |= {p for p in inside if entries[p][2] > CODE_LIMIT and entries[p][0] not in (LINK, SUBMODULE)
-              and not merge_check.is_test_or_doc(p)}
+              and not is_test_or_doc(p)}
     return sorted(scope), sorted(exclude)
 
 
@@ -91,9 +106,9 @@ def coverage(top: Path, commit: str, entries: dict, reviewed: dict[str, str], sk
     for path in sorted(set(entries) - outside(top, commit, entries)):
         mode, blob, length = entries[path]
         has_blob = mode != SUBMODULE
-        if has_blob and reviewed.get(path) == blob:
+        if mode not in (LINK, SUBMODULE) and reviewed.get(path) == blob:
             continue
-        test_or_doc = merge_check.is_test_or_doc(path)
+        test_or_doc = is_test_or_doc(path)
         allowed = any(fnmatch.fnmatchcase(path, p) for p in patterns) or has_blob and (
             test_or_doc or mode == LINK or length == 0 or path in skippable
             or (overflow and path.lower().endswith(merge_check.DOC_TYPES) and path not in listed and path not in in_units)

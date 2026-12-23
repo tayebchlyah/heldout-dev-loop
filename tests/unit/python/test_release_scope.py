@@ -52,9 +52,18 @@ class ReleaseScopeTests(UnitCase):
                 self.commit({MANIFEST: manifest({KIT_FILE: sha256("kit\n"), link: f"link:{target}"})})
                 self.assertEqual(".claude" in self.planned()[1], excluded)
 
+        (self.repo / KIT_FILE).chmod(0o755)
+        self.commit({KIT_FILE: "kit\n", ".agents/skills/mine/SKILL.md": None, MANIFEST: manifest({KIT_FILE: sha256("kit\n")})})
+        self.assertEqual(self.entries()[KIT_FILE][0], "100755")
+        self.assertIn(".agents", self.planned()[1])
+
     def test_large_code_file_is_named(self) -> None:
-        self.commit({"src/big.json": "x" * 40000, "docs/big.md": "x" * 40000})
-        self.assertEqual([s for s in self.planned()[0] if "big" in s], ["src/big.json"])
+        self.commit({"src/big.json": "x" * 40000, "docs/big.md": "x" * 40000, ".claude/big.test.md": "x" * 40000,
+                     "skills/test/README.md": "a"})
+        scope, exclude = self.planned()
+        self.assertEqual([s for s in scope if "big" in s], [".claude/big.test.md", "src/big.json"])
+        self.assertIn("skills", scope)
+        self.assertEqual([e for e in exclude if e.startswith("skills")], [])
 
     def test_test_folder_under_github_is_in_scope(self) -> None:
         self.commit({".github/tests/a.yml": "a: 1\n"})
@@ -64,6 +73,8 @@ class ReleaseScopeTests(UnitCase):
 
     def test_coverage_rows(self) -> None:
         base = self.git("rev-parse", "HEAD")
+        harness = (".claude/skills/test/SKILL.md", "skills/test/SKILL.md", ".claude/agents/x.test.md",
+                   ".codex/tests/run.sh", ".agents/tests/run.sh", ".dev-loop/test/run.sh")
         rows = (
             ("missing", {}, {}, ["src/app.py"], [], {"absent": ("src/app.py",)}),
             ("other blob", {}, {}, ["src/app.py"], [], {"reviewed": {"src/app.py": "0" * 40}}),
@@ -78,10 +89,20 @@ class ReleaseScopeTests(UnitCase):
             ("doc file listed as generated", {"notes.md": "a"}, {"generated": ["notes.md"]}, ["notes.md"], [],
              {"overflow": True}),
             ("edited kit copy", {KIT_FILE: "edited"}, {}, [KIT_FILE], [], {}),
+            ("loaded by a harness, beside a plain test folder", dict.fromkeys([*harness, "src/test/run.sh"], "a"), {},
+             sorted(harness), [], {}),
+            ("harness folder in another case", {".Claude/agents/y.test.md": "a"}, {}, [".Claude/agents/y.test.md"], [], {}),
+            ("not code, upper-case doc ending", {"gen.py": "a", "NOTES.MD": "a"}, {"not code": ["gen.py"]}, [],
+             ["NOTES.MD", "gen.py"], {"overflow": True}),
+            ("symlinks, one with a reviewed blob", {}, {}, [], ["src/link", "src/seen"],
+             {"links": ("src/link", "src/seen"), "absent": ("src/link",)}),
         )
         for name, files, skipped, unreviewed, not_reviewed, extra in rows:
             with self.subTest(name):
                 self.git("reset", "-q", "--hard", base)
+                for link in extra.pop("links", ()):
+                    (self.repo / link).symlink_to("app.py")
+                    self.git("add", link)
                 self.commit(files)
                 if files and "absent" not in extra:
                     extra = {"absent": tuple(files), **extra}
@@ -118,8 +139,10 @@ class ReleaseScopeTests(UnitCase):
                 self.assertEqual(self.coverage(**absent), expected)
 
         head = self.git("rev-parse", "HEAD")
-        self.git("update-index", "--add", "--cacheinfo", f"160000,{head},deps/sub.md")
-        for committed, expected in (([], (["deps/sub.md"], [])), (["deps/*"], ([], ["deps/sub.md"]))):
+        for gitlink in ("deps/sub.md", "src/test/lib"):
+            self.git("update-index", "--add", "--cacheinfo", f"160000,{head},{gitlink}")
+        for committed, expected in (([], (["deps/sub.md", "src/test/lib"], [])),
+                                    (["deps/*"], (["src/test/lib"], ["deps/sub.md"]))):
             with self.subTest(submodule=committed):
                 self.commit({"dev-loop.json": json.dumps({"audit_exempt": committed})})
                 self.assertEqual(self.coverage({"doc": ["deps/sub.md"]}), expected)
