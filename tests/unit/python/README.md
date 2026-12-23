@@ -34,10 +34,11 @@ One file per subject. A new test file adds its line here.
 - `test_board_links.py`: board no-follow: state files, server log, linked specs and plans.
 - `test_board_github.py`: board GitHub keys `issue`, `pr`, `repo` and their readers.
 - `test_board_layout.py`, `test_board_tasks.py`, `test_verify.py`, `test_capture.py`: board folders, names; task state, subagents, hook filter; `verify-init`, `drive`, verify checks; `capture`.
-- `test_second_review.py`, `test_second_review_run.py`, `test_release.py`, `test_release_record.py`, `test_release_carry.py`: `second-review` locks, export, setup, text; `second-review` run (stub reviewers); `release-check`, `release-plan`, `release-notes`; `release-record`; the `accept` carry of `release-record`.
+- `test_second_review.py`, `test_second_review_run.py`, `test_release.py`, `test_release_record.py`, `test_release_carry.py`: `second-review` locks, export, setup, text; `second-review` run (stub reviewers); `release-check`, `release-plan`, `release-notes`; `release-record`; the `accept` and `close` carry of `release-record`.
 - `test_release_scope.py`: `release_scope.py`: unit audit scope, exclusions, coverage by blob id, `audit_exempt`.
 - `test_release_unit_plan.py`: `release-plan --mode unit`: keys, planner line, baseline, threat model copy, work folder.
 - `test_release_unit_check.py`: `release-record` unit mode refusals: files, commits, gaps, scope, coverage.
+- `test_release_unit.py`: `release-record` unit mode: routing, carried rulings, stored files, note untouched on a refusal.
 - `test_release_rulings.py`: scoped rulings: `waive`, unparsed ruling lines, fences, `release-check --for`, the release text of #241, the `cliff` release body (real `git cliff`).
 - `test_release_guard.py`, `test_sandbox_run.py`: release guards, setup, kit, text; `sandbox-run.py` (real Docker; none: skip, `DEVLOOP_REQUIRE_DOCKER=1` fails, set in CI).
 - `test_release_workflow.py`: the workflows as text: CI jobs, shards and their aggregate jobs, the release workflow, its config and scripts, the impact map refresh.

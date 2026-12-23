@@ -23,7 +23,7 @@ Dogfood: repo runs dev-loop on itself, installed kit pinned to the latest tag, r
 - `skill/scripts/push.py`: `push` (Stage 7 feature branch push, `--lease`).
 - `skill/scripts/metrics.py`: `metrics`; `retro.py`: `status` `review_due`, `sessions`.
 - `skill/scripts/garden_plan/`: `garden-plan`: `inbox` (items, ids, edits), `model` (judgment check), `layout` (waves, note), `store` (notes files, log), `cli`, `sync` (PR merge bookkeeping).
-- `skill/scripts/release.py`: `release-check`, `release-plan`, `release-record`, `release-notes`; `release_carry.py`: the `accept` carry; `release_scope.py`: unit audit scope and coverage; `release_unit_plan.py`: `release-plan --mode unit`; `release_unit_check.py`: checks a finished unit run; `release_rulings.py`: `## Deferred` parser; `sandbox-run.py`: audit sandbox (Docker).
+- `skill/scripts/release.py`: `release-check`, `release-plan`, `release-record`, `release-notes`; `release_carry.py`: the `accept` and `close` carry; `release_scope.py`: unit audit scope and coverage; `release_unit_plan.py`: `release-plan --mode unit`; `release_unit_check.py`: checks a finished unit run; `release_unit.py`: records it; `release_rulings.py`: `## Deferred` parser; `sandbox-run.py`: audit sandbox (Docker).
 - `skill/scripts/audit/`: `audit-run` package: one module per step, shared `common`, `skilltext`, `safefs`.
 - `skill/scripts/mutation/`: `mutation`: `run.py` (selection, protocol, checks, report), built-in adapters `mutmut.py`, `stryker.py`, `mutago.py` (`adapter.py` shared), `setup.py` (its `check_setup.py` lines), `heldout.py` (held-out folder rules `setup.py` and adapters share).
 - `skill/scripts/feature_gate.py`: `review-merge`, `review-save`, `acceptance`; `skill/scripts/second_review.py`: `second-review`.
