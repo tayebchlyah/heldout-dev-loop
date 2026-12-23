@@ -111,7 +111,8 @@ class UnitCase(unittest.TestCase):
             "report/baseline.json": {"commit": head,
                                      "files": {p: {"blob": b, "unit": "unit"} for p, b in blob.items()},
                                      **(baseline or {})},
-            "report/findings.json": {"commit": head, "findings": [{"id": item["id"]} for item in found or []]},
+            "report/findings.json": {"commit": head,
+                                     "findings": [{"id": item["id"], "file": item["file"]} for item in found or []]},
             "report/cross-unit.json": {"commit": head, "findings": []},
         }
         for name, content in files.items():

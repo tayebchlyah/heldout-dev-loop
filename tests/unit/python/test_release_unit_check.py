@@ -159,12 +159,13 @@ class UnitCheckTest(UnitCase):
                 {"findings": [finding(also=["X-9 (chain step)"])]}]
         dropped = [{}, {"open": [{"id": "X-9"}]}, {"findings": [finding(also=["F-2 (X-9)"])]}]
         for name in ("report/findings.json", "report/cross-unit.json"):
-            report = {"commit": head, "findings": [{"id": "X-9"}]}
+            report = {"commit": head, "findings": [{"id": "X-9", "file": "src/app.py"}]}
             rows = [(final, report, None) for final in kept]
             rows += [(final, report, "final.json") for final in dropped]
             rows += [(kept[0], broken, name) for broken in
                      ({}, {**report, "commit": "a" * 40}, {"commit": head}, {**report, "findings": {}},
-                      {**report, "findings": ["X-9"]}, {**report, "findings": [{"id": 9}]})]
+                      {**report, "findings": ["X-9"]}, {**report, "findings": [{"id": 9, "file": "src/app.py"}]},
+                      {**report, "findings": [{"id": "X-9"}]})]
             for final, doc, named in rows:
                 with self.subTest(name=name, final=final, doc=doc):
                     self.write_run(final)
@@ -181,6 +182,25 @@ class UnitCheckTest(UnitCase):
                 result = self.check(run)
                 self.assertEqual(result.get("error"), "invalid-run", result)
                 self.assertIn("final.json", result["tail"])
+
+    def test_joined_id_rows(self):
+        run = self.unit_run()
+        overwritten = {"findings": [finding(also=["F-1 (chain step)"])]}
+        record = {"id": "R-1", "file": "src/app.py"}
+        rows = [(overwritten, "src/app.py", True), ({"refuted": [record]}, "src/app.py", True),
+                ({"primitives": [record]}, "src/app.py", True), (overwritten, "README.md", False),
+                ({"refuted": [record]}, "README.md", False), ({"findings": [finding()]}, "src/app.py", False)]
+        for final, file, accepted in rows:
+            with self.subTest(final=final, file=file):
+                self.write_run(final)
+                self.put("report/cross-unit.json",
+                         json.dumps({"commit": self.plan["head"], "findings": [{"id": "X-9", "file": file}]}))
+                result = self.check(run)
+                if accepted:
+                    self.assertNotIn("error", result, result)
+                    continue
+                self.assertEqual(result.get("error"), "invalid-run", result)
+                self.assertIn("X-9", result["tail"])
 
     def test_scope_rows(self):
         run = self.unit_run()
