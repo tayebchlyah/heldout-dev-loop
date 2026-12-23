@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 from datetime import date
@@ -29,9 +30,7 @@ def record(repo: Path, note: Path, run: Path, base: str | None) -> tuple[dict, i
             return {"error": f"cannot read {note.name}: {type(exc).__name__}"}, 1
         if release.recorded(text, name):
             return {"error": "already-recorded"}, 1
-        open_prints = {i["fingerprint"] for i in release.security_items(text)[0] if i["fingerprint"]}
-        garden_prints = {m.group(1) for line in release.section(text, "Gardener")
-                         if (m := release.FINGERPRINT_RE.search(line))}
+        open_prints, garden_prints = release.known_prints(text)
         deferred: list[str] = []
         block: list[str] = []
         carried: list[dict] = []
@@ -62,21 +61,30 @@ def record(repo: Path, note: Path, run: Path, base: str | None) -> tuple[dict, i
         confirmed = sum(f["verdict"] == "confirmed" for f in findings)
         line = (f"- {today} {name} at {sha}: confirmed {confirmed}, needs validation {len(findings) - confirmed}, "
                 f"hardening {hardening}, profile unit, scope whole")
-        for stored, data in checked["files"].items():
-            path = run / stored
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        (run / "run-metadata.json").write_text(json.dumps({
-            "run_id": name,
-            "source_ref": {"commit": sha, "dirty": False},
-            "profile": "unit",
-            "budget": None,
-            "scope_paths": {"scope": "whole", "exclude": checked["exclude"]},
-            "allowed_gaps": checked["allowed_gaps"],
-            "not_reviewed": checked["not_reviewed"],
-            "run_status": "complete",
-        }))
-        release.write_run(note, text, name, today, block, [*low, *([gardener] if gardener else [])], line)
+        metadata = run / "run-metadata.json"
+        target = run
+        try:
+            for stored, data in checked["files"].items():
+                target = run / stored
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            target = metadata
+            metadata.write_text(json.dumps({
+                "run_id": name,
+                "source_ref": {"commit": sha, "dirty": False},
+                "profile": "unit",
+                "budget": None,
+                "scope_paths": {"scope": "whole", "exclude": checked["exclude"]},
+                "allowed_gaps": checked["allowed_gaps"],
+                "not_reviewed": checked["not_reviewed"],
+                "run_status": "complete",
+            }))
+            target = note
+            release.write_run(note, text, name, today, block, [*low, *([gardener] if gardener else [])], line)
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                metadata.unlink(missing_ok=True)
+            return {"error": f"cannot write {target}: {type(exc).__name__}"}, 1
     return {"record": line, "deferred": deferred, "carried": carried, "reopened": reopened, "low": low,
             "skipped": skipped, "gardener": gardener, "allowed_gaps": checked["allowed_gaps"],
             "not_reviewed": checked["not_reviewed"]}, 0
