@@ -45,7 +45,7 @@ def check(repo: Path, run: Path, base: str | None) -> dict:
         if final["gaps"]:
             return {"error": "run-incomplete", "gaps": final["gaps"]}
         planned = release_scope.planned(repo, head, entries)
-        expected = release_scope.recorded(*planned)
+        expected = release_scope.upstream_scope(*planned)
         if scope != expected:
             return {"error": "bad-scope", "expected": sorted(expected), "found": sorted(scope)}
         unreviewed, not_reviewed = release_scope.coverage(repo, head, entries, reviewed, skipped, in_units, overflow)

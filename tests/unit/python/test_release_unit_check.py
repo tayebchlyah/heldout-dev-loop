@@ -218,7 +218,7 @@ class UnitCheckTest(UnitCase):
                 self.assertEqual(result, {"error": "bad-scope", "expected": sorted(scope), "found": sorted(found)})
 
     def test_unreviewed_rows(self):
-        self.commit({".claude/notes.md": "do\n"})
+        self.commit({"guide/notes.md": "do\n"})
         run = self.unit_run()
         base = json.loads((self.work / "report" / "baseline.json").read_text())["files"]
 
@@ -228,16 +228,16 @@ class UnitCheckTest(UnitCase):
         def skipped(reason: str, count: int) -> dict:
             return {"skipped": {reason: {"count": count, "files": ["other.md"]}}}
 
-        in_units = {"files": {".claude/notes.md": {}}, **skipped("not code", 2)}
+        in_units = {"files": {"guide/notes.md": {}}, **skipped("not code", 2)}
         rows = [
             (None, without("src/app.py"), ["src/app.py"]),
             (None, {"files": {**base, "src/app.py": {"blob": "a" * 40}}}, ["src/app.py"]),
             ({"skipped": {"generated": {"count": 1, "files": ["src/app.py"]}}}, without("src/app.py"), ["src/app.py"]),
             (None, without("README.md"), []),
-            (skipped("not code", 2), without(".claude/notes.md"), []),
-            (skipped("not code", 1), without(".claude/notes.md"), [".claude/notes.md"]),
-            (skipped("generated", 2), without(".claude/notes.md"), [".claude/notes.md"]),
-            (in_units, without(".claude/notes.md"), [".claude/notes.md"]),
+            (skipped("not code", 2), without("guide/notes.md"), []),
+            (skipped("not code", 1), without("guide/notes.md"), ["guide/notes.md"]),
+            (skipped("generated", 2), without("guide/notes.md"), ["guide/notes.md"]),
+            (in_units, without("guide/notes.md"), ["guide/notes.md"]),
         ]
         for plan, baseline, paths in rows:
             with self.subTest(plan=plan, paths=paths):
@@ -247,8 +247,8 @@ class UnitCheckTest(UnitCase):
                     self.assertEqual(result, {"error": "unreviewed", "paths": paths})
                     continue
                 self.assertNotIn("error", result, result)
-        self.write_run(plan=skipped("not code", 2), baseline=without(".claude/notes.md"))
-        self.assertEqual(self.check(run)["not_reviewed"], [".claude/notes.md"])
+        self.write_run(plan=skipped("not code", 2), baseline=without("guide/notes.md"))
+        self.assertEqual(self.check(run)["not_reviewed"], ["guide/notes.md"])
 
     def test_edited_kit_copy_is_unreviewed(self):
         self.commit({KIT_FILE: "edited\n"})
