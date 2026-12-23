@@ -13,6 +13,7 @@ from pathlib import Path
 from test_devloop import git, put
 from test_seal_hooks import ROOT  # noqa: F401
 
+from seal.folders import checkouts  # noqa: E402
 from seal.search import walk  # noqa: E402
 from seal.suite_run import LEVELS, carrier, command_strings, mapped_argvs, peeled, suite_run  # noqa: E402
 
@@ -241,7 +242,14 @@ class SuiteRunTests(unittest.TestCase):
                                  ("cd gone &&\npwd", [gone]), ("cd gone && x | pwd", [gone]), ("cd scripts || pwd", []),
                                  ("cd scripts; pwd", [new]), ("cd scripts gone; pwd", [new, old]), ("! cd gone && pwd", [old]),
                                  ("x && cd scripts; pwd", [new, old]), ("cd scripts & pwd", [old]),
-                                 ("cd gone || { echo no; exit 1; }; pwd", [gone]), ("cd gone || { echo no; }; pwd", [gone, old]),
+                                 ("cd gone || { echo no; exit 1; }; pwd", [gone, old]), ("cd gone || exit 1; pwd", [gone]),
+                                 ("f() { x=$(a); cd scripts; }; pwd", [new, old]), ("{ cd scripts }; pwd", [new]),
+                                 ("f() { cd scripts }; pwd", [new, old]), ("x || { cd scripts }; pwd", [new, old]),
+                                 ("exit; pwd", [old]), ("x && exit || exit; pwd", [old]), ("if ! cd $(a); then pwd; fi", [old]),
+                                 ("builtin cd scripts; pwd", [new]), ("command pushd scripts; pwd", [new]), ("command -v cd; pwd", [old]),
+                                 ("mkdir -p gone; cd gone; pwd", [gone]), ("mkdir -p other; cd gone; pwd", [gone, old]),
+                                 ("cd gone; mkdir gone; pwd", [gone, old]), ("mkdir $X; cd $X; pwd", ["$", old]),
+                                 ("mkdir -p scripts/../gone; cd gone/; pwd", [gone]), ("cd gone || { echo no; }; pwd", [gone, old]),
                                  ("{ exit; } | x; pwd", [old]), ("(exit 1); pwd", [old]), ("f() { exit; }; pwd", [old]),
                                  ("function f { exit; }; pwd", [old]), ("{ cd scripts; }; pwd", [new]),
                                  ("if x; then cd scripts; fi; pwd", [new, old]), ("if cd gone; then pwd; fi", [gone]),
@@ -253,6 +261,15 @@ class SuiteRunTests(unittest.TestCase):
                                  ("cd s*; pwd", [new]), ("; ".join(f"cd g{k}" for k in range(8)) + "; pwd", ["$"])):
             with self.subTest(command=command):
                 self.assertCountEqual([where for words, where in walk(command, old, "/h") if words == ["pwd"]], folders)
+
+    def test_a_relative_worktree_link_is_read_from_its_entry(self) -> None:
+        tree = self.top / "trees" / "wt"
+        git(self.top, "worktree", "add", "-q", "-b", "feat/x", str(tree))
+        put(self.top / ".git/worktrees/wt/gitdir", "../../../trees/wt/.git\n")
+        self.assertEqual(checkouts([str(self.top / "trees"), str(self.top)]), [str(self.top), str(tree)])
+
+    def test_a_path_the_system_cannot_take_is_no_checkout(self) -> None:
+        self.assertEqual(checkouts(["/a\x00b", "/\ud800", str(self.top)]), [str(self.top)])
 
 
 if __name__ == "__main__":

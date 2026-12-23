@@ -137,6 +137,46 @@ class SuiteWallTests(unittest.TestCase):
             with self.subTest(cwd=cwd.name, caller=caller, command=command):
                 self.assertEqual(call(cwd, "Bash", {"command": command}, **caller), expected)
 
+    def test_findings_for_each_caller(self) -> None:
+        implementer, reviewer = ({"agent_id": "a", "agent_type": agent} for agent in ("implementer", "general-purpose"))
+        new = self.wt.parent / "new folder"
+        for caller, command, expected in (
+                *((who, f"mkdir -p '{new}'; cd '{new}'; grep -rn foo .", ALLOWED) for who in ({}, implementer, reviewer)),
+                *((who, "cd missing; grep -rn x .", deny(D8)) for who in ({}, implementer, reviewer)),
+                *((who, command, ALLOWED) for who in ({}, implementer) for command in (
+                    f"git diff main -- '**/*.py' ':!{HELD}'", "git diff --stat main -- '**/*.py'", "git ls-files '**/*.py'")),
+                (reviewer, "git diff main -- 'tests/*'", ALLOWED), ({}, f"git diff main -- {HELD}", deny(READ)),
+                ({}, "git -C tests blame acceptance/test_x.py", deny(GIT_BLOCK)), ({}, "git stash list -p", deny(GIT_BLOCK)),
+                (implementer, "cat > notes.md <<'EOF'\nthe `x` row\ngit show HEAD\nEOF", ALLOWED),
+                (implementer, "git commit -F - <<'EOF'\ngit show HEAD\nEOF", ALLOWED),
+                (implementer, "bash <<'EOF'\ngit show HEAD\nEOF", deny(GIT_BLOCK))):
+            with self.subTest(caller=caller, command=command):
+                self.assertEqual(call(self.wt, "Bash", {"command": command}, **caller), expected)
+        self.assertEqual(call(self.wt.parent, "Bash", {"command": f"git --git-dir={self.wt}/.git show HEAD"}, **implementer), deny(GIT_BLOCK))
+
+    def test_a_main_checkout_without_the_suite(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        main, wt = Path(tmp.name).resolve() / "main", Path(tmp.name).resolve() / "wt"
+        main.mkdir()
+        git(main, "init", "-q", "-b", "main")
+        put(main / "dev-loop.json", json.dumps(CONFIG))
+        put(main / "src/app.py", "x = 1\n")
+        git(main, "add", "-A")
+        git(main, "commit", "-q", "-m", "init")
+        git(main, "worktree", "add", "-q", "-b", "feat/x", str(wt))
+        shows = ("git show feat/x", "git diff main...feat/x")
+        for held in (False, True):
+            if held:
+                put(wt / HELD / "test_x.py", "x = 1\n")
+            for command, reason in (*((show, GIT_BLOCK) for show in shows), (f"W={wt}; cd $W && cat tests/*/test_x.py", SUBAGENT_READ_BLOCK)):
+                with self.subTest(held=held, command=command):
+                    self.assertEqual(call(main, "Bash", {"command": command}, agent_id="a", agent_type="implementer"),
+                                     deny(reason) if held else ALLOWED)
+        for command in ("git show feat/x -- src", "git diff", "grep -rn x ."):
+            with self.subTest(command=command):
+                self.assertEqual(call(main, "Bash", {"command": command}, agent_id="a", agent_type="implementer"), ALLOWED)
+
     def test_one_suite_list_for_each_checkout_a_call_names(self) -> None:
         main, wt, implementer = self.repos["main"], self.wt, {"agent_id": "a", "agent_type": "implementer"}
         for command, expected in (("pytest", COLLECT_BLOCK), ("./scripts/acceptance.sh", SUBAGENT_RUN_BLOCK), ("make acceptance", SUBAGENT_RUN_BLOCK),

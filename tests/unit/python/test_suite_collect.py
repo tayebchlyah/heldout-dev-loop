@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 from test_devloop import put
 from test_suite_run import scratch_repo
 
-from seal.folders import suites  # noqa: E402
+from seal.folders import norm, suites  # noqa: E402
 from seal.suite_collect import collects_suite  # noqa: E402
 
 UNREADABLE = ("env CI=1 pytest tests", "uv run -q pytest", "uv run --with pytest-cov pytest", "coverage run -m pytest",
@@ -102,6 +103,20 @@ class CollectsSuiteTests(unittest.TestCase):
         self.check(("git commit -m \"$(cat <<'EOF'\ngo test ./... passes again\nEOF\n)\"",
                     "cat > f <<EOF\nimport pytest\nprint('pytest tests')\nEOF"), False)
         self.check(("go test $(cat <<'EOF'\n./...\nEOF\n)",), True)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every folder")
+    def test_a_repo_below_a_folder_it_cannot_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            closed = Path(tmp).resolve() / "closed"
+            put(closed / "repo/tests/acceptance/api.test.js", "x\n")
+            closed.chmod(0o311)
+            try:
+                top = str(closed / "repo")
+                tops = [(norm(top), norm(f"{top}/tests/acceptance"))]
+                self.assertFalse(collects_suite("vitest run src/foo.test.ts", top, "/nonexistent", tops))
+                self.assertTrue(collects_suite("vitest run", top, "/nonexistent", tops))
+            finally:
+                closed.chmod(0o755)
 
 
 if __name__ == "__main__":

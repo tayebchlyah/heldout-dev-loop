@@ -141,7 +141,13 @@ class SearchWallTests(unittest.TestCase):
                 f'cd src && grep -r "$(echo foo)" ../{held}', f'grep -r "$(echo foo)" {held}', 'echo "$(grep -r SECRET . >&2)"',
                 f"echo \"$(echo ${{x:-)}} ; grep -r x tests)\"\n", f"echo ${{x:-$(echo }}) #}}; grep -r x tests\n",
                 "echo \"$(echo $'\\'' ; grep -r x tests)\" # ')\"\n", "shopt -s extglob\necho @(#x|y); grep -r x tests\n",
-                "echo " + '"$(' * 2000 + "grep -r x tests" + ')"' * 2000]
+                "echo " + '"$(' * 2000 + "grep -r x tests" + ')"' * 2000,
+                'die() { echo "$(date) $1"; exit 1; }; grep -rn hidden .',
+                "[ -d src ] || { echo missing; exit 1 }; grep -rn hidden .", "cd src || { echo no; exit 1 }; grep -rn hidden ..",
+                "f() { return 1 }; grep -rn hidden .", "return 0; grep -rn hidden .", "exit; grep -rn hidden .",
+                'if [ ! -d src ]; then exit 1; else x=$(grep -rn hidden .); echo "$x"; fi',
+                "if true; then cd src; else x=$(grep -rn hidden .); fi", "builtin cd tests && grep -rn hidden .",
+                "command cd tests && grep -rn hidden ."]
         allow = ["grep -rn make src tests/unit", "rg make src", "git grep make -- src", "find src -name x",
                  "cd src && grep -rn make .", "grep -n make src/app.py", "grep make README.md",
                  f"grep -rn make {held}/../../src", "cat src/app.py", "grep -rn --exclude-dir=acceptance make .",
@@ -154,7 +160,8 @@ class SearchWallTests(unittest.TestCase):
                  f"cat > notes.md <<'EOF'\ngrep -r SECRET {held}\nEOF\n", f"cat > notes.md <<\"EOF\"\ngrep -r SECRET {held}\nEOF\n",
                  "cat <<'A' <<'B'\ngrep -rn SECRET .\nA\nrg SECRET\nB", f"cat > run.sh <<'EOF'\ngrep -r x {held}\nEOF",
                  "echo '$(grep -r SECRET tests)'", f"echo a#b'\ngrep -r SECRET {held}\n'", "echo ${#x}; echo $#",
-                 "echo $(date)#; ls"]
+                 "echo $(date)#; ls", "cat a\x00b", "cat \ud800", "cd src || { echo no; exit 1 }; grep -rn make .",
+                 "command cd src && grep -rn make ."]
         for command, expected in [(c, DENY) for c in deny] + [(c, ALLOW) for c in allow]:
             with self.subTest(command=command[:80]):
                 self.assertEqual(decide(payload(self.top, "Bash", {"command": command}), {"HOME": str(self.top.parent)}),
@@ -349,6 +356,13 @@ class SearchWallTests(unittest.TestCase):
                 self.assertEqual(decide(payload(cwd, "Bash", {"command": command}), {}), DENY)
         self.assertEqual(decide(payload(link, "Bash", {"command": "grep -rn make src"}), {}), ALLOW)
 
+    def test_a_symlinked_suite_folder_is_the_suite_of_its_checkout(self) -> None:
+        top = search_repo(self.tmp / "linked", suite=False)
+        put(top / "held" / "test_x.py", "hidden = 1\n")
+        (top / HELD).symlink_to(top / "held")
+        for command, expected in (("grep -rn hidden .", DENY), ("grep -rn hidden src", ALLOW)):
+            with self.subTest(command=command):
+                self.assertEqual(decide(payload(top, "Bash", {"command": command}), {}), expected)
 
 
 if __name__ == "__main__":
