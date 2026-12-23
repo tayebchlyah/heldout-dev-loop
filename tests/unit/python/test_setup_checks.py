@@ -31,6 +31,16 @@ class WalledSkillsConfigTests(unittest.TestCase):
             self.assertIn("walled_skills", (ROOT / doc).read_text())
 
 
+class AuditExemptConfigTests(unittest.TestCase):
+    def test_audit_exempt_shape(self) -> None:
+        rows = [({"audit_exempt": value}, [security_skill.AUDIT_EXEMPT_ERROR])
+                for value in ("vendor", [""], [" "], [1], {})]
+        for config, failures in [*rows, ({"audit_exempt": ["vendor/*"]}, []), ({}, [])]:
+            with self.subTest(config=config), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / "dev-loop.json", json.dumps(config))
+                self.assertEqual(check_setup.check_project_config(Path(tmp)), failures)
+
+
 class DeleteBranchConfigTests(unittest.TestCase):
     def test_shape(self) -> None:
         message = "delete_branch_on_merge in dev-loop.json must be true or false"

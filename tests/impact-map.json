@@ -1743,6 +1743,7 @@
   "dev-loop.json": [
    "tests/unit/node/payload.test.mjs",
    "tests/unit/python/test_feature_gate.py",
+   "tests/unit/python/test_macos_hook.py",
    "tests/unit/python/test_mutation_setup.py",
    "tests/unit/python/test_release_workflow.py",
    "tests/unit/python/test_repo_docs.py",

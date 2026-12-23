@@ -92,7 +92,7 @@ ABSENT = object()
 
 
 TRUSTED_DEFAULTS = {"merge": "auto", "merge_human_paths": [], "file_size_exempt": [], "commands": None,
-                    "walled_skills": [], "source_dirs": ABSENT, "test_time": ABSENT, "inert_paths": []}
+                    "walled_skills": [], "source_dirs": ABSENT, "test_time": ABSENT, "inert_paths": [], "audit_exempt": []}
 
 
 def trusted_values(config: dict) -> dict:
@@ -238,6 +238,8 @@ def merge_check(args: argparse.Namespace) -> int:
         head_config = read_config(repo, head)
         if head_config is None or trusted_values(head_config) != trusted_values(config):
             reasons.append({"reason": "config-changed"})
+        if (head_config or {}).get("audit_exempt", []) != config.get("audit_exempt", []):
+            reasons.append({"reason": "audit-exempt", "key": "audit_exempt"})
         roots = [apfs_fold(root) for name in listed_names(config) for root in skill_roots(repo, ref, name)]
         reasons.extend({"reason": "walled-skill", "path": p} for p in landing_paths
                        if any(apfs_fold(p) == root or apfs_fold(p).startswith(f"{root}/") for root in roots))
