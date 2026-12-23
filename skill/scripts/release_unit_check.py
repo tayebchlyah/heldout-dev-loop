@@ -14,12 +14,15 @@ import size
 
 REQUIRED = ("final.json", "FINAL-REPORT.md", "plan/plan.json", "report/findings.json", "report/baseline.json",
             "report/report.md")
-OPTIONAL = "report/cross-unit.json"
-UNIT_REPORTS = ("report/findings.json", OPTIONAL)
+OPTIONAL = ("report/cross-unit.json", "report/chains/cross-unit.json")
+UNIT_REPORTS = ("report/findings.json", *OPTIONAL)
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 SEVERITIES = ("low", "medium", "high", "critical")
 VARIANT_GAP = "The variant search did not run:"
+STOP_WORDS = frozenset("a an and are as at be by can for from in into is it its no not of on or that the this to via "
+                       "when with without".split())
+NEAR_LINES, SAME_CATEGORY_LINES, TITLE_OVERLAP = 3, 15, 0.7
 
 
 class Invalid(Exception):
@@ -32,15 +35,19 @@ def check(repo: Path, run: Path, base: str | None) -> dict:
     if base is not None:
         return {"error": "bad-base"}
     try:
+        repo = Path(os.fsdecode(size.git(repo, "rev-parse", "--show-toplevel")).strip())
         head, files, docs = load(run)
         final = read_final(docs["final.json"])
         scope, skipped, in_units, overflow = read_plan(docs["plan/plan.json"])
         reviewed = read_baseline(docs["report/baseline.json"])
-        for name in UNIT_REPORTS:
-            if name in docs:
-                for ident, file in report_findings(docs[name], name):
-                    if ident not in final["ids"] and file not in final["joined"]:
-                        raise Invalid(f"final.json: no finding {ident} of {name}")
+        reports = {name: report_findings(docs[name], name) for name in UNIT_REPORTS if name in docs}
+        records = [record for found in reports.values() for record in found]
+        for name, found in reports.items():
+            for record in found:
+                if record["id"] not in final["ids"] and not joined(record, records, final["kept"]):
+                    raise Invalid(f"final.json: no finding {record['id']} of {name}")
+        final["gaps"] += [f"Findings rejected by the output contract in {name}: {count}."
+                          for name in reports if (count := rejected(docs[name], name))]
         entries = size.tree(repo, head)
         if final["gaps"]:
             return {"error": "run-incomplete", "gaps": final["gaps"]}
@@ -63,7 +70,7 @@ def load(run: Path) -> tuple[str, dict[str, bytes], dict[str, dict]]:
     if not os.path.isabs(work):
         raise Invalid("plan.json: work is no absolute path")
     work = Path(work)
-    names = [*REQUIRED, *([OPTIONAL] if os.path.lexists(work / OPTIONAL) else [])]
+    names = [*REQUIRED, *(name for name in OPTIONAL if os.path.lexists(work / name))]
     files = {name: plain_file(work, name) for name in names}
     docs = {name: parse(data, name) for name, data in files.items() if name.endswith(".json")}
     head = meta.get("head")
@@ -117,7 +124,7 @@ def read_final(doc: dict) -> dict:
     records = [item for k in ("primitives", "refuted") for item in need(doc.get(k, []), list, name, k)
                if isinstance(item, dict)]
     ids = {item["id"] for item in records if isinstance(item.get("id"), str)}
-    joined = {item["file"] for item in records if isinstance(item.get("file"), str)}
+    kept = set(ids)
     upstream = texts(doc.get("gaps"), name, "gaps")
 
     findings, unchecked = [], []
@@ -133,7 +140,7 @@ def read_final(doc: dict) -> dict:
         also_ids = [entry.split()[0] for entry in also if entry.split()]
         ids.update([ident, *also_ids])
         if ident in also_ids:
-            joined.add(file)
+            kept.add(ident)
         verdict, checked = None, None
         if item.get("check") is not None:
             result = need(item["check"], dict, name, "findings.check")
@@ -158,14 +165,64 @@ def read_final(doc: dict) -> dict:
     gaps += [gap for gap in absent if gap not in gaps]
     if unchecked:
         gaps.append(f"Findings without a check verdict of confirmed or unclear: {', '.join(unchecked)}.")
-    return {"findings": findings, "ids": ids, "joined": joined, "hardening": hardening, "gaps": gaps,
+    return {"findings": findings, "ids": ids, "kept": kept, "hardening": hardening, "gaps": gaps,
             "allowed_gaps": [gap for gap in upstream if gap.startswith(VARIANT_GAP)]}
 
 
-def report_findings(doc: dict, name: str) -> list[tuple[str, str]]:
-    items = [need(item, dict, name, "findings") for item in need(doc.get("findings"), list, name, "findings")]
-    return [(need(item.get("id"), str, name, "findings.id"), need(item.get("file"), str, name, "findings.file"))
-            for item in items]
+def report_findings(doc: dict, name: str) -> list[dict]:
+    records = []
+    for item in need(doc.get("findings"), list, name, "findings"):
+        need(item, dict, name, "findings")
+        record = {key: need(item.get(key), str, name, f"findings.{key}") for key in ("id", "file")}
+        for key, kind, absent in (("line", int, 0), ("category", str, ""), ("title", str, "")):
+            value = item.get(key)
+            record[key] = absent if value is None else need(value, kind, name, f"findings.{key}")
+        check = item.get("check")
+        verdict = None if check is None else need(check, dict, name, "findings.check").get("verdict")
+        record["verdict"] = None if verdict is None else need(verdict, str, name, "findings.check.verdict")
+        records.append(record)
+    return records
+
+
+def rejected(doc: dict, name: str) -> int:
+    summary = need(doc.get("summary", {}), dict, name, "summary")
+    return need(summary.get("rejected", 0), int, name, "summary.rejected")
+
+
+def joined(lost: dict, records: list[dict], kept: set[str]) -> bool:
+    todo, rest = [lost], records
+    while todo:
+        at = todo.pop()
+        if at["id"] in kept and rank(at) >= rank(lost):
+            return True
+        todo += [other for other in rest if same_defect(at, other)]
+        rest = [other for other in rest if not same_defect(at, other)]
+    return False
+
+
+def rank(record: dict) -> int:
+    return {"confirmed": 2, "refuted": 0, "not-security": 0}.get(record["verdict"], 1)
+
+
+# The join of sameDefect in the skill's unit-review/merge-units.cjs: allow-comment: dependency
+def same_defect(a: dict, b: dict) -> bool:
+    if a["file"] != b["file"]:
+        return False
+    apart = abs(a["line"] - b["line"])
+    other_category = a["category"] and b["category"] and a["category"] != b["category"]
+    if apart <= NEAR_LINES and not other_category and not a["verdict"] == b["verdict"] == "confirmed":
+        return True
+    first, second = title_words(a["title"]), title_words(b["title"])
+    if first and first == second:
+        return True
+    near = apart <= NEAR_LINES or bool(a["category"]) and a["category"] == b["category"] and apart <= SAME_CATEGORY_LINES
+    if not near or not first or not second:
+        return False
+    return len(set(first) & set(second)) / min(len(set(first)), len(set(second))) >= TITLE_OVERLAP
+
+
+def title_words(title: str) -> list[str]:
+    return [word for word in re.split(r"[^a-z0-9]+", title.lower()) if word and word not in STOP_WORDS]
 
 
 def read_plan(doc: dict) -> tuple[set[str], dict[str, list[str]], set[str], bool]:

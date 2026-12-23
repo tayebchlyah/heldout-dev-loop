@@ -46,7 +46,10 @@ class UnitCheckTest(UnitCase):
         self.assertEqual(result["findings"][0]["verdict"], "confirmed")
         self.assertEqual(set(result["files"]), {*REQUIRED, "report/cross-unit.json"})
         self.assertEqual(result["files"]["report/report.md"], b"# Report\n")
+        self.reports([], "report/chains/cross-unit.json")
+        self.assertIn("report/chains/cross-unit.json", self.check(run)["files"])
         (self.work / "report" / "cross-unit.json").unlink()
+        (self.work / "report" / "chains" / "cross-unit.json").unlink()
         self.assertEqual(set(self.check(run)["files"]), set(REQUIRED))
 
     def test_incomplete_rows(self):
@@ -159,8 +162,8 @@ class UnitCheckTest(UnitCase):
         kept = [{"findings": [finding("X-9")]}, {"primitives": [{"id": "X-9"}]}, {"refuted": [{"id": "X-9"}]},
                 {"findings": [finding(also=["X-9 (chain step)"])]}]
         dropped = [{}, {"open": [{"id": "X-9"}]}, {"findings": [finding(also=["F-2 (X-9)"])]}]
-        for name in ("report/findings.json", "report/cross-unit.json"):
-            report = {"commit": head, "findings": [{"id": "X-9", "file": "src/app.py"}]}
+        for name in ("report/findings.json", "report/cross-unit.json", "report/chains/cross-unit.json"):
+            report ={"commit": head, "findings": [{"id": "X-9", "file": "src/app.py"}]}
             rows = [(final, report, None) for final in kept]
             rows += [(final, report, "final.json") for final in dropped]
             rows += [(kept[0], broken, name) for broken in
@@ -184,24 +187,99 @@ class UnitCheckTest(UnitCase):
                 self.assertEqual(result.get("error"), "invalid-run", result)
                 self.assertIn("final.json", result["tail"])
 
+    def reports(self, records: list[dict], name: str = "report/cross-unit.json") -> None:
+        self.put(name, json.dumps({"commit": self.plan["head"], "findings": records}))
+
     def test_joined_id_rows(self):
         run = self.unit_run()
-        overwritten = {"findings": [finding(also=["F-1 (chain step)"])]}
-        record = {"id": "R-1", "file": "src/app.py"}
-        rows = [(overwritten, "src/app.py", True), ({"refuted": [record]}, "src/app.py", True),
-                ({"primitives": [record]}, "src/app.py", True), (overwritten, "README.md", False),
-                ({"refuted": [record]}, "README.md", False), ({"findings": [finding()]}, "src/app.py", False)]
-        for final, file, accepted in rows:
-            with self.subTest(final=final, file=file):
+
+        def record(ident: str, line: int = 10, verdict: str | None = "unclear", title: str = "SQL injection in query",
+                   category: str = "injection", file: str = "src/app.py") -> dict:
+            return {"id": ident, "file": file, "line": line, "title": title, "category": category,
+                    "check": verdict and {"verdict": verdict}}
+
+        def lost(**changes) -> dict:
+            return record("X-9", **changes)
+
+        def kept(**changes) -> dict:
+            return record("C-1", **changes)
+
+        also = {"findings": [finding("C-1", also=["C-1 (chain step)"])]}
+        prim = {"primitives": [{"id": "C-1"}]}
+        refuted = {"refuted": [{"id": "C-1"}]}
+        yes, no = "confirmed", "refuted"
+        other = "Open redirect of the login page"
+        rows = [
+            (also, [lost(), kept(line=13)], True),
+            (also, [lost(line=60, verdict=yes), kept()], False),
+            (refuted, [lost(line=60, verdict=yes), kept(verdict=no)], False),
+            (also, [lost(verdict=yes), kept(line=12, verdict=yes, title=other)], False),
+            (also, [lost(verdict=yes), kept(line=90, verdict=yes, category="x")], True),
+            (also, [lost(verdict=yes), kept()], False),
+            (refuted, [lost(), kept(verdict=no)], False),
+            (refuted, [lost(verdict="not-security"), kept(verdict=no)], True),
+            (prim, [lost(), kept(verdict="primitive")], True),
+            (prim, [lost(verdict=yes), kept(verdict="primitive")], False),
+            (also, [lost(), kept(file="README.md")], False),
+            (also, [lost(), kept(category="x", title="Injection of SQL in the user query")], True),
+            (also, [lost(), kept(category="x", title=other)], False),
+            (also, [lost(), kept(line=25, title="SQL injection in the query builder")], True),
+            (also, [lost(), kept(line=26, title="SQL injection in the query builder")], False),
+            (also, [lost(), kept(line=20, category="x", title="SQL injection in the query builder")], False),
+            (also, [{"id": "X-9", "file": "src/app.py"}, {"id": "C-1", "file": "src/app.py"}], True),
+            (also, [lost(line=10), record("B-1", line=13, title="Path traversal"),
+                    kept(line=16, title=other)], True),
+            ({"findings": [finding("C-1")]}, [lost(), kept()], False),
+            (also, [lost()], False),
+        ]
+        for final, records, accepted in rows:
+            with self.subTest(final=final, records=records):
                 self.write_run(final)
-                self.put("report/cross-unit.json",
-                         json.dumps({"commit": self.plan["head"], "findings": [{"id": "X-9", "file": file}]}))
+                self.reports([item for item in records if item["id"] != "X-9"], "report/findings.json")
+                self.reports([item for item in records if item["id"] == "X-9"])
                 result = self.check(run)
                 if accepted:
                     self.assertNotIn("error", result, result)
                     continue
                 self.assertEqual(result.get("error"), "invalid-run", result)
                 self.assertIn("X-9", result["tail"])
+
+    def test_report_field_rows(self):
+        run = self.unit_run()
+        good = {"id": "F-1", "file": "src/app.py"}
+        for bad in ({"line": "10"}, {"line": True}, {"category": 1}, {"title": []}, {"check": "confirmed"},
+                    {"check": {"verdict": 1}}):
+            with self.subTest(bad=bad):
+                self.write_run({"findings": [finding()]})
+                self.reports([{**good, **bad}])
+                result = self.check(run)
+                self.assertEqual(result.get("error"), "invalid-run", result)
+                self.assertIn("report/cross-unit.json", result["tail"])
+
+    def test_rejected_rows(self):
+        run = self.unit_run()
+        head = self.plan["head"]
+        for name in ("report/findings.json", "report/cross-unit.json", "report/chains/cross-unit.json"):
+            rows = [({}, None), ({"summary": {}}, None), ({"summary": {"rejected": 0}}, None),
+                    ({"summary": {"rejected": 2}}, "run-incomplete"), ({"summary": []}, "invalid-run"),
+                    ({"summary": {"rejected": "1"}}, "invalid-run"), ({"summary": {"rejected": True}}, "invalid-run")]
+            for extra, error in rows:
+                with self.subTest(name=name, extra=extra):
+                    self.write_run()
+                    self.put(name, json.dumps({"commit": head, "findings": [], **extra}))
+                    result = self.check(run)
+                    self.assertEqual(result.get("error"), error, result)
+                    if error == "run-incomplete":
+                        self.assertEqual(result["gaps"], [f"Findings rejected by the output contract in {name}: 2."])
+                    if error:
+                        self.assertIn(name, result.get("tail") or result["gaps"][0])
+            (self.work / name).unlink()
+
+    def test_subfolder_of_the_repo(self):
+        run = self.unit_run()
+        self.repo = self.repo / "src"
+        result = self.check(run)
+        self.assertNotIn("error", result, result)
 
     def test_scope_rows(self):
         run = self.unit_run()
