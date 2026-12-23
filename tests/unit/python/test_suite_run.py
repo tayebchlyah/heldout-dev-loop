@@ -38,7 +38,7 @@ def scratch_repo(root: Path, config: object = CONFIG) -> Path:
 def run(top: Path, command: str) -> bool:
     if top not in MAPPED:
         MAPPED[top] = mapped_argvs(top)
-    return suite_run(command, str(top), "/nonexistent", str(top), MAPPED[top])
+    return suite_run(command, str(top), "/nonexistent", [str(top)], MAPPED[top])
 
 
 class SuiteRunTests(unittest.TestCase):
@@ -138,8 +138,17 @@ class SuiteRunTests(unittest.TestCase):
         self.assertTrue(run(self.top, "make acceptance PYTEST_ADDOPTS=-x"))
 
     def test_no_top_keeps_b(self) -> None:
-        self.assertFalse(suite_run("make acceptance", "/", "/x", None, []))
-        self.assertTrue(suite_run(f"{D} acceptance", "/", "/x", None, []))
+        self.assertFalse(suite_run("make acceptance", "/", "/x", [], []))
+        self.assertTrue(suite_run(f"{D} acceptance", "/", "/x", [], []))
+
+    def test_a_script_in_an_unknown_or_other_folder_is_a_run(self) -> None:
+        other = scratch_repo(self.top.parent / "other")
+        for command, expected in (('cd "$(git rev-parse --show-toplevel)" && ./scripts/acceptance.sh', True),
+                                  ("cd $X/scripts && ./acceptance.sh", True), ("cd $X && make test", False),
+                                  ("cd $X && cat scripts/acceptance.sh", False), (f"cd {other} && ./scripts/acceptance.sh", True),
+                                  (f"bash {other}/scripts/acceptance.sh", True)):
+            with self.subTest(command=command):
+                self.assertEqual(suite_run(command, str(self.top), "/nonexistent", [str(self.top), str(other)], []), expected)
 
     def test_command_strings(self) -> None:
         self.assertEqual(command_strings(["sh", "-c", "cat x"]), ["cat x"])
@@ -217,13 +226,33 @@ class SuiteRunTests(unittest.TestCase):
         self.assertEqual((run(self.top, command), time.perf_counter() - started < 5), (False, True))
 
     def test_walk_yields_words_and_folders(self) -> None:
-        self.assertEqual(walk("cd tests && FOO=1 cat x; (cd /a; ls) ; pwd", "/r", "/h"),
-                         [(["cat", "x"], "/r/tests"), (["ls"], "/a"), (["pwd"], "/r/tests")])
+        top, scripts = str(self.top), f"{self.top}/scripts"
+        self.assertEqual(walk("cd scripts && FOO=1 cat x; (cd /; ls) ; pwd", top, "/h"),
+                         [(["cat", "x"], scripts), (["ls"], "/"), (["pwd"], scripts)])
         with self.assertRaises(ValueError):
             walk("cat 'x", "/r", "/h")
         assigned: list[tuple[str, str]] = []
-        walk("A='a b' B=c cat x; cd t; D=e; (F=g ls)", "/r", "/h", assigned)
-        self.assertEqual(assigned, [("a b", "/r"), ("c", "/r"), ("e", "/r/t"), ("g", "/r/t")])
+        walk("A='a b' B=c cat x; cd scripts; D=e; (F=g ls)", top, "/h", assigned)
+        self.assertEqual(assigned, [("a b", top), ("c", top), ("e", scripts), ("g", scripts)])
+
+    def test_walk_follows_the_outcome_of_a_cd(self) -> None:
+        old, new, gone = str(self.top), f"{self.top}/scripts", f"{self.top}/gone"
+        for command, folders in (("cd gone; pwd", [gone, old]), ("cd gone && pwd", [gone]), ("cd gone || pwd", [old]),
+                                 ("cd gone &&\npwd", [gone]), ("cd gone && x | pwd", [gone]), ("cd scripts || pwd", []),
+                                 ("cd scripts; pwd", [new]), ("cd scripts gone; pwd", [new, old]), ("! cd gone && pwd", [old]),
+                                 ("x && cd scripts; pwd", [new, old]), ("cd scripts & pwd", [old]),
+                                 ("cd gone || { echo no; exit 1; }; pwd", [gone]), ("cd gone || { echo no; }; pwd", [gone, old]),
+                                 ("{ exit; } | x; pwd", [old]), ("(exit 1); pwd", [old]), ("f() { exit; }; pwd", [old]),
+                                 ("function f { exit; }; pwd", [old]), ("{ cd scripts; }; pwd", [new]),
+                                 ("if x; then cd scripts; fi; pwd", [new, old]), ("if cd gone; then pwd; fi", [gone]),
+                                 ("if cd gone; then x; else pwd; fi", [old]), ("if x; then exit; fi; pwd", [old]),
+                                 ("while x; do cd scripts; done; pwd", [old, new]), ("for a in b; do cd scripts; pwd; done", [new]),
+                                 ("for a in b; do exit; done; pwd", [old]), ("until cd gone; do pwd; done", [old]),
+                                 ("case x in a) cd scripts;; b) exit;; esac; pwd", [new, old]),
+                                 ("(case x in a) cd scripts;; esac); pwd", [old]), ("cd $X; pwd", ["$", old]),
+                                 ("cd s*; pwd", [new]), ("; ".join(f"cd g{k}" for k in range(8)) + "; pwd", ["$"])):
+            with self.subTest(command=command):
+                self.assertCountEqual([where for words, where in walk(command, old, "/h") if words == ["pwd"]], folders)
 
 
 if __name__ == "__main__":

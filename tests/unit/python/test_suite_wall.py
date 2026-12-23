@@ -15,7 +15,8 @@ from test_devloop import DEVLOOP, git, put
 from test_search_wall import D8, HELD
 from test_seal_hooks import ROOT
 
-from seal.suite_wall import COLLECT_BLOCK, MAIN_RUN_BLOCK, NOT_OBJECT, READ_BLOCK, SUBAGENT_RUN_BLOCK, decide  # noqa: E402
+from seal.suite_wall import (COLLECT_BLOCK, GIT_BLOCK, MAIN_RUN_BLOCK, NOT_OBJECT, READ_BLOCK, SUBAGENT_READ_BLOCK,  # noqa: E402
+                             SUBAGENT_RUN_BLOCK, decide)
 
 READ = READ_BLOCK
 MAIN_RUN = MAIN_RUN_BLOCK
@@ -117,6 +118,56 @@ class SuiteWallTests(unittest.TestCase):
                                           ({"agent_id": "a", "agent_type": "spec-tester"}, "pytest tests", ALLOWED)):
             with self.subTest(caller=caller, command=command):
                 self.assertEqual(call(self.wt, "Bash", {"command": command}, **caller), expected)
+
+    def test_a_subagent_wildcard_read(self) -> None:
+        for agent in ("implementer", "general-purpose"):
+            for command, expected in (("cat tests/*/test_x.py", deny(SUBAGENT_READ_BLOCK)), ("cat src/*.py", ALLOWED)):
+                with self.subTest(agent=agent, command=command):
+                    self.assertEqual(call(self.wt, "Bash", {"command": command}, agent_id="a", agent_type=agent), expected)
+            report = f"cat > r.json <<'EOF'\nthe `{HELD}/test_x.py` row\nEOF"
+            self.assertEqual(call(self.wt, "Bash", {"command": report}, agent_id="a", agent_type=agent), ALLOWED)
+        self.assertEqual(call(self.wt, "Bash", {"command": "cat tests/*/test_x.py"}, agent_id="a", agent_type="spec-tester"), ALLOWED)
+
+    def test_git_content_callers(self) -> None:
+        implementer, reviewer = ({"agent_id": "a", "agent_type": agent} for agent in ("implementer", "general-purpose"))
+        for cwd, caller, command, expected in (
+                (self.wt, {}, "git diff main...HEAD", deny(GIT_BLOCK)), (self.wt, implementer, "git log -p -1", deny(GIT_BLOCK)),
+                (self.wt, reviewer, "git diff main...HEAD", ALLOWED), (self.repos["main"], {}, "git show HEAD", ALLOWED),
+                (self.wt, {}, f"git diff main...HEAD -- . ':!{HELD}'", ALLOWED)):
+            with self.subTest(cwd=cwd.name, caller=caller, command=command):
+                self.assertEqual(call(cwd, "Bash", {"command": command}, **caller), expected)
+
+    def test_one_suite_list_for_each_checkout_a_call_names(self) -> None:
+        main, wt, implementer = self.repos["main"], self.wt, {"agent_id": "a", "agent_type": "implementer"}
+        for command, expected in (("pytest", COLLECT_BLOCK), ("./scripts/acceptance.sh", SUBAGENT_RUN_BLOCK), ("make acceptance", SUBAGENT_RUN_BLOCK),
+                                  ("rg -n hidden .", D8), ("cat tests/*/test_x.py", SUBAGENT_READ_BLOCK), ("git show HEAD", GIT_BLOCK)):
+            for cwd, line in ((main, f"cd {wt} && {command}"), (main, f"cd ../wt; {command}"), (wt.parent, f"cd wt && {command}"),
+                              *([] if command.startswith("rg") else [(main, f"bash -c 'cd {wt} && {command}'")])):
+                with self.subTest(cwd=cwd.name, line=line):
+                    self.assertEqual(call(cwd, "Bash", {"command": line}, **implementer), deny(expected))
+        for tool, tool_input, expected in (("Bash", {"command": f"rg hidden {wt}"}, D8), ("Bash", {"command": "rg hidden .."}, D8),
+                                           ("Grep", {"pattern": "x", "path": str(wt)}, D8), ("Glob", {"pattern": f"{wt}/**/*.py"}, D8),
+                                           ("Bash", {"command": f"pytest --rootdir={wt} {wt}/tests"}, COLLECT_BLOCK),
+                                           ("Bash", {"command": f"git -C {wt} show HEAD"}, GIT_BLOCK)):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assertEqual(call(main, tool, tool_input, **implementer), deny(expected))
+        for command in (f"cd {wt} && rg hidden src", f"cd {wt} && pytest tests/unit", f"cat {wt}/src/app.py",
+                        f"find . -path ./{HELD} -prune -o -name '*.py' -print"):
+            with self.subTest(command=command):
+                self.assertEqual(call(main, "Bash", {"command": command}, **implementer), ALLOWED)
+        self.assertEqual(call(main, "Bash", {"command": f"cd {wt} && rg hidden ."}), ALLOWED)
+
+    def test_a_worktree_nested_in_the_main_checkout(self) -> None:
+        nested = self.repos["main"] / ".claude/worktrees/nested"
+        git(self.repos["main"], "worktree", "add", "-q", "-b", "feat/nested", str(nested))
+        self.addCleanup(git, self.repos["main"], "worktree", "remove", "--force", str(nested))
+        implementer = {"agent_id": "a", "agent_type": "implementer"}
+        for command, expected in (("rg --hidden make .claude", deny(D8)), ("cat .claude/worktrees/*/tests/*/test_x.py", deny(SUBAGENT_READ_BLOCK)),
+                                  ("cd .claude/worktrees/nested && git show HEAD", deny(GIT_BLOCK)), ("rg make .claude/worktrees/*/src", ALLOWED),
+                                  (f"rg -g '!{HELD}/**' make .", ALLOWED),
+                                  (f"find . -path ./{HELD} -prune -o -path ./.claude/worktrees -prune -o -name x -print", ALLOWED)):
+            with self.subTest(command=command):
+                self.assertEqual(call(self.repos["main"], "Bash", {"command": command}, **implementer), expected)
 
     def check_walled(self, cwd: Path, step: int = 1) -> None:
         for tool, tool_input in READ_SET[::step]:
