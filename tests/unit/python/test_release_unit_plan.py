@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE))
 import support  # noqa: E402, F401
 
 import release  # noqa: E402
+import size  # noqa: E402
 from release_unit_fixtures import UnitCase  # noqa: E402
 
 PHASES_KEYS = {"run", "output", "head", "first", "profile", "budget", "scope", "base", "exclude", "prior_runs",
@@ -141,6 +142,28 @@ class UnitPlanTest(UnitCase):
         (audits / "Run 1").write_text("")
         self.assertEqual(self.plan(), ({"error": "run-folder-exists", "output": str(audits / "Run 1")}, 1))
         self.assertFalse(work.exists())
+        (audits / "Run 1").unlink()
+        audits.chmod(0o500)
+        self.addCleanup(audits.chmod, 0o700)
+        error = f"cannot create {audits / 'Run 1'}: PermissionError"
+        self.assertEqual(self.plan(), ({"error": error}, 1))
+        self.assertFalse(work.exists())
+        audits.chmod(0o700)
+        with unittest.mock.patch.object(size, "tree", side_effect=size.GitError("git failed")):
+            self.assertEqual(self.plan(), ({"error": "git failed"}, 1))
+        model = audits / "THREAT-MODEL.md"
+        model.write_text("")
+        model.chmod(0)
+        self.assertEqual(self.plan(), ({"error": "cannot read THREAT-MODEL.md: PermissionError"}, 1))
+        self.assertEqual([p.name for p in audits.iterdir()], ["THREAT-MODEL.md"])
+        self.assertFalse(work.exists())
+        model.chmod(0o600)
+        rows = {"write_bytes": work / "context" / "THREAT-MODEL.md", "write_text": audits / "Run 1" / "plan.json"}
+        for method, path in rows.items():
+            with self.subTest(method), unittest.mock.patch.object(Path, method, side_effect=PermissionError):
+                self.assertEqual(self.plan(), ({"error": f"cannot write {path}: PermissionError"}, 1))
+                self.assertEqual([p.name for p in audits.iterdir()], ["THREAT-MODEL.md"])
+                self.assertFalse(work.exists())
 
     def test_cache_folder_rows(self) -> None:
         home = self.root / "home"
