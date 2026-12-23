@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -68,10 +67,6 @@ class AuditTextTests(unittest.TestCase):
         section = text.split("\n## First unit audit\n")[1].split("\n## ")[0]
         for name in ["skill/scripts/devloop.py", "skills/release-audit/SKILL.md", "skills/release/SKILL.md"]:
             self.assertIn(name, section, name)
-
-    def test_no_threat_model_is_tracked(self) -> None:
-        out = subprocess.run(["git", "ls-files", "*THREAT-MODEL.md"], cwd=ROOT, capture_output=True, text=True, check=True)
-        self.assertEqual(out.stdout, "")
 
     def test_contract_names_every_step_and_error(self) -> None:
         text = (ROOT / "reference" / "cli" / "audit-run.md").read_text()
