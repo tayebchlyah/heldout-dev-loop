@@ -164,15 +164,17 @@ class ReleaseScopeTests(UnitCase):
                  "tests/shared/more": "../../docs/more", ".codex/chain": "../alias", "alias": "hop", "hop": "docs/chain",
                  ".agents/through": "../dirlink/q.md", "dirlink": "docs/through", ".claude/case": "../Docs/Case.md",
                  ".claude/loop": "loop2", ".claude/loop2": "loop", ".claude/up": "../../x", ".claude/abs": "/docs/no.md",
+                 "n/.claude": "../docs/home", "agents": "docs/team", "k/agents/logo.png": "../../docs/logo.png",
+                 "k/agents/g.md": "../../docs/fake.png",
                  "docs/unread": "no.md", "tests/fixture/link": "../../docs/no.md"}
         named = ["tests/AGENTS.override.md", "docs/CLAUDE.local.md", "tests/x/GEMINI.md", "n/AGENT\u017f.md"]
         placed = ["f/x.md", "k/commands/run.mdc", "k/agents/prompt", "k/agents/a.mdx", "k/agents/b.markdown",
                   "k/agents/c.text", "k/agents/d.org", "linked/steps.md", "k/agents/bin.md", "k/agents/empty.md"]
         reached = ["body/skill-body", "docs/guide.md", "docs/go.prompt", "tests/shared/a.md", "docs/more/m.md",
-                   "docs/chain/c.md", "docs/through/q.md", "docs/case.md"]
+                   "docs/chain/c.md", "docs/through/q.md", "docs/case.md", "docs/home/h.md", "docs/team/t.md", "docs/fake.png"]
         content = {**dict.fromkeys([*named, *placed, *reached], "a"), "f/\u017fKILL.md": "a", "k/agents/bin.md": "a\0",
                    "k/agents/empty.md": ""}
-        other = ["docs/no.md", "docs/more/m.py", "tests/shared/b.py", "tests/fixture/commands/x.md"]
+        other = ["docs/no.md", "docs/logo.png", "docs/more/m.py", "tests/shared/b.py", "tests/fixture/commands/x.md"]
         for link, target in links.items():
             (self.repo / link).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / link).symlink_to(target)

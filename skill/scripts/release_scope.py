@@ -3,11 +3,11 @@
 `entries` is `size.tree(top, commit)`. `outside` is what the audit leaves out: test and doc files of a test folder that
 are no `agent_text`, and unchanged kit copies. No path of a harness folder is a test or a document, and a skill named
 `test` or `tests` is no test folder. `agent_text` is the text an agent loads as instructions: always planned, and it goes
-without review only when empty or matched by `audit_exempt`. A
-`doc` skip or an unlisted doc file is allowed only for a plain file with a document name outside the harness folders, a
-`not code` skip only for a plain file: mode 100644 and no `#!`. `coverage` returns `(unreviewed, not_reviewed)`: paths
-that need a review, and code allowed without one. `reviewed` maps a path to the blob id reviewed, `skipped` a skip reason to its paths. `overflow`: upstream
-counted more `doc`, `not code` or `lockfile` files than it lists.
+without review only when empty or matched by `audit_exempt`. A `doc` skip or an unlisted doc file is allowed only for a
+plain file with a document name outside the harness folders, a `not code` skip only for a plain file: mode 100644 and no
+`#!`. `coverage` returns `(unreviewed, not_reviewed)`: paths that need a review, and code allowed without one. `reviewed`
+maps a path to the blob id reviewed, `skipped` a skip reason to its paths. `overflow`: upstream counted more `doc`,
+`not code` or `lockfile` files than it lists.
 """
 
 from __future__ import annotations
@@ -66,8 +66,8 @@ def outside(top: Path, commit: str, entries: dict) -> set[str]:
 def agent_text(top: Path, commit: str, entries: dict) -> set[str]:
     """The regular files, no unchanged kit copy, that an agent loads as instructions: by name, anywhere (`AGENT_NAME`); a
     text file in a harness folder, in an `AGENT_FOLDERS` folder or in the folder of a `SKILL.md`, at any depth; or the
-    target of a symlink that has such a name or place (a target folder: each text file under it). Test files have no
-    place."""
+    target of a symlink that has such a name or place, or the name of such a folder (a target folder: each text file
+    under it). Test files have no place."""
     return split(top, commit, entries)[1]
 
 
@@ -90,14 +90,16 @@ def split(top: Path, commit: str, entries: dict) -> tuple[set[str], set[str]]:
     links = [p for p in entries if entries[p][0] == LINK]
     data = blobs(top, [entries[p][1] for p in links])
     targets = {folded[p]: merge_check.apfs_fold(os.fsdecode(data[entries[p][1]])) for p in links}
-    todo = [p for p in links if AGENT_NAME.fullmatch(name[p]) or placed(p)]
+    todo = [p for p in links
+            if AGENT_NAME.fullmatch(name[p]) or name[p] in HARNESS_FOLDERS | AGENT_FOLDERS or placed(p)]
     seen = set(todo)
     while todo:
-        end = link_end(targets, folded[todo.pop()])
+        link = todo.pop()
+        end = link_end(targets, folded[link])
         if end is None:
             continue
         for path, at in folded.items():
-            if at == end or path in text and (not end or at.startswith(end + "/")):
+            if at == end and link in text or path in text and (at == end or not end or at.startswith(end + "/")):
                 found.add(path)
                 if entries[path][0] == LINK and path not in seen:
                     seen.add(path)

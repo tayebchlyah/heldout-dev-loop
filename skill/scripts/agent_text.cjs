@@ -1,8 +1,9 @@
 /**
  * Preload of the unit planner of the `security-audit` skill: `node --require <this file> <skill>/unit-review/plan-units.cjs
  * ... --out <work>/plan`. The planner then reviews each path of the JSON list `<work>/agent-text.json`, which
- * `release-plan --mode unit` writes; it skips a Markdown file as a document otherwise, also one that `--scope` names. Only that skip by name is lifted: a listed file whose content the planner takes for
- * generated, binary or a Git LFS pointer is still skipped, and `release-record` refuses the run.
+ * `release-plan --mode unit` writes; it skips a Markdown file as a document otherwise, also one that `--scope` names.
+ * Only that skip by name is lifted: a listed file whose content the planner takes for generated, binary or a Git LFS
+ * pointer is still skipped, and `release-record` refuses the run.
  */
 "use strict";
 const fs = require("node:fs");
