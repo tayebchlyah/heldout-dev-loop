@@ -126,18 +126,7 @@ class ReleaseCarryTests(unittest.TestCase):
     def test_trace_files_rejects_bad_traces(self) -> None:
         import release_carry
 
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        repo = Path(tmp.name)
-        (repo / "src").mkdir()
-        (repo / "src" / "a.py").write_text("x = 1\n")
-        (repo / "src" / "l.py").symlink_to("a.py")
-        git = lambda *args: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],  # noqa: E731
-                                           capture_output=True, text=True, check=True).stdout.strip()
-        git("init", "-q", "-b", "main")
-        git("add", "-A")
-        git("commit", "-q", "-m", "A")
-        sha = git("rev-parse", "HEAD")
+        repo, sha, _ = self.scratch()
         bad = [[{"file": "/abs/a.py"}], [{"file": "src/../src/a.py"}], [{"file": ""}], None, [], "src/a.py", ["src/a.py"],
                [{"file": 3}], [{"file": "src/gone.py"}], [{"file": "src"}], [{"file": "\ud800"}], [{"file": "src/l.py"}]]
         for trace in bad:
@@ -145,7 +134,7 @@ class ReleaseCarryTests(unittest.TestCase):
                 self.assertIsNone(release_carry.trace_files(repo, trace, sha))
         self.assertEqual(release_carry.trace_files(repo, TRACE, sha), ["src/a.py"])
 
-    def scratch(self, change: bool = False) -> tuple[Path, str, str]:
+    def scratch(self, change: bool = False, revert: bool = False) -> tuple[Path, str, str]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo = Path(tmp.name)
@@ -154,12 +143,16 @@ class ReleaseCarryTests(unittest.TestCase):
         git("init", "-q", "-b", "main")
         (repo / "src").mkdir()
         (repo / "src" / "a.py").write_text("x = 1\n")
+        (repo / "src" / "l.py").symlink_to("a.py")
         git("add", "-A")
         git("commit", "-q", "-m", "A")
         a = git("rev-parse", "HEAD")
-        (repo / ("src/a.py" if change else "b.py")).write_text("x = 2\n")
+        (repo / ("src/a.py" if change or revert else "b.py")).write_text("x = 2\n")
         git("add", "-A")
         git("commit", "-q", "-m", "B")
+        if revert:
+            (repo / "src" / "a.py").write_text("x = 1\n")
+            git("commit", "-q", "-a", "-m", "C")
         return repo, a, git("rev-parse", "HEAD")
 
     def test_close_carries_only_when_asked(self) -> None:
@@ -171,6 +164,14 @@ class ReleaseCarryTests(unittest.TestCase):
         kind, entry, line = release_carry.carry(*args, words=("accept", "close"))
         self.assertEqual((kind, entry), ("carried", {"fingerprint": "f-n1", "from": "Run 3", "ruling": "2026-10-31"}))
         self.assertEqual(line, f"  - Ruling 2026-11-02: close carried from the 2026-10-31 ruling (Run 3): fingerprint and trace files unchanged since {a[:7]}.")
+
+    def test_a_later_close_wins_over_an_accept(self) -> None:
+        import release_carry
+
+        repo, a, b = self.scratch()
+        found = release_carry.carry(repo, note([ITEM, ACCEPT, CLOSE], a), "f-n1", TRACE, b, "2026-11-02", words=("accept", "close"))
+        self.assertEqual(found[1]["ruling"], "2026-10-31")
+        self.assertTrue(found[2].startswith("  - Ruling 2026-11-02: close carried from the 2026-10-31 ruling (Run 3): "))
 
     def test_a_carried_close_is_no_human_ruling(self) -> None:
         import release_carry
@@ -187,6 +188,25 @@ class ReleaseCarryTests(unittest.TestCase):
         repo, a, b = self.scratch(change=True)
         found = release_carry.carry(repo, note([ITEM, CLOSE], a), "f-n1", TRACE, b, "2026-11-02", words=("accept", "close"))
         self.assertEqual(found, ("reopened", {"fingerprint": "f-n1", "why": "changed", "files": ["src/a.py"]}, None))
+
+    def test_a_reverted_fix_reopens_a_close_not_an_accept(self) -> None:
+        import release_carry
+
+        repo, a, c = self.scratch(revert=True)
+        words = ("accept", "close")
+        found = release_carry.carry(repo, note([ITEM, CLOSE], a), "f-n1", TRACE, c, "2026-11-02", words=words)
+        self.assertEqual(found, ("reopened", {"fingerprint": "f-n1", "why": "changed", "files": ["src/a.py"]}, None))
+        self.assertEqual(release_carry.carry(repo, note([ITEM, ACCEPT], a), "f-n1", TRACE, c, "2026-11-02", words=words)[0], "carried")
+
+    def test_a_needs_validation_ruling_does_not_carry_onto_a_confirmed_finding(self) -> None:
+        import release_carry
+
+        repo, a, b = self.scratch()
+        args = (repo, note([ITEM, CLOSE], a), "f-n1", TRACE, b, "2026-11-02", ("accept", "close"))
+        self.assertEqual(release_carry.carry(*args, confirmed=True), ("reopened", {"fingerprint": "f-n1", "why": "confirmed", "files": []}, None))
+        self.assertEqual(release_carry.carry(*args, confirmed=False)[0], "carried")
+        ruled = note([ITEM.replace("needs-validation", "confirmed"), CLOSE], a)
+        self.assertEqual(release_carry.carry(repo, ruled, *args[2:], confirmed=True)[0], "carried")
 
     def test_waived_and_rc_scoped_items_are_skipped_never_carried(self) -> None:
         for sub in ("  - Ruling 2026-10-30: waive v3.0.0-rc.5 needs a live check", "  - Ruling 2026-10-30: accept for rc.4 only. Validate later."):
