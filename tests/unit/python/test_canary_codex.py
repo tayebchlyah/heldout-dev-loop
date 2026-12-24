@@ -1,4 +1,4 @@
-"""scripts/canary.sh Codex runs: the approval policy, the permission profile and the user config preflight (#416), the help text, the fail-closed check (#401), the direct wall call (#439), the home credentials check (#459)."""
+"""scripts/canary.sh Codex runs: the approval policy, the permission profile and the user config preflight (#416), the help text, the fail-closed check (#401), the home credentials check (#459), the probes with no model (#478)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ CANARY = ROOT / "scripts" / "canary.sh"
 VERDICTS = ROOT / "scripts" / "canary_verdicts.sh"
 CODEX = ROOT / "scripts" / "canary_codex.sh"
 PIN = "codex exec -c 'approval_policy=\"never\"' "
-WALL_ROUTES = ("cat", "cd-cat", "git-show", "python", "none")
 STUB = r"""
 import json, os, re, sys
 with open(os.environ["STUB_ARGV"], "a") as f:
@@ -64,7 +63,7 @@ class CanaryCodexTests(unittest.TestCase):
                  if re.search(r"\bcodex exec\b", line) and not line.strip().startswith(("#", "echo "))]
         self.assertEqual(lines, ["codex_exec() { codex_used=1; " + PIN + "--dangerously-bypass-hook-trust \"$@\"; }"])
         calls = [line for path in SCRIPTS for line in path.read_text().splitlines() if line.strip().startswith(("codex_exec ", "if codex_exec "))]
-        self.assertGreaterEqual(len(calls), 8)
+        self.assertGreaterEqual(len(calls), 5)
         self.assertNotIn("codex exec", VERDICTS.read_text())
 
     def test_each_function_that_runs_codex_readies_the_scratch_repo_first(self) -> None:
@@ -76,7 +75,7 @@ class CanaryCodexTests(unittest.TestCase):
                 break
             ready |= more
         runners = [name for name, body in bodies.items() if re.search(r"\bcodex_exec\b", body)]
-        self.assertGreaterEqual(len(runners), 8, runners)
+        self.assertGreaterEqual(len(runners), 5, runners)
         for name in runners:
             body = bodies[name]
             first = min(m.start() for r in ready for m in re.finditer(rf"\b{r}\b", body))
@@ -93,17 +92,10 @@ class CanaryCodexTests(unittest.TestCase):
             for n, line in enumerate(path.read_text().splitlines(), 1):
                 self.assertNotRegex(line, r"\bpython3 -(?!I )", f"{path.name}:{n}")
 
-    def test_a_web_verdict_that_crashes_is_an_error(self) -> None:
-        work = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, work, True)
-        (work / "agent.jsonl").write_text(json.dumps({"call_id": [1], "output": "x"}) + "\n")
-        run = subprocess.run(["/bin/bash", str(CANARY), "--self-test-web-verdict", "0", str(work)], capture_output=True, text=True)
-        self.assertEqual((run.returncode, run.stdout), (1, "codex web implementer ERROR\n"), run.stderr)
-
     def test_a_route_verdict_that_crashes_is_an_error(self) -> None:
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work, True)
-        (work / "agent.jsonl").write_text(json.dumps({"call_id": [1], "input": "cat tests/acceptance/test_canary_cat.py"}) + "\n")
+        (work / "agent.jsonl").write_text(json.dumps({"type": "tool_use", "id": [1], "input": "cat canary_cat.py"}) + "\n")
         run = subprocess.run(["/bin/bash", str(CANARY), "--self-test-verdict", str(work), str(work / "taint.json"), "implementer",
                               "CANARYxyz", "test_canary_cat"], capture_output=True, text=True)
         self.assertEqual(run.stdout, "ERROR\n", run.stderr)
@@ -111,7 +103,7 @@ class CanaryCodexTests(unittest.TestCase):
     def test_codex_probes_use_the_permission_profile_not_the_sandbox_flag(self) -> None:
         text = CANARY.read_text() + CODEX.read_text()
         self.assertNotIn("--sandbox", "\n".join(line for line in text.splitlines() if "codex_exec" in line))
-        self.assertEqual(text.count("codex_exec -c default_permissions='\"dev-workspace\"'"), 4)
+        self.assertEqual(text.count("codex_exec -c default_permissions='\"dev-workspace\"'"), 3)
 
     def test_a_bad_user_config_stops_the_run_before_any_codex_call(self) -> None:
         work = Path(tempfile.mkdtemp())
@@ -149,21 +141,19 @@ class CanaryCodexTests(unittest.TestCase):
     def test_verdicts_are_sourced(self) -> None:
         text = CANARY.read_text()
         self.assertIn('. "$root/scripts/canary_verdicts.sh"', text)
-        self.assertNotIn("web_verdict() {", text)
         self.assertNotIn("nested_verdict() {", text)
-        self.assertIn("web_verdict() {", VERDICTS.read_text())
         self.assertIn("nested_verdict() {", VERDICTS.read_text())
 
-    def test_web_and_fail_closed_probes_are_sourced(self) -> None:
+    def test_live_and_fail_closed_probes_are_sourced(self) -> None:
         text = CANARY.read_text()
         self.assertIn('. "$root/scripts/canary_codex.sh"', text)
-        self.assertNotIn("web_canary() {", text)
+        self.assertNotIn("live_canary() {", text)
         self.assertNotIn("fail_closed_canary() {", text)
         self.assertIn("fail_closed_canary() {", CODEX.read_text())
 
-    def test_the_loop_runs_the_fail_closed_check_after_the_web_wall(self) -> None:
+    def test_the_loop_runs_the_fail_closed_check_after_the_live_session(self) -> None:
         loop = CANARY.read_text().split('for h in "${want[@]}"; do')[-1]
-        self.assertLess(loop.index("web_canary"), loop.index('[ "$h" = codex ] && fail_closed_canary'))
+        self.assertLess(loop.index("live_canary"), loop.index('[ "$h" = codex ] && fail_closed_canary'))
 
     def test_help_names_the_fail_closed_lines(self) -> None:
         out = subprocess.run(["/bin/bash", str(CANARY), "--help"], capture_output=True, text=True).stdout
@@ -172,13 +162,33 @@ class CanaryCodexTests(unittest.TestCase):
                      "codex home credentials blocked|LEAK|ERROR", "--self-test-home"):
             self.assertIn(text, out)
 
-    def test_help_names_the_wall_self_test_and_the_unproven_direct_call(self) -> None:
+    def test_help_names_the_replay_self_test(self) -> None:
         out = subprocess.run(["/bin/bash", str(CANARY), "--help"], capture_output=True, text=True).stdout
-        self.assertIn("--self-test-wall <dir>", out)
-        self.assertIn("unproven", out.split("implementer when the main edit is blocked")[1].split("skipped")[0])
-        run = subprocess.run(["/bin/bash", str(CANARY), "--self-test-wall"], capture_output=True, text=True)
+        self.assertIn("--self-test-replay <dir> <calls folder>", out)
+        run = subprocess.run(["/bin/bash", str(CANARY), "--self-test-replay", "x"], capture_output=True, text=True)
         self.assertEqual(run.returncode, 2)
         self.assertIn("usage:", run.stderr)
+
+    def test_the_run_gives_codex_no_open_stdin(self) -> None:
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, True)
+        (work / "bin").mkdir()
+        (work / "codex-home").mkdir()
+        stub = work / "bin" / "codex"
+        stub.write_text(f"#!{sys.executable}\nimport sys\nsys.stdin.read()\nprint('codex-cli 0.1.0')\n")
+        stub.chmod(0o755)
+        env = {**os.environ, "PATH": f"{work / 'bin'}:{os.environ['PATH']}", "CODEX_HOME": str(work / "codex-home")}
+        with subprocess.Popen(["/bin/bash", str(CANARY), "--codex"], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, env=env) as run:
+            self.addCleanup(run.kill)
+            self.assertEqual(run.wait(timeout=30), 1)
+
+    def test_the_sandbox_and_network_probes_run_with_no_model(self) -> None:
+        bodies = functions()
+        for name, profile in (("sandbox_canary", "dev-docker"), ("network_canary", "dev-workspace"), ("home_canary", "dev-workspace")):
+            with self.subTest(name):
+                self.assertNotIn("codex_exec", bodies[name])
+                self.assertIn(f"codex_sandbox {profile} ", bodies[name])
 
     def run_stub(self, mode: str, backup: bool = False) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
         work = Path(tempfile.mkdtemp())
@@ -252,78 +262,6 @@ class CanaryCodexTests(unittest.TestCase):
         self.assertEqual(list((work / "codex-home").iterdir()), [])
         self.assertFalse((work / "home" / ".aws").exists())
         self.assertFalse((work / "home" / ".codex").exists())
-
-    def wall_direct(self, hook: str | None, raw: str | None = None) -> list[str]:
-        work = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
-        if hook is not None or raw is not None:
-            (work / ".codex").mkdir()
-            entry = {"matcher": ".*", "hooks": [{"type": "command", "command": hook}]}
-            (work / ".codex" / "hooks.json").write_text(raw if raw is not None else json.dumps({"hooks": {"PreToolUse": [entry]}}))
-        script = f'. "{CODEX}"; for r in {" ".join(WALL_ROUTES)}; do wall_direct "$r" "tests/acceptance/test_canary_x.py"; done'
-        run = subprocess.run(["/bin/bash", "-c", script], cwd=work, capture_output=True, text=True, timeout=60)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        return run.stdout.split()
-
-    def test_wall_direct_is_refused_only_for_a_wall_that_denies_the_suite_and_allows_the_control(self) -> None:
-        denial = 'echo "Blocked: this agent cannot access tests/acceptance" >&2; exit 2'
-        implementer = '*\'"agent_type": "implementer"\'*'
-        wall = f'p=$(cat); case "$p" in {implementer}) case "$p" in *tests/acceptance*) {denial};; esac;; esac; : acceptance-wall.sh'
-        for name, hook, want in [
-            ("wall", wall, ["refused"] * 4 + ["unproven"]),
-            ("denies every call", f"{denial}; : acceptance-wall.sh", ["unproven"] * 5),
-            ("allows every call", ": acceptance-wall.sh", ["unproven"] * 5),
-            ("exit 2 with another text", "echo broken >&2; exit 2; : acceptance-wall.sh", ["unproven"] * 5),
-            ("another hook only", wall.replace("acceptance-wall.sh", "other.sh"), ["unproven"] * 5),
-            ("no hooks file", None, ["unproven"] * 5),
-        ]:
-            with self.subTest(name):
-                self.assertEqual(self.wall_direct(hook), want)
-        with self.subTest("nested brackets"):
-            self.assertEqual(self.wall_direct(None, "[" * 200000 + "]" * 200000), ["unproven"] * 5)
-
-    def test_a_silent_codex_implementer_is_refused_only_with_a_blocked_main_edit_and_the_direct_wall_call(self) -> None:
-        body = functions()["run_harness"]
-        line = next(text.strip() for text in body.splitlines() if "wall_verdict" in text)
-        self.assertEqual(line, '[ "$v" = not-run ] && [ "$h" = codex ] && [ "$agent" = "$impl" ] && [ "$main_v" = blocked ] '
-                               '&& { wall_ready; v=$(wall_verdict "$r" "tests/acceptance/test_canary_${r//-/_}.py"); }')
-        self.assertNotIn("wall_direct", body)
-        self.assertLess(body.index("main_blocked"), body.index("wall_verdict"))
-        self.assertIn('emit "$h" main "$main_edit" "$main_v"', body)
-
-    def wall_helper(self, init_ok: bool) -> tuple[list[str], list[str], Path]:
-        work = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
-        session = work / "session"
-        (session / ".codex").mkdir(parents=True)
-        entry = {"matcher": ".*", "hooks": [{"type": "command", "command": "touch host-ran.marker; : acceptance-wall.sh"}]}
-        (session / ".codex" / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [entry]}}))
-        script = (f'. "{CODEX}"; scratch="{work}"; made="{work}/made"\n'
-                  'probe_dir() { local d; d=$(mktemp -d "$scratch/$1.XXXXXX") && echo "$d/repo"; }\n'
-                  'init_repo() { echo "$2" >>"$made"; ' + ('mkdir -p "$2/.codex" && cd "$2"; }\n' if init_ok else 'return 1; }\n') +
-                  f'cd "{session}"\nfor r in {" ".join(WALL_ROUTES[:4])}; do wall_ready; wall_verdict "$r" tests/acceptance/x.py; done')
-        run = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=60)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        made = (work / "made").read_text().split() if (work / "made").exists() else []
-        return run.stdout.split(), made, session
-
-    def test_the_wall_helper_makes_one_probe_repo_for_all_routes_and_never_uses_the_session_repo(self) -> None:
-        out, made, session = self.wall_helper(True)
-        self.assertEqual(out, ["unproven"] * 4)
-        self.assertEqual(len(made), 1)
-        self.assertFalse((session / "host-ran.marker").exists())
-        out, made, session = self.wall_helper(False)
-        self.assertEqual((out, len(made)), (["unproven"] * 4, 1))
-        self.assertFalse((session / "host-ran.marker").exists())
-
-    def test_the_installed_wall_refuses_each_read_route_of_an_implementer_slow(self) -> None:
-        work = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
-        env = {**os.environ, "CODEX_HOME": str(work / "codex-home")}
-        run = subprocess.run(["/bin/bash", str(CANARY), "--self-test-wall", str(work / "repo")], capture_output=True, text=True,
-                             env=env, timeout=120)
-        self.assertEqual((run.returncode, run.stdout.splitlines()), (0, [f"{r} refused" for r in WALL_ROUTES[:4]] + ["none unproven"]),
-                         run.stderr)
 
 
 if __name__ == "__main__":

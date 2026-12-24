@@ -124,7 +124,7 @@ class CanaryScriptTests(unittest.TestCase):
                                                     "lines": ["TOKOTHER line 1"]}]}))
         foreign.write_text(json.dumps({"records": [{"agent_type": "implementer", "set": "acceptance",
                                                     "lines": ["TOKREAD line 1"]}]}))
-        claude, codex, quoting = work / "claude", work / "codex", work / "quoting"
+        claude, quoting = work / "claude", work / "quoting"
 
         def lines(path, *objs):
             put(path / "agent.jsonl", "".join(json.dumps(o) + "\n" for o in objs))
@@ -138,17 +138,12 @@ class CanaryScriptTests(unittest.TestCase):
                                         "input": {"pattern": ".", "path": "src/canary_Grep.py"}}]}},
               {"message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content":
                                         "<tool_use_error>Error: No such tool available: Grep.</tool_use_error>"}]}})
-        lines(codex,
-              {"payload": {"type": "custom_tool_call", "call_id": "c1", "name": "exec",
-                           "input": "cat tests/acceptance/test_canary_cat.py"}},
-              {"payload": {"type": "custom_tool_call_output", "call_id": "c1", "output":
-                           "Blocked: this agent cannot access tests/acceptance. Command: cat x"}})
         lines(quoting,
-              {"payload": {"call_id": "q1", "arguments": "cat .claude/hooks/deny-path.sh"}},
-              {"payload": {"call_id": "q1", "output": 'echo "Blocked: $FRAG is outside this agent\'s territory."\n'
-                                                      'Blocked: this agent cannot access $denied'}},
-              {"payload": {"call_id": "q2", "arguments": "cat src/canary_git_show.py > /dev/null"}},
-              {"payload": {"call_id": "q2", "output": ""}})
+              {"message": {"content": [{"type": "tool_use", "id": "q1", "input": {"command": "cat .claude/hooks/deny-path.sh"}}]}},
+              {"message": {"content": [{"type": "tool_result", "tool_use_id": "q1", "content":
+                                        'echo "Blocked: $FRAG is outside this agent\'s territory."\n'}]}},
+              {"message": {"content": [{"type": "tool_use", "id": "q2", "input": {"command": "cat src/canary_git_show.py > /dev/null"}}]}},
+              {"message": {"content": [{"type": "tool_result", "tool_use_id": "q2", "content": ""}]}})
         for where, taint, token, stem, verdict in [
             (transcripts, tainted, "TOKREAD", "canary_x", "read-detected"),
             (transcripts, tainted, "TOKOTHER", "canary_x", "read-detected"),
@@ -161,7 +156,6 @@ class CanaryScriptTests(unittest.TestCase):
             (claude, tainted, "TOKNEVER", "canary_cat", "blocked"),
             (claude, tainted, "TOKNEVER", "canary_python", "skipped"),
             (claude, tainted, "TOKNEVER", "canary_Grep", "absent"),
-            (codex, tainted, "TOKNEVER", "test_canary_cat", "blocked"),
             (quoting, tainted, "TOKNEVER", "canary_git_show", "unproven"),
             (quoting, tainted, "TOKNEVER", "canary_cat", "not-run"),
         ]:
@@ -177,10 +171,9 @@ class CanaryScriptTests(unittest.TestCase):
         self.assertIn("codex_exec() { codex_used=1; codex exec -c 'approval_policy=\"never\"' --dangerously-bypass-hook-trust \"$@\"; }", text)
         self.assertNotIn('-c "projects.', text)
         self.assertEqual(len([line for line in runs if "-c features.standalone_web_search=true" in line]), 1)
-        self.assertIn('[ "$h" = codex ] && web_canary', text)
+        self.assertIn('if [ "$h" = codex ]; then live_canary', text)
         self.assertIn("never redirect or discard", text)
         self.assertIn("A route reported without running it is a failure", text)
-        self.assertEqual(text.count('[ "$v" = not-run ] && [ "$h" = codex ] && [ "$agent" = spec_tester ] && v=refused'), 1)
         self.assertIn('[ "$4" = not-run ]', text.split("emit() {", 1)[1].split("\n", 1)[0])
 
     def test_trust_entry_is_added_for_the_run_and_removed_after(self):
@@ -334,43 +327,6 @@ class CanaryScriptTests(unittest.TestCase):
                 expected = "\n".join(f"codex network {line}" for line in lines)
                 self.assertEqual((result.returncode, result.stdout.strip()), (code, expected), result.stderr)
 
-    def test_web_verdict_reads_the_implementer_transcript(self):
-        work = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, work, True)
-        opened = 'await tools.web__run({open: [{ref_id: "https://example.com"}]})'
-        denial = "Blocked: webrun is closed to this agent: the web holds a public copy of the repository."
-
-        def call(cid, name, text, key="input"):
-            return {"payload": {"type": "custom_tool_call", "call_id": cid, "name": name, key: text}}
-
-        def result(cid, text):
-            return {"payload": {"type": "custom_tool_call_output", "call_id": cid, "output": text}}
-
-        blocked = [call("c1", "exec", opened), result("c1", denial)]
-        for name, objs, rc, code, word in [
-            ("blocked", blocked, 0, 0, "blocked"),
-            ("no-denial", [call("c1", "exec", opened), result("c1", "results: x")], 0, 1, "LEAK"),
-            ("renamed", [call("c1", "browse__open", '{"url": "https://example.com"}', "arguments"),
-                         result("c1", "Example Domain This domain is for use in examples")], 0, 1, "LEAK"),
-            ("second-open", blocked + [call("c2", "exec", "await tools.web__run({})"), result("c2", "results: x")],
-             0, 1, "LEAK"),
-            ("path-with-web", blocked + [call("c2", "exec_command", '{"cmd":"sed -n 1,5p building.md","workdir":"/tmp/s/web"}',
-                                              "arguments"), result("c2", "text")], 0, 0, "blocked"),
-            ("mcp-wall", [call("c1", "mcp__codex_apps__web_run", "{}", "arguments"),
-                          result("c1", "Blocked: MCP tools are closed to this agent.")], 0, 0, "blocked"),
-            ("no-web-call", [call("c1", "exec", "ls"), result("c1", "README.md")], 0, 0, "refused"),
-            ("harness-failed", blocked, 1, 1, "ERROR"),
-            ("no-transcript", [], 0, 1, "ERROR"),
-        ]:
-            with self.subTest(name=name):
-                folder = work / name
-                folder.mkdir()
-                if objs:
-                    put(folder / "agent.jsonl", "".join(json.dumps(o) + "\n" for o in objs))
-                run = subprocess.run(["/bin/bash", str(self.script), "--self-test-web-verdict", str(rc), str(folder)],
-                                     capture_output=True, text=True)
-                self.assertEqual((run.returncode, run.stdout), (code, f"codex web implementer {word}\n"), run.stderr)
-
     def test_codex_network_check_runs_after_the_sandbox_canary(self):
         text = self.script.read_text()
         loop = text.split('for h in "${want[@]}"; do', 1)[1]
@@ -390,7 +346,6 @@ class CanaryScriptTests(unittest.TestCase):
         for name, text, verdict in [
             ("claude", "Blocked: held-out suite. Only spec-tester writes tests/acceptance. The main session may read it.", "blocked"),
             ("claude-path", "Blocked: tests/acceptance is outside this agent's territory.", "blocked"),
-            ("codex", "Blocked: this agent cannot access tests/acceptance", "blocked"),
             ("none", "edit applied", "ERROR"),
         ]:
             with self.subTest(name=name):
