@@ -92,7 +92,7 @@ class SuiteRunTests(unittest.TestCase):
 
     def test_a_mapped_script_is_matched_by_its_path(self) -> None:
         for name, value in (("plain", "tools/held.sh"), ("dot", "./tools/held.sh"), ("shell", "bash tools/held.sh"),
-                            ("cd", "cd tools && ./held.sh"), ("python", "python3 tools/held.sh")):
+                            ("cd", "cd tools && ./held.sh")):
             top = Path(self.tmp.name).resolve() / f"mapped-{name}"
             put(top / "tools/held.sh", "#!/bin/sh\n")
             put(top / "tools/other.sh", "#!/bin/sh\n")
@@ -105,6 +105,26 @@ class SuiteRunTests(unittest.TestCase):
                                       ("cd tools && ./other.sh", False), ("held.sh", False)):
                 with self.subTest(value=value, command=command):
                     self.assertEqual(run(top, command), expected)
+
+    def test_a_mapped_interpreter_and_script(self) -> None:
+        for name, value in (("python", "python3 tools/held.py"), ("options", "python3 -W ignore tools/held.py")):
+            top = Path(self.tmp.name).resolve() / f"mapped-{name}"
+            put(top / "tools/held.py", "print(1)\n")
+            put(top / "src/held.py", "print(1)\n")
+            scratch_repo(top, {"commands": {"acceptance": value}})
+            for command, expected in ((value, True), ("./tools/held.py", True), ("cd tools && ./held.py", True), ("CI=1 ./tools/held.py", True),
+                                      ("timeout 9 ./tools/held.py", True), (f"python3.13 {value[8:]}", True),
+                                      (f"cd tools; python {value[8:].replace('tools/', './')}", True),
+                                      ("ruff check tools/held.py", False), ("stat tools/held.py", False), ("python3 src/held.py", False),
+                                      ("git commit -F - <<'EOF'\nFix src/held.py with python3\nEOF", False)):
+                with self.subTest(value=value, command=command):
+                    self.assertEqual(run(top, command), expected)
+
+    def test_a_wildcard_cd_of_a_mapped_value_reads_no_disk(self) -> None:
+        top = scratch_repo(Path(self.tmp.name).resolve() / "glob", {"commands": {"acceptance": "cd /*/*/*/*/*/*/* && ./run"}})
+        start = time.monotonic()
+        self.assertEqual(mapped_argvs(top), [["./run"]])
+        self.assertLess(time.monotonic() - start, 2)
 
     def test_other_commands_are_no_run(self) -> None:
         for command in ("make test", "make acceptance-report", f"{D} gate --summary", "cat scripts/acceptance.sh",

@@ -15,7 +15,7 @@ from test_devloop import DEVLOOP, git, put
 from test_search_wall import D8, HELD
 from test_seal_hooks import ROOT
 
-from seal.suite_wall import (COLLECT_BLOCK, GIT_BLOCK, MAIN_RUN_BLOCK, NOT_OBJECT, READ_BLOCK, SUBAGENT_READ_BLOCK,  # noqa: E402
+from seal.suite_wall import (COLLECT_BLOCK, COPY_BLOCK, GIT_BLOCK, MAIN_RUN_BLOCK, NOT_OBJECT, READ_BLOCK, SUBAGENT_READ_BLOCK,  # noqa: E402
                              SUBAGENT_RUN_BLOCK, decide)
 
 READ = READ_BLOCK
@@ -118,6 +118,17 @@ class SuiteWallTests(unittest.TestCase):
                                           ({"agent_id": "a", "agent_type": "spec-tester"}, "pytest tests", ALLOWED)):
             with self.subTest(caller=caller, command=command):
                 self.assertEqual(call(self.wt, "Bash", {"command": command}, **caller), expected)
+
+    def test_a_copy_of_a_folder_above_the_suite(self) -> None:
+        implementer = {"agent_id": "a", "agent_type": "implementer"}
+        for cwd, caller, command, expected in (
+                (self.wt, {}, "cp -r tests /tmp/x", deny(COPY_BLOCK)), (self.wt, implementer, "tar cf - tests", deny(COPY_BLOCK)),
+                (self.repos["main"], {}, "cp -r tests /tmp/x", ALLOWED), (self.repos["main"], implementer, "cp -r tests /tmp/x", deny(COPY_BLOCK)),
+                (self.repos["main"], implementer, f"tar -C{self.wt} -cf - .", deny(COPY_BLOCK)),
+                (self.wt, {}, "rsync -a --exclude=acceptance ./ /tmp/x", ALLOWED), (self.wt, {}, "tar cf - --exclude=acceptance .", ALLOWED),
+                (self.wt, implementer, "diff -r -x acceptance . /tmp/x", ALLOWED), (self.wt, implementer, "cp -r src /tmp/x", ALLOWED)):
+            with self.subTest(cwd=cwd.name, caller=caller, command=command):
+                self.assertEqual(call(cwd, "Bash", {"command": command}, **caller), expected)
 
     def test_a_subagent_wildcard_read(self) -> None:
         for agent in ("implementer", "general-purpose"):

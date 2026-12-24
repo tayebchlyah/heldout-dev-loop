@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -52,21 +53,37 @@ class SuiteCopyTests(unittest.TestCase):
                    "git commit -m 'cp -r tests'", "git add tar tests", "echo cp -r tests /tmp/x", "grep -n tar README.md",
                    "npm test", "ls tests")
 
-    def test_an_exclusion_of_the_suite_passes(self) -> None:
+    def test_the_one_exclusion_form_passes(self) -> None:
         self.check(False, f"diff -ru -x acceptance {self.other}/tests tests", "diff -r --exclude=acceptance . /tmp/x",
-                   "diff -r --exclude 'accept*' . /tmp/x", "rsync -a --exclude acceptance ./ /tmp/x",
-                   f"rsync -a --exclude=/{HELD} ./ /tmp/x", f"rsync -a --exclude={HELD}/ . /tmp/x",
-                   f"rsync -a --exclude=/{HELD} tests /tmp/x", f"rsync -a --filter='- {HELD}' ./ /tmp/x",
-                   "tar cf - --exclude=acceptance .", f"tar cf - --exclude './{HELD}' .", f"tar --exclude={HELD} -cf - .",
-                   "tar cf - --exclude='tests/*' .", f"zip -r /tmp/x.zip . -x '{HELD}/*'",
-                   "zip -r /tmp/x.zip tests -x '*/acceptance/*'")
+                   "rsync -a --exclude=acceptance ./ /tmp/x", "rsync -a ./ /tmp/x --exclude=.git --exclude=acceptance",
+                   "rsync -a --exclude=acceptance ./* /tmp/x", "tar cf - --exclude=acceptance .", "tar --exclude=acceptance -cf - tests",
+                   "tar czf /tmp/x.tgz --exclude=acceptance *")
 
-    def test_an_exclusion_of_something_else_does_not_pass(self) -> None:
+    def test_another_or_an_unsure_exclusion_is_denied(self) -> None:
         self.check(True, f"diff -r -x '*.pyc' {self.other}/tests tests", f"diff -r -x {HELD} . /tmp/x",
-                   "rsync -a --exclude node_modules ./ /tmp/x", "rsync -a --exclude=/acceptance ./ /tmp/x",
-                   "rsync -a --include='*/' --exclude=acceptance ./ /tmp/x", "tar cf - --exclude=.git .",
-                   f"tar cf - --exclude=/{HELD} .", "zip -r /tmp/x.zip . -x acceptance", "zip -r /tmp/x.zip . -x '*.pyc'",
-                   "cp -r --exclude=acceptance tests /tmp/x")
+                   "rsync -a --exclude node_modules ./ /tmp/x", "rsync -a --exclude='/*acceptance' ./ /tmp/x",
+                   f"rsync -a --exclude={HELD} tests/ /tmp/x", "rsync -a --include='*/' --exclude=acceptance ./ /tmp/x",
+                   "rsync -a --exclude-from=f --exclude=acceptance ./ /tmp/x", "rsync -a -f '+ *' --exclude=acceptance ./ /tmp/x",
+                   "tar cf - --exclude=.git .", "tar cf - . --exclude=acceptance", "tar cf - --exclude=acceptance/ .",
+                   "zip -r /tmp/x.zip . -x acceptance", f"zip -r /tmp/x.zip . -x '{HELD}/*'", "cp -r --exclude=acceptance tests /tmp/x")
+
+    def test_operands_are_read_as_the_tool_reads_them(self) -> None:
+        self.check(True, "cp -r tests{,.bak}", "mv tests{,.old}", "cp -r {tests,/tmp/x}", "zip -x '*.pyc' -r /tmp/x.zip .",
+                   "zip -r /tmp/x.zip src -x '*.pyc' -r tests", "zip -r -x '*.pyc' @ /tmp/x.zip .", "zip -R /tmp/x.zip '*.py'",
+                   'cd "$(git rev-parse --show-toplevel)" && tar cf - -C tests .', f"tar -C{self.other} -cf - .",
+                   f"tar -cf - -C {self.other} -C tests .", "cp -r " + "{a,b}" * 9 + " tests /tmp/x")
+        self.check(False, "cp -r src{,.bak}", "rsync -R tests/ /tmp/x")
+
+    def test_a_copy_command_in_text_or_a_search_is_no_copy(self) -> None:
+        self.check(False, "grep -rn --exclude-dir=acceptance tar src tests", "grep -n 'cp -r tests /tmp' docs/x.md", "ls -d mv tests src",
+                   "git commit -F - <<'EOF'\nThe wall denies cp -r . /tmp/x now\nEOF", "git commit -F - <<'EOF'\n- deny cp -r tests /tmp/x\nEOF")
+        self.check(True, "csh <<'X'\ncp -r tests /tmp/x\nX", "csh <<'X'\nsudo cp -r tests /tmp/x\nX")
+
+    def test_a_long_command_stays_fast(self) -> None:
+        start = time.monotonic()
+        for command in ("x " + "cp -r " * 1300, "rsync -a --exclude a . " * 300 + "--exclude acceptance /tmp/x", "; ".join(["tar cf - src"] * 1300)):
+            copies_suite(command, str(self.top), "/nonexistent", self.tops)
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_the_wall_blocks_every_walled_caller(self) -> None:
         for agent, command, expected in (("implementer", "cp -r tests /tmp/x", {"deny": True, "reason": COPY_BLOCK}),
