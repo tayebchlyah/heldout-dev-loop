@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
 import shlex
@@ -11,7 +12,7 @@ from pathlib import Path
 from notes_path import main_ref
 from seal import run_git
 from seal.folders import UNKNOWN_DIR, absolute, expand, norm
-from seal.search import ASSIGNMENT, shell_tokens, simple_commands, strip_heredocs, walk
+from seal.search import ASSIGNMENT, walk
 
 MAPPED_KEYS = ("acceptance", "acceptance_failed")
 ENV_FLAGS = ("-i", "-0", "--ignore-environment", "--null")
@@ -22,10 +23,13 @@ SHELLS = ("bash", "sh", "zsh")
 READERS = ("cat", "head", "tail", "less", "more", "bat", "grep", "rg", "sed", "awk", "wc", "ls", "diff", "git", "chmod", "shellcheck")
 CARRIERS = ("git", "gh", "echo", "printf")
 LEVELS = 4
+INTERPRETER = re.compile(r"python[\d.]*|node|ruby|perl|zsh")
+ACCEPTANCE_SCRIPT = "scripts/acceptance.sh"
+Item = tuple[str | None, frozenset[str]]
 
 
 def mapped_argvs(top: Path) -> list[list[str]]:
-    """The last simple command of `commands.acceptance` and `commands.acceptance_failed` of `dev-loop.json` at the main ref."""
+    """The last simple command of `commands.acceptance` and `commands.acceptance_failed` of `dev-loop.json` at the main ref, a file it names after a `cd` as a path from `top`."""
     ref = main_ref(top)
     if ref is None:
         return []
@@ -44,15 +48,43 @@ def mapped_argvs(top: Path) -> list[list[str]]:
         if not isinstance(value, str) or not value.strip():
             continue
         try:
-            items = [item for item in simple_commands(shell_tokens(strip_heredocs(value))) if isinstance(item, tuple)]
+            commands_found = walk(value, str(top), "")
         except ValueError:
             continue
-        words = list(items[-1][0]) if items else []
-        while words and ASSIGNMENT.match(words[0]):
-            words = words[1:]
-        if words:
-            argvs.append(words)
+        if commands_found:
+            words = commands_found[-1][0]
+            folders = [where for found, where in commands_found if found is words and where != str(top)]
+            argvs.append([next((posixpath.relpath(f"{where}/{word}", top) for where in folders
+                                if not word.startswith("/") and os.path.isfile(f"{where}/{word}")), word) for word in words])
     return argvs
+
+
+def path_keys(script: str, home: str, tops: list[str]) -> frozenset[str]:
+    return frozenset((f"{UNKNOWN_DIR}/{posixpath.basename(script).lower()}",
+                      *(norm(absolute(expand(script, top, home), top, home)) for top in tops)))
+
+
+def path_key(word: str, folder: str, home: str) -> str | None:
+    word = expand(word, folder, home)
+    if re.search(r"[$`]", word):
+        return None
+    path = absolute(word, folder, home)
+    if folder == UNKNOWN_DIR and not path.startswith("/"):
+        return f"{UNKNOWN_DIR}/{posixpath.basename(word).lower()}"
+    return norm(path)
+
+
+def run_items(argvs: list[list[str]], home: str, tops: list[str]) -> list[list[Item]]:
+    found: list[list[Item]] = []
+    for argv in argvs:
+        items: list[Item] = [(word, path_keys(word, home, tops) if any(
+            os.path.isfile(absolute(expand(word, top, home), top, home)) for top in tops) else frozenset()) for word in peel(argv)[0]]
+        script = next((k for k, (word, _) in enumerate(items) if k and word and not word.startswith("-")), 0)
+        if script and items[script][1] and INTERPRETER.fullmatch(posixpath.basename(items[0][0] or "")):
+            items = items[script:]
+        if items:
+            found.append(items)
+    return [*found, [(None, path_keys(ACCEPTANCE_SCRIPT, home, tops))]]
 
 
 def split_value(value: str) -> list[str]:
@@ -137,19 +169,9 @@ def peel(words: list[str]) -> tuple[list[str], str | None]:
     return words, None
 
 
-def in_order(argv: list[str], words: list[str]) -> bool:
+def in_order(items: list[Item], words: list[tuple[str, str | None]]) -> bool:
     it = iter(words)
-    return all(item in it for item in argv)
-
-
-def acceptance_script(word: str, folder: str, home: str, tops: list[str]) -> bool:
-    word = expand(word, folder, home)
-    if re.search(r"[$`]", word):
-        return False
-    path = absolute(word, folder, home)
-    if folder == UNKNOWN_DIR and not path.startswith("/"):
-        return posixpath.basename(word).lower() == "acceptance.sh"
-    return norm(path) in [norm(f"{top}/scripts/acceptance.sh") for top in tops]
+    return all(any(word == literal or key in keys for word, key in it) for literal, keys in items)
 
 
 def devloop_acceptance(words: list[str]) -> bool:
@@ -216,58 +238,58 @@ def carrier(words: list[str]) -> bool:
     return name == "devloop.py" and subcommand in ("decide", "pause")
 
 
-def nested_run(words: list[str], folder: str, home: str, tops: list[str], argvs: list[list[str]], level: int) -> bool:
+def nested_run(words: list[str], folder: str, home: str, mapped: list[list[Item]], level: int) -> bool:
     for i, word in enumerate(words):
         name = posixpath.basename(word)
         if name in SHELLS:
             script = shell_operand(words[i:])[0]
-            if script is not None and run_at(script, folder, home, tops, argvs, level):
+            if script is not None and run_at(script, folder, home, mapped, level):
                 return True
-        elif name == "eval" and run_at(" ".join(words[i + 1:]), folder, home, tops, argvs, level):
+        elif name == "eval" and run_at(" ".join(words[i + 1:]), folder, home, mapped, level):
             return True
-        elif name == "env" and is_run(drop_env(words[i:]), folder, home, tops, argvs, level):
+        elif name == "env" and is_run(drop_env(words[i:]), folder, home, mapped, level):
             return True
     return False
 
 
-def is_run(words: list[str], folder: str, home: str, tops: list[str], argvs: list[list[str]], level: int) -> bool:
+def is_run(words: list[str], folder: str, home: str, mapped: list[list[Item]], level: int) -> bool:
     if not words:
         return False
     if devloop_acceptance(words):
         return True
     if posixpath.basename(words[0]) in READERS:
         return False
-    if nested_run(words, folder, home, tops, argvs, level):
+    if nested_run(words, folder, home, mapped, level):
         return True
-    if any(argv and in_order(argv, words) for argv in (peel(mapped)[0] for mapped in argvs)):
-        return True
-    if any(acceptance_script(word, folder, home, tops) for word in words):
+    keyed = [(word, path_key(word, folder, home)) for word in words]
+    if any(in_order(items, keyed) for items in mapped):
         return True
     inner = peeled(words)
     if carrier(words) or (inner and posixpath.basename(inner[0]) in READERS):
         return False
-    return any(run_at(text, folder, home, tops, argvs, level + 1) for text in command_strings(words))
+    return any(run_at(text, folder, home, mapped, level + 1) for text in command_strings(words))
 
 
-def run_at(command: str, folder: str, home: str, tops: list[str], argvs: list[list[str]], level: int) -> bool:
+def run_at(command: str, folder: str, home: str, mapped: list[list[Item]], level: int) -> bool:
     if level > LEVELS:
-        return text_run(command, argvs)
+        return text_run(command, mapped)
     assigned: list[tuple[str, str]] = []
     try:
         commands = walk(command, folder, home, assigned)
     except ValueError:
-        return text_run(command, argvs)
-    return (any(is_run(words, where, home, tops, argvs, level) for words, where in commands)
-            or any(run_at(value, where, home, tops, argvs, level + 1) for value, where in assigned if command_strings([value])))
+        return text_run(command, mapped)
+    return (any(is_run(words, where, home, mapped, level) for words, where in commands)
+            or any(run_at(value, where, home, mapped, level + 1) for value, where in assigned if command_strings([value])))
 
 
 def suite_run(command: str, folder: str, home: str, tops: list[str], argvs: list[list[str]]) -> bool:
     """True when a simple command of `command`, or of a command string in it, runs the held-out suite; an unreadable command is a run when its text holds a run."""
-    return run_at(command, folder, home, tops, argvs, 0)
+    return run_at(command, folder, home, run_items(argvs, home, tops), 0)
 
 
-def text_run(command: str, argvs: list[list[str]]) -> bool:
+def text_run(command: str, mapped: list[list[Item]]) -> bool:
     def holds(words: list[str]) -> bool:
         return bool(re.search(".*?".join(rf"(?<![\w-]){re.escape(word)}(?![\w-])" for word in words), command, re.S))
 
-    return holds(["acceptance.sh"]) or holds(["devloop.py", "acceptance"]) or any(argv and holds(peel(argv)[0]) for argv in argvs)
+    return holds(["acceptance.sh"]) or holds(["devloop.py", "acceptance"]) or any(
+        holds([posixpath.basename(word) if keys else word for word, keys in items if word is not None]) for items in mapped[:-1])

@@ -16,6 +16,7 @@ from devloop import emit, git
 from seal.folders import UNKNOWN_DIR, WILD, absolute, braces, checkouts, common_dir, expand, suites_of
 from seal.search import SEARCH_BLOCK_MESSAGE, search_denied, walk
 from seal.suite_collect import collects_suite
+from seal.suite_copy import copies_suite
 from seal.suite_git import prints_suite
 from seal.suite_read import read_denied, tool_words
 from seal.suite_run import LEVELS, command_strings, mapped_argvs, suite_run
@@ -34,6 +35,9 @@ SUBAGENT_RUN_BLOCK = ("Blocked: held-out suite run. Only the controller runs the
 COLLECT_BLOCK = ("Blocked: this test run collects the held-out suite tests/acceptance. Run it again with the unit test folder "
                  "named right after the runner (pytest tests/unit, python3 -m unittest discover -s tests/unit, "
                  "vitest run tests/unit, go test ./internal/...).")
+COPY_BLOCK = ("Blocked: this command reads a folder above the held-out suite tests/acceptance with all its files. Name the folders "
+              "you need (cp -r src, diff -r src <folder>), or leave the suite out (rsync --exclude=acceptance, "
+              "tar --exclude=acceptance, diff -r -x acceptance).")
 NOT_OBJECT = "Blocked: guard error: hook input is not a JSON object"
 TESTERS = ("spec-tester", "spec_tester")
 ALLOW = {"deny": False, "reason": None}
@@ -118,6 +122,8 @@ def decide(hook: object, env: Mapping[str, str]) -> dict:
                 return block(GIT_BLOCK)
         if tops and collects_suite(command, folder, home, tops):
             return block(COLLECT_BLOCK)
+        if tops and copies_suite(command, folder, home, tops):
+            return block(COPY_BLOCK)
     if tool != "Read" and tops and search_denied(tool, tool_input, folder, home, tops):
         return block(SEARCH_BLOCK_MESSAGE)
     if agent_id and tops and read_denied(tool, tool_input, folder, home, tops, text=False):
