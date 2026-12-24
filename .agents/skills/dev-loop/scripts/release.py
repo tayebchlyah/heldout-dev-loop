@@ -25,9 +25,10 @@ from pathlib import Path
 
 import ci_skip
 import release_carry
+import release_scope
 from autonomy import write_atomic
 from devloop import AUDITS, emit, old_layout, security_audit_dir
-from merge_check import is_test_or_doc, read_config
+from merge_check import GitFailed, changed_paths, read_config
 from notes_path import NotesPathError, resolve
 from release_rulings import FINGERPRINT_RE, TAG_RE, deferred_items, section, security_items  # noqa: F401
 
@@ -81,12 +82,14 @@ def code_commit(repo: Path, sha: str, build: bool) -> bool:
     non-test, non-doc path."""
     parent = run_git(repo, "rev-parse", "--verify", "--quiet", f"{sha}^1")
     if parent.returncode != 0:
-        listed = run_git(repo, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha)
-        return bool(listed.stdout.strip("\0"))
+        listed = run_git(repo, "diff-tree", "--root", "--no-commit-id", "--name-only", "--ignore-submodules=none", "-r", "-z", sha)
+        return listed.returncode != 0 or bool(listed.stdout.strip("\0"))
     base = parent.stdout.strip()
-    diff = run_git(repo, "diff", "--name-only", "-z", "--no-renames", base, sha)
-    paths = [p for p in diff.stdout.split("\0") if p]
-    code = [p for p in paths if not is_test_or_doc(p)]
+    try:
+        paths = changed_paths(repo, base, sha)
+    except GitFailed:
+        return True
+    code = release_scope.changed_code(repo, base, sha, paths)
     if not code:
         return False
     try:
@@ -99,6 +102,8 @@ def wave_check(repo: Path, record_sha: str, head: str, issues: list[int], build:
     """Why `record_sha..head` is not a fix wave of `issues`: `foreign-commit` (a code commit that names none of them)
     or `unfixed` (an issue no subject names), else None. Subjects first: paths only for a commit that names none."""
     log = run_git(repo, "log", "--format=%H%x00%s", f"{record_sha}..{head}")
+    if log.returncode != 0:
+        return {"error": "foreign-commit", "commits": []}
     commits = [line.split("\0", 1) for line in log.stdout.splitlines() if "\0" in line]
     foreign = [{"sha": sha, "subject": subject} for sha, subject in commits
                if not any(names_issue(subject, n) for n in issues) and code_commit(repo, sha, build)]
@@ -134,13 +139,13 @@ def stale_paths(repo: Path, record_sha: str, target: str, build: bool) -> list[s
     that installer's `upgrade` merges into them (#206). `build` false: no kit build, kit copies and merged config files
     stay code paths."""
     ancestor = run_git(repo, "merge-base", "--is-ancestor", record_sha, target).returncode == 0
-    diff = run_git(repo, "diff", "--name-only", "-z", "--no-renames", record_sha, target)
-    if diff.returncode != 0:  # the record commit is unknown here
-        diff = run_git(repo, "ls-tree", "-r", "--name-only", "-z", target)
-    paths = [p for p in diff.stdout.split("\0") if p]
+    try:
+        paths = changed_paths(repo, record_sha, target)
+    except GitFailed:
+        return [p for p in run_git(repo, "ls-tree", "-r", "--name-only", "-z", target).stdout.split("\0") if p]
     if not ancestor:
         return paths
-    code = [p for p in paths if not is_test_or_doc(p)]
+    code = release_scope.changed_code(repo, record_sha, target, paths)
     if not code:
         return None
     try:
@@ -149,7 +154,7 @@ def stale_paths(repo: Path, record_sha: str, target: str, build: bool) -> list[s
         return code
     kit = {p for p in blocked if p.startswith(KIT_ROOTS) or p == MANIFEST}
     merged = blocked & ci_skip.MERGED
-    if build and (kit or merged) and (kit | merged).issuperset(p for p in blocked if not is_test_or_doc(p)):
+    if build and (kit or merged) and (kit | merged).issuperset(blocked.intersection(code)):
         if (ref := kit_reference(repo, record_sha)) is not None:
             if kit:
                 blocked -= ci_skip.kit_allowed(repo, record_sha, target, kit, ref)
@@ -232,6 +237,7 @@ def skill_dir(harness: str, env: Mapping[str, str]) -> Path:
 
 
 def docker_up() -> bool:
+    """True when `docker info` succeeds: the sandbox of an audit has its engine."""
     try:
         return subprocess.run(["docker", "info"], capture_output=True, timeout=10).returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -349,9 +355,9 @@ def kit_reference(repo: Path, commit: str) -> dict[str, tuple[str, str]] | None:
 def kit_matches(repo: Path, commit: str, among: set[str], ref: dict[str, tuple[str, str]]) -> set[str]:
     """The paths of `among` under `KIT_ROOTS` whose tree entry at `commit` (MANIFEST entry and git mode) equals
     `ref`, plus `MANIFEST` when it is in `among` and its `files` at `commit` equal the entries of `ref`."""
-    tree = run_git(repo, "ls-tree", "-r", "-z", "--full-tree", commit)
+    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "-z", "--full-tree", commit], capture_output=True)
     entries = {}
-    for line in tree.stdout.split("\0") if tree.returncode == 0 else []:
+    for line in os.fsdecode(tree.stdout).split("\0") if tree.returncode == 0 else []:
         meta, _, path = line.partition("\t")
         if path:
             mode, _, blob = meta.split(" ")
@@ -402,35 +408,64 @@ def excluded(repo: Path, record_sha: str, base: str, head: str) -> list[str]:
     return sorted(p for p in kit_matches(repo, head, changed, ref) & changed if only_upgrades(p))
 
 
+def plan_start(repo: Path, notes: Path | None) -> dict:
+    """The checks and reads every release plan starts with, nothing created: `{"error": ...}`, else `text` (the project
+    note), `audits` (folder), `head`, `runs` (`(n, path)` sorted) and `top` (repo top)."""
+    if notes is None:
+        return {"error": "notes path unresolved"}
+    note = project_note(notes)
+    if note is None:
+        return {"error": "no-project-note"}
+    try:
+        text = note.read_text()
+    except (OSError, ValueError) as exc:
+        return {"error": f"cannot read {note.name}: {type(exc).__name__}"}
+    status = run_git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no")
+    if status.returncode != 0:
+        return {"error": "git status failed"}
+    dirty = [e[3:] for e in status.stdout.split("\0") if e]
+    if dirty:
+        return {"error": "dirty", "paths": dirty}
+    audits = notes.absolute() / AUDITS
+    placeholders = sorted(str(p) for p in audits.rglob(".*.icloud")) if audits.is_dir() else []
+    if placeholders:
+        return {"error": "placeholder", "files": placeholders}
+    head = run_git(repo, "rev-parse", "HEAD")
+    if head.returncode != 0:
+        return {"error": "cannot resolve HEAD"}
+    runs = sorted(
+        (int(m.group(1)), p) for p in audits.iterdir() if p.is_dir() and (m := re.fullmatch(r"Run (\d+)", p.name))
+    ) if audits.is_dir() else []
+    top = run_git(repo, "rev-parse", "--show-toplevel").stdout.strip() or str(repo)
+    return {"text": text, "audits": audits, "head": head.stdout.strip(), "runs": runs, "top": top}
+
+
+def sandbox_images(top: str) -> dict:
+    """`security_audit.images` of `dev-loop.json` in the working tree at `top`, else `{}`."""
+    try:
+        config = json.loads((Path(top) / "dev-loop.json").read_text())
+    except (OSError, ValueError):
+        config = {}
+    audit = config.get("security_audit") if isinstance(config, dict) else None
+    images = audit.get("images") if isinstance(audit, dict) else None
+    return images if isinstance(images, dict) else {}
+
+
+def sandbox_plan(engine: bool, images: dict) -> dict:
+    """The `sandbox` key of a release plan."""
+    return {"engine": engine, "images": images, "runner": str(Path(__file__).resolve().parent / "sandbox-run.py")}
+
+
 def plan(repo: Path, notes: Path | None, harness: str, profile: str | None = None, budget: int | None = None,
          require_sandbox: bool = False) -> tuple[dict, int]:
     """The release-audit plan: run folder (created, the plan in its `plan.json`), scope, sandbox and skill. Exit 0, else 1
     with `error`, nothing created.
     `require_sandbox`: `no-sandbox` (`no-images`, else `no-engine`) after every other check."""
-    if notes is None:
-        return {"error": "notes path unresolved"}, 1
-    note = project_note(notes)
-    if note is None:
-        return {"error": "no-project-note"}, 1
-    try:
-        text = note.read_text()
-    except (OSError, ValueError) as exc:
-        return {"error": f"cannot read {note.name}: {type(exc).__name__}"}, 1
-    status = run_git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no")
-    if status.returncode != 0:
-        return {"error": "git status failed"}, 1
-    dirty = [e[3:] for e in status.stdout.split("\0") if e]
-    if dirty:
-        return {"error": "dirty", "paths": dirty}, 1
-    audits = notes.absolute() / AUDITS
-    placeholders = sorted(str(p) for p in audits.rglob(".*.icloud")) if audits.is_dir() else []
-    if placeholders:
-        return {"error": "placeholder", "files": placeholders}, 1
-    head = run_git(repo, "rev-parse", "HEAD")
-    if head.returncode != 0:
-        return {"error": "cannot resolve HEAD"}, 1
-    head_sha = head.stdout.strip()
-    record = current_record(text)
+    start = plan_start(repo, notes)
+    if "error" in start:
+        return start, 1
+    head_sha, runs = start["head"], start["runs"]
+    record = current_record(start["text"])
     first = record is None
     base = None
     exclude: list[str] = []
@@ -438,19 +473,10 @@ def plan(repo: Path, notes: Path | None, harness: str, profile: str | None = Non
         base = expected_base(repo, record["sha"], head_sha)
         if base is not None:
             exclude = excluded(repo, record["sha"], base, head_sha)
-    runs = sorted(
-        (int(m.group(1)), p) for p in audits.iterdir() if p.is_dir() and (m := re.fullmatch(r"Run (\d+)", p.name))
-    ) if audits.is_dir() else []
     n = runs[-1][0] + 1 if runs else 1
-    out = audits / f"Run {n}"
-    top = run_git(repo, "rev-parse", "--show-toplevel").stdout.strip() or str(repo)
-    try:
-        config = json.loads((Path(top) / "dev-loop.json").read_text())
-    except (OSError, ValueError):
-        config = {}
-    audit = config.get("security_audit") if isinstance(config, dict) else None
-    images = audit.get("images") if isinstance(audit, dict) else None
-    if require_sandbox and not (isinstance(images, dict) and images):
+    out = start["audits"] / f"Run {n}"
+    images = sandbox_images(start["top"])
+    if require_sandbox and not images:
         return {"error": "no-sandbox", "reason": "no-images"}, 1
     engine = docker_up()
     if require_sandbox and not engine:
@@ -460,6 +486,7 @@ def plan(repo: Path, notes: Path | None, harness: str, profile: str | None = Non
     except FileExistsError:
         return {"error": "run-folder-exists", "output": str(out)}, 1
     result = {
+        "mode": "phases",
         "run": f"Run {n}",
         "output": str(out),
         "head": head_sha,
@@ -470,11 +497,7 @@ def plan(repo: Path, notes: Path | None, harness: str, profile: str | None = Non
         "base": base,
         "exclude": exclude,
         "prior_runs": [str(p) for _, p in runs],
-        "sandbox": {
-            "engine": engine,
-            "images": images if isinstance(images, dict) else {},
-            "runner": str(Path(__file__).resolve().parent / "sandbox-run.py"),
-        },
+        "sandbox": sandbox_plan(engine, images),
         "skill": str(skill_dir(harness, os.environ)),
     }
     (out / "plan.json").write_text(json.dumps(result))
@@ -568,6 +591,30 @@ def fix_wave(repo: Path, notes: Path, issues: list[int]) -> tuple[dict, int]:
     return {"wave": line}, 0
 
 
+def recorded(text: str, name: str) -> bool:
+    """True when a record line of the run `name` stands in `## Release audits`."""
+    return any((m := RECORD_RE.match(line.rstrip())) and m.group(2) == name for line in section(text, "Release audits"))
+
+
+def write_run(note: Path, text: str, name: str, today: str, block: list[str], garden: list[str], line: str) -> None:
+    """Write the lines of the audit run `name` into the project note `text` in one write: `block` under its own heading
+    in `## Deferred`, `garden` in `## Gardener`, `line` in `## Release audits`."""
+    lines = text.split("\n")
+    if block:
+        add_lines(lines, "Deferred", [f"### Release audit {name}, {today}", "", *block], blank_before=True)
+    if garden:
+        add_lines(lines, "Gardener", garden)
+    add_lines(lines, "Release audits", [line])
+    out = "\n".join(lines)
+    write_atomic(note, out if out.endswith("\n") else out + "\n")
+
+
+def known_prints(text: str) -> tuple[set[str], set[str]]:
+    """The fingerprints open in `## Deferred` and the ones in `## Gardener` of the project note `text`."""
+    garden = {m.group(1) for line in section(text, "Gardener") if (m := FINGERPRINT_RE.search(line))}
+    return {i["fingerprint"] for i in security_items(text)[0] if i["fingerprint"]}, garden
+
+
 def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, env: Mapping[str, str]) -> tuple[dict, int]:
     """Validate a finished audit run, then write its Deferred lines, Gardener line and record line in one write of the
     project note. Exit 0, else 1 with `error` and the note untouched."""
@@ -578,6 +625,14 @@ def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, e
     note = project_note(notes)
     if note is None:
         return {"error": "no-project-note"}, 1
+    try:
+        planned = json.loads((run / "plan.json").read_text())
+    except (OSError, ValueError):
+        planned = None
+    if isinstance(planned, dict) and planned.get("mode") == "unit":
+        import release_unit
+
+        return release_unit.record(repo, note, run, base)
     if base is not None and not re.fullmatch(r"[0-9a-f]{40}", base):
         return {"error": "bad-base"}, 1
     try:
@@ -608,16 +663,14 @@ def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, e
             text = note.read_text()
         except (OSError, ValueError) as exc:
             return {"error": f"cannot read {note.name}: {type(exc).__name__}"}, 1
-        recorded = [line for line in section(text, "Release audits") if RECORD_RE.match(line.rstrip())]
-        if any(RECORD_RE.match(line.rstrip()).group(2) == name for line in recorded):
+        if recorded(text, name):
             return {"error": "already-recorded"}, 1
         current = current_record(text)
         if current is not None:
             expected = expected_base(repo, current["sha"], sha)
             if base != expected:
                 return {"error": "bad-base", "expected_base": expected}, 1
-        open_prints = {i["fingerprint"] for i in security_items(text)[0] if i["fingerprint"]}
-        garden_prints = {m.group(1) for line in section(text, "Gardener") if (m := FINGERPRINT_RE.search(line))}
+        open_prints, garden_prints = known_prints(text)
         deferred: list[str] = []
         block: list[str] = []
         carried: list[dict] = []
@@ -658,14 +711,7 @@ def record(repo: Path, notes: Path, run: Path, base: str | None, harness: str, e
         gardener = f"- {today} (security, hardening, {name}): {hardening} hardening notes, see {AUDITS}/{name}/REPORT.md" if hardening else None
         line = (f"- {today} {name} at {sha}: confirmed {counts['confirmed']}, needs validation {counts['needs_validation']}, "
                 f"hardening {hardening}, profile {profile}, scope {scope}")
-        lines = text.split("\n")
-        if deferred:
-            add_lines(lines, "Deferred", [f"### Release audit {name}, {today}", "", *block], blank_before=True)
-        if low or gardener:
-            add_lines(lines, "Gardener", [*low, *([gardener] if gardener else [])])
-        add_lines(lines, "Release audits", [line])
-        out = "\n".join(lines)
-        write_atomic(note, out if out.endswith("\n") else out + "\n")
+        write_run(note, text, name, today, block, [*low, *([gardener] if gardener else [])], line)
     return {"record": line, "deferred": deferred, "carried": carried, "reopened": reopened, "low": low, "skipped": skipped,
             "gardener": gardener}, 0
 
@@ -733,6 +779,10 @@ def cmd_release_plan(args: argparse.Namespace) -> int:
         return emit({"error": str(exc)}, 1)
     if "security-audit" in old_layout(notes):
         return emit({"error": "old-notes-layout", "fix": "devloop.py notes-migrate"}, 1)
+    if args.mode == "unit":
+        import release_unit_plan
+
+        return emit(*release_unit_plan.plan(repo, notes, args.harness))
     return emit(*plan(repo, notes, args.harness, args.profile, args.budget, args.require_sandbox))
 
 

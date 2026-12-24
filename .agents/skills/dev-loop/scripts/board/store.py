@@ -31,6 +31,12 @@ def run(*cmd: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else None
 
 
+def make_folder(folder: Path) -> None:
+    """#463: make `folder` and its parent, never a folder above them: a home folder that is gone stays gone (FileNotFoundError)."""
+    folder.parent.mkdir(exist_ok=True)
+    folder.mkdir(exist_ok=True)
+
+
 def load_machine(home: Path) -> dict:
     """D3: read machine.json, or write it once. Never rewrite it."""
     path = home / ".config" / "dev-loop" / "machine.json"
@@ -43,7 +49,7 @@ def load_machine(home: Path) -> dict:
         "machine": name or socket.gethostname().split(".")[0],
         "owner": user.split()[0] if user else "unknown",
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
+    make_folder(path.parent)
     path.write_text(json.dumps(machine) + "\n")
     return machine
 

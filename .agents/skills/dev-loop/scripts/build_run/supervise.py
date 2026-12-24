@@ -135,7 +135,7 @@ class _Supervisor:
     def __init__(self, main: Path, common: Path, run: str) -> None:
         self.main, self.common, self.run = main, common, run
         self.folder = runs.folder(common, run)
-        self.temp = child.temp_folder(os.environ, run)
+        self.temp = child.temp_folder(os.environ, common, run)
         self.guard = threading.Lock()
         self.cancelled = False
         self.grants: list[Path] | None = None

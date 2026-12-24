@@ -1,6 +1,6 @@
 # Building rules
 
-Read before writing code. Four parts: principles, code volume, scope for your harness, test rules in [tests.md](tests.md). Section Merge danger is for the Stage 7 merge rule.
+Read before writing code. Four parts: principles, code volume, scope for your harness, test rules in [tests.md](tests.md). Two sections are for the controller only: Plan close (end of Stage 5), Merge danger (Stage 7 merge rule).
 
 ## Principles
 
@@ -15,9 +15,21 @@ Source: pstack 0.15.51 principle skills (https://github.com/cursor/plugins/tree/
 7. **Separate before serializing shared state.** Apply when concurrent actors can write the same file, branch, key or state object. Give each actor its own target first. Use a lock only when one shared writer is a real invariant.
 8. **Explain the number.** Apply before you measure, and before you trust, report or act on a number you measured. Before the run, write down the result that would change a decision and the noise floor. Name what limits it and rule out that it measured something else. For a performance number, run [benchmark.md](benchmark.md).
 
+## Read a diff
+
+From the repo top: `git diff <range> -- . ':!tests/acceptance'`, the same pathspec for `git show` and `git log -p`; or names only: `--stat`, `--name-only`. A wall blocks a git command that prints `tests/acceptance`.
+
 ## Temp files
 
 A temp file goes under `$TMPDIR` with a unique name (`mktemp`), never at a fixed path.
+
+## Plan close
+
+SKILL.md Stage 5, Tracks M and L, controller: after the last task, before Stage 6.
+
+1. Closing sections. The brief of the last task can stop at the first plan-level heading after that task, so no task ran what follows. Read `Plan.md` from that heading to its end, run each check it names, compare the output with its `Expected:` line. Notes on writing or handing off the plan (self-review, execution handoff) are not checks. A failure is a fix round, as a failing step: Track M inline, Track L a fresh `implementer`. Then run the check again.
+2. Deferred minors. Git does not keep the ledger. Add each line of `progress.md` that holds `minor (deferred` to `## Gardener` of the project note, one item per line: `- <YYYY-MM-DD>, <slug> build (Task <N>): <text>`. A security item goes to `## Deferred`, in the needs-validation form of SKILL.md Stage 6, Security verifier. Skip a line the note already holds.
+3. Mark. After steps 1 and 2, and after each `Ruling:` line is logged with `decide`, append the line `Plan close: done` to `progress.md`.
 
 ## Merge danger
 
@@ -51,7 +63,7 @@ SOFTWARE.
 
 ## Code volume
 
-Source: Ponytail v5.3.3 `AGENTS.md` (https://github.com/DietrichGebert/ponytail, commit `7801d06`), copied verbatim, first-person ponytail-repo line dropped, bug-fix line scoped to named folders.
+Source: Ponytail v5.4.0 `AGENTS.md` (https://github.com/DietrichGebert/ponytail, commit `4b36f09`), copied verbatim, first-person ponytail-repo line dropped, bug-fix line scoped to named folders.
 
 ### Before you write
 

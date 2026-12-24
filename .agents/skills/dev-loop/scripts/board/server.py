@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import http.client
 import json
 import os
@@ -27,6 +28,7 @@ from pathlib import Path
 if __package__:
     from . import store
 else:
+    sys.dont_write_bytecode = True
     if sys.flags.isolated:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
     import store
@@ -39,6 +41,9 @@ MAX_BYTES = 65536
 MAX_NOTES = 500
 WALK_EVERY = 60
 LOG_BYTES = 65536
+ANSWER_WAIT = 2
+PORT_WAIT = 5
+PORT_TAKEN = 3
 
 
 class Index:
@@ -167,7 +172,7 @@ def open_log(log: Path) -> int | None:
         if log.lstat().st_size > LOG_BYTES:
             log.replace(log.with_name(f"{log.name}.1"))
     try:
-        log.parent.mkdir(parents=True, exist_ok=True)
+        store.make_folder(log.parent)
         fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     except OSError:
         return None
@@ -181,7 +186,7 @@ def open_log(log: Path) -> int | None:
 def probe(port: int) -> tuple[str, dict]:
     """GET /health: `none` (refused), `stalled` (no answer in 2 s), `busy` (not a board, or a pid that is not the
     pidfile's), or `board`."""
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=ANSWER_WAIT)
     try:
         conn.request("GET", "/health", headers={"Host": f"127.0.0.1:{port}"})
         response = conn.getresponse()
@@ -210,7 +215,7 @@ def probe(port: int) -> tuple[str, dict]:
 
 def failure(kind: str, url: str, port: int) -> dict:
     if kind == "stalled":
-        return {"state": "stalled", "url": url, "message": f"port {port} accepts but does not answer in 2 s"}
+        return {"state": "stalled", "url": url, "message": f"port {port} accepts but does not answer in {ANSWER_WAIT} s"}
     return {"state": "port-busy", "url": url, "message": f"port {port} is used by something that is not the board"}
 
 
@@ -229,8 +234,8 @@ def start(port: int, version: str, roots: list[Path], here: str, me: str, state:
     finally:
         if fd is not None:
             os.close(fd)
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and proc.poll() is None and probe(port)[0] != "board":
+    deadline = time.monotonic() + PORT_WAIT
+    while time.monotonic() < deadline and proc.poll() in (None, PORT_TAKEN) and probe(port)[0] != "board":
         time.sleep(0.02)
     kind, found = probe(port)
     if kind == "board" and found.get("pid") == proc.pid:
@@ -283,7 +288,7 @@ def stop(port: int) -> dict:
         if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
             return {"state": "error", "url": url, "message": f"the board on port {port} reports no valid pid"}
         os.kill(pid, signal.SIGTERM)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PORT_WAIT
         while probe(port)[0] != "none":
             if time.monotonic() > deadline:
                 return {"state": "error", "url": url, "message": f"the board server (pid {pid}) did not stop"}
@@ -301,9 +306,15 @@ def main() -> None:
     parser.add_argument("--me", required=True)
     parser.add_argument("--root", type=Path, action="append", required=True)
     args = parser.parse_args()
-    httpd = make_server(args.port, args.version, args.root, args.here, args.me)
+    try:
+        httpd = make_server(args.port, args.version, args.root, args.here, args.me)
+    except OSError as exc:
+        if exc.errno != errno.EADDRINUSE:
+            raise
+        print(exc, file=sys.stderr)
+        sys.exit(PORT_TAKEN)
     path, pid = pidfile(args.port), str(os.getpid())
-    path.parent.mkdir(parents=True, exist_ok=True)
+    store.make_folder(path.parent)
     path.write_text(pid + "\n")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # Run the cleanup below on `stop`.
     try:

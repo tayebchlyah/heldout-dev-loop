@@ -5,23 +5,25 @@ from __future__ import annotations
 import os
 import posixpath
 import re
-import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from functools import lru_cache
-from pathlib import Path
 
 from seal import ACCEPTANCE_DIR, SEARCH_WORD
+from seal.folders import UNKNOWN_DIR, WILD, absolute, ancestor, braces, expand, holds_nested, inside, moved, norm
 
 SEARCH_BLOCK_MESSAGE = (f"Blocked: this search reaches the held-out suite {ACCEPTANCE_DIR}. Search the source folders by name "
              f"(grep -rn <name> src lib, Grep path src), or exclude the suite (grep --exclude-dir=acceptance, "
              f"rg -g '!{ACCEPTANCE_DIR}/**', git grep <name> -- . ':!{ACCEPTANCE_DIR}', "
              f"find . -path ./{ACCEPTANCE_DIR} -prune -o ..., Grep glob !{ACCEPTANCE_DIR}/**).")
-WILD = re.compile(r"[*?\[{]")
 SUITE_NAMES = ("acceptance", "tests", ACCEPTANCE_DIR)
 OPS = ";&|()<>"
 SEPARATORS = frozenset("();|")
 BREAKS =frozenset(" \t\n" + OPS)
+GRAFT = "$;"
+FOLDER_CAP = 32
+CLOSERS = {"}": ("{", "function"), "fi": ("if",), "done": ("while", "until", "for", "select"), "esac": ("case",)}
 PAREN_STEP ={"(": 1, ")": -1}
 KEEP_ALL = re.compile(r"<\(|>\(|\[\[|\(\(|[@*+?!]\(|`|\$'|\$\{|\$\[|\bcase\b")
 WORD_START = " \t\n;&|("
@@ -66,55 +68,10 @@ GIT_GREP_FLAGS = frozenset("""--all-match --basic-regexp --break --cached --colo
     --function-context --heading --ignore-case --invert-match --line-number --name-only --null --only-matching
     --open-files-in-pager --perl-regexp --quiet --recurse-submodules --recursive --show-function --text --textconv
     --untracked --word-regexp --index --and --or --not""".split())
-BRACE_CAP = 256
-UNKNOWN_DIR = "$"
 FIND_ACTIONS = {"-print", "-print0", "-ls", "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0",
                 "-fls", "-printf"}
 GIT_VALUE_OPTIONS = ("-c", "--git-dir", "--work-tree", "--namespace", "--config-env")
 PATTERN_GIVEN = {"-e", "-f", "--regexp", "--file"}
-
-
-def norm(path: str, fold: bool = True) -> str:
-    path = os.path.realpath(re.sub(r"/+", "/", path))
-    path = path[len("/private"):] if path.startswith("/private/") else path
-    return path.lower() if fold else path
-
-
-def move(folder: str, target: str, home: str) -> str:
-    path = absolute(target, folder, home)
-    return UNKNOWN_DIR if re.search(r"[$`]", path) else posixpath.normpath(path)
-
-
-def absolute(text: str, folder: str, home: str) -> str:
-    if text == "~" or text.startswith("~/"):
-        text = home + text[1:]
-    return text if text.startswith("/") else f"{folder}/{text}"
-
-
-def inside(path: str, suite: str) -> bool:
-    return path == suite or path.startswith(suite + "/")
-
-
-def ancestor(path: str, suite: str) -> bool:
-    return path == "/" or suite.startswith(path + "/")
-
-
-def braces(text: str) -> list[str] | None:
-    texts = [text]
-    while True:
-        grown, done = [], True
-        for item in texts:
-            found = re.search(r"\{([^{}]*,[^{}]*)\}", item)
-            if found:
-                done = False
-                grown += [item[:found.start()] + part + item[found.end():] for part in found.group(1).split(",")]
-            else:
-                grown.append(item)
-        if len(grown) > BRACE_CAP:
-            return None
-        if done:
-            return grown
-        texts = grown
 
 
 def seg_match(rest: list[str], segs: list[str], tail: str) -> bool:
@@ -133,7 +90,7 @@ def reach(text: str, folder: str, home: str, suite: str, tail: str = "any") -> s
         return "inside"
     parts = full.split("/")
     cut = next((i for i, part in enumerate(parts) if WILD.search(part)), len(parts))
-    base, rest = norm("/".join(parts[:cut]) or "/"), [part.lower() for part in parts[cut:] if part]
+    base, rest = norm("/".join(parts[:cut]) or "/"), [part.lower() for part in parts[cut:] if part not in ("", ".")]
     if ".." in rest:
         return "inside"
     if inside(base, suite):
@@ -142,7 +99,7 @@ def reach(text: str, folder: str, home: str, suite: str, tail: str = "any") -> s
         return "none"
     segs = suite[len(base.rstrip("/")) + 1:].split("/")
     if not rest:
-        return "ancestor"
+        return "none" if holds_nested("/".join(parts[:cut]) or "/", suite) else "ancestor"
     if seg_match(rest, segs, tail):
         return "inside"
     return "ancestor" if any(seg_match(rest, segs[:k], "none") for k in range(1, len(segs))) else "none"
@@ -154,16 +111,6 @@ def worst(texts: list[str], folder: str, home: str, suite: str, tail: str = "any
         return "inside"
     kinds = {reach(alt, folder, home, suite, tail) for group in alts for alt in group}
     return next((kind for kind in ("inside", "ancestor") if kind in kinds), "none")
-
-
-def suites(dirs: list[str]) -> list[tuple[str, str]]:
-    found = []
-    for folder in dirs:
-        top = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-        path = Path(top.stdout.strip())
-        if top.returncode == 0 and (path / "dev-loop.json").is_file() and (path / ACCEPTANCE_DIR).is_dir():
-            found.append((norm(str(path)), norm(f"{path}/{ACCEPTANCE_DIR}")))
-    return list(dict.fromkeys(found))
 
 
 def glob_excludes(value: str, root: str, folder: str, home: str, suite: str, fold: bool) -> bool:
@@ -321,8 +268,11 @@ def _separator(op: str) -> bool:
 
 
 def _graft(out: list[tuple[str, str]], start: int, held: list[list[tuple[str, str]]]) -> None:
-    pipe = out[start - 1] if start and out[start - 1] in (("op", "|"), ("op", "|&")) else ("op", ";")
-    out[start:start] = [token for group in held for token in (("op", "("), *group, ("op", ")"), pipe)]
+    at = next((k for k in range(start, len(out)) if out[k][0] != "word" or out[k][1] not in KEYWORDS), len(out))
+    while at > start and out[at - 1][1] in ("!", "time"):
+        at -= 1
+    pipe = out[at - 1] if at and out[at - 1] in (("op", "|"), ("op", "|&")) else ("op", GRAFT)
+    out[at:at] = [token for group in held for token in (("op", "("), *group, ("op", ")"), pipe)]
 
 
 def _substitute(text: str, i: int, quoted: bool) -> tuple[list[tuple[str, str]], int, str]:
@@ -456,7 +406,7 @@ def simple_commands(tokens: Iterable[tuple[str, str]]) -> list:
     for kind, text in tokens:
         if kind == "op" and _separator(text):
             flush(text)
-            items += [c for c in text if c in "()"]
+            items.append(text)
             skip = False
         elif kind == "op":
             if words and words[-1].isdigit():
@@ -503,7 +453,7 @@ def parse_options(args: list[str], short: str, long: tuple[str, ...], flags: fro
 def roots_denied(roots: list[str], folder: str, home: str, tops: list[tuple[str, str]], excluded) -> bool:
     for _, suite in tops:
         for root in roots:
-            kind = worst([root], folder, home, suite)
+            kind = worst([expand(root, folder, home)], folder, home, suite)
             if kind == "inside" or (kind == "ancestor" and not excluded(root, suite)):
                 return True
     return False
@@ -546,33 +496,54 @@ def pathspec(spec: str) -> tuple[set[str], str]:
     return ({"top"} if "/" in flags else set()) | ({"exclude"} if flags & {"!", "^"} else set()), found.group(2)
 
 
-def git_grep_denied(args: list[str], folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+def git_call(args: list[str], folder: str, home: str) -> tuple[str, list[str]]:
+    """The folder a `git` call runs in (`-C`, then `--work-tree`, else the folder of `--git-dir <folder>/.git`) and its words from the subcommand on."""
     i = 0
+    targets: list[str] = []
+    given: dict[str, str] = {}
     while i < len(args) and args[i].startswith("-"):
-        if args[i] == "-C" and i + 1 < len(args):
-            folder = move(folder, args[i + 1], home)
-        i += 2 if args[i] in ("-C", *GIT_VALUE_OPTIONS) else 1
-    if args[i:i + 1] != ["grep"]:
+        option, eq, value = args[i].partition("=")
+        if not eq and option in ("-C", *GIT_VALUE_OPTIONS):
+            i += 1
+            value = args[i] if i < len(args) else ""
+        if option == "-C":
+            targets.append(value)
+        given[option] = value
+        i += 1
+    git_dir = given.get("--git-dir", "").rstrip("/")
+    if given.get("--work-tree"):
+        targets.append(given["--work-tree"])
+    elif posixpath.basename(git_dir) == ".git":
+        targets.append(posixpath.dirname(git_dir))
+    for target in targets:
+        reached, _ = moved(folder, target, home)
+        folder = reached[0] if len(reached) == 1 else UNKNOWN_DIR
+    return folder, args[i:]
+
+
+def is_pathspec(operand: str, folder: str, home: str) -> bool:
+    """True for a git operand before `--` that git takes for a path: magic, a wildcard, or a path that exists; no revision form (`^{`, `@{`, `:/`)."""
+    if operand.startswith(":/") or "^{" in operand or "@{" in operand:
         return False
-    options, operands, split = parse_options(args[i + 1:], "efmABC", GIT_GREP_LONG, GIT_GREP_FLAGS)
-    if "?" in {option for option, _ in options}:
-        return True
-    if not {option for option, _ in options} & {"-e", "-f"}:
-        operands, split = operands[1:], None if split is None else max(split - 1, 0)
-    specs = operands[split:] if split is not None else [
-        operand for operand in operands if operand.startswith(":") or os.path.lexists(absolute(operand, folder, home))]
-    top = next((top for top, _ in tops if inside(norm(folder), top)), folder)
+    return (re.match(r":[!^(]", operand) is not None or re.search(r"[*?\[]", operand) is not None
+            or os.path.lexists(absolute(operand, folder, home)))
+
+
+def pathspec_scope(specs: list[str], folder: str, home: str,
+                   tops: list[tuple[str, str]]) -> tuple[list[str], Callable[[str, str], bool]]:
+    """The roots of the positive pathspecs, and the test `(root, suite)` that an exclusion leaves the suite out."""
+    top = max((top for top, _ in tops if inside(norm(folder), top)), key=len, default=folder)
+    top_of = {suite: found for found, suite in tops}
     positive, exclude = [], []
     for spec in specs:
         magic, path = pathspec(spec)
-        path = absolute(path, top if "top" in magic else folder, home)
+        path = absolute(expand(path, folder, home), top if "top" in magic else folder, home)
         if "exclude" in magic:
+            path = re.sub(r"/\*\*(/\*)?$" if "glob" in magic else r"(/\*+)+$", "", path)
             exclude.append((norm(path), norm(path, fold=False), "icase" in magic))
         else:
             literal = re.split(r"[*?\[]", path, maxsplit=1)
             positive.append(literal[0] if len(literal) == 1 else posixpath.dirname(literal[0]) or "/")
-
-    top_of = {suite: found for found, suite in tops}
 
     def excluded(root: str, suite: str) -> bool:
         for folded, exact, icase in exclude:
@@ -581,6 +552,21 @@ def git_grep_denied(args: list[str], folder: str, home: str, tops: list[tuple[st
                 return True
         return False
 
+    return positive, excluded
+
+
+def git_grep_denied(args: list[str], folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+    folder, args = git_call(args, folder, home)
+    if args[:1] != ["grep"]:
+        return False
+    options, operands, split = parse_options(args[1:], "efmABC", GIT_GREP_LONG, GIT_GREP_FLAGS)
+    if "?" in {option for option, _ in options}:
+        return True
+    if not {option for option, _ in options} & {"-e", "-f"}:
+        operands, split = operands[1:], None if split is None else max(split - 1, 0)
+    specs = operands[split:] if split is not None else [
+        operand for operand in operands if operand.startswith(":") or is_pathspec(operand, folder, home)]
+    positive, excluded = pathspec_scope(specs, folder, home, tops)
     return roots_denied(positive or [folder], folder, home, tops, excluded)
 
 
@@ -611,7 +597,7 @@ def find_denied(args: list[str], folder: str, home: str, tops: list[tuple[str, s
         i += 1
     for _, suite in tops:
         for root in roots or ["."]:
-            alts = braces(root)
+            alts = braces(expand(root, folder, home))
             if alts is None:
                 return True
             for alt in alts:
@@ -624,34 +610,174 @@ def find_denied(args: list[str], folder: str, home: str, tops: list[tuple[str, s
     return False
 
 
+def union(*groups: list[str]) -> list[str]:
+    found = list(dict.fromkeys(folder for group in groups for folder in group))
+    return found if len(found) <= FOLDER_CAP else [UNKNOWN_DIR]
+
+
+@dataclass
+class Frame:
+    kind: str
+    before: tuple[list[str], list[str], str]
+    start: list[str]
+    entry: list[str]
+    detached: bool
+    extra: list[str] = field(default_factory=list)
+    rest: list[str] = field(default_factory=list)
+
+
+class Folders:
+    def __init__(self, folder: str) -> None:
+        self.ok = self.bad = self.start = [folder]
+        self.join = ";"
+        self.before = (self.ok, self.bad, self.join)
+        self.frames: list[Frame] = []
+        self.waiting = self.defines = False
+        self.last = ""
+
+    def enter(self) -> list[str]:
+        return self.ok if self.join == "&&" else self.bad if self.join == "||" else union(self.ok, self.bad) or self.start
+
+    def leave(self, ok: list[str], bad: list[str]) -> None:
+        self.before = (self.ok, self.bad, self.join)
+        self.ok, self.bad = (union(self.ok, ok) if self.join == "||" else ok,
+                             union(self.bad, bad) if self.join == "&&" else bad)
+        self.waiting = False
+
+    def begin(self, folders: list[str]) -> None:
+        self.ok = self.bad = self.start = folders
+        self.join, self.waiting = ";", False
+
+    def push(self, kind: str, detached: bool = False) -> None:
+        entry = self.enter()
+        self.frames.append(Frame(kind, (self.ok, self.bad, self.join), self.start, entry, detached))
+        self.begin(entry)
+        self.defines = False
+
+    def pop(self, ok: list[str], bad: list[str]) -> None:
+        frame = self.frames.pop()
+        self.start = frame.start
+        self.ok, self.bad, self.join = frame.before
+        self.leave(ok, bad)
+
+    def operator(self, op: str) -> None:
+        kinds = [frame.kind for frame in self.frames]
+        if op == "(":
+            self.push("(")
+        elif op == ")":
+            if "(" in kinds and kinds[-1] != "case":
+                del self.frames[len(kinds) - kinds[::-1].index("("):]
+                self.pop(self.frames[-1].entry, self.frames[-1].entry)
+                self.defines = self.last == "("
+        elif op in ("&&", "||"):
+            self.join, self.waiting = op, True
+        elif op in ("|", "|&", GRAFT):
+            self.ok, self.bad, self.join = self.before
+            self.waiting = True
+        elif op.startswith(";;") or op == ";&":
+            if kinds[-1:] == ["case"]:
+                self.frames[-1].extra = union(self.frames[-1].extra, self.ok, self.bad)
+                self.begin(self.frames[-1].entry)
+        elif op == "&":
+            self.begin(union(self.ok, self.bad, self.start))
+        elif not self.waiting:
+            self.join, self.start = ";", union(self.ok, self.bad) or self.start
+
+    def branch(self, word: str) -> None:
+        if not self.frames:
+            return
+        frame = self.frames[-1]
+        if word == "then":
+            frame.rest = self.bad
+            self.begin(self.ok)
+        elif word in ("elif", "else"):
+            frame.extra = union(frame.extra, self.ok, self.bad)
+            self.begin(frame.rest)
+            frame.rest = []
+        else:
+            body, left = (self.bad, self.ok) if frame.kind == "until" else (self.ok, self.bad)
+            frame.extra = union(frame.extra, left)
+            self.begin(body)
+
+    def close(self, word: str, detached: bool) -> None:
+        if not self.frames or self.frames[-1].kind not in CLOSERS[word]:
+            return
+        frame = self.frames[-1]
+        ok, bad = self.ok, self.bad
+        if frame.kind != "{":
+            ok = bad = union(frame.extra, frame.rest, ok, bad, frame.entry if frame.kind in ("case", "function") else [])
+        if detached or frame.detached:
+            ok = bad = union(ok, bad, frame.entry)
+        self.pop(ok, bad)
+
+
 def walk(command: str, folder: str, home: str, assigned: list[tuple[str, str]] | None = None) -> list[tuple[list[str], str]]:
-    scopes: list[str] = []
+    """Each simple command with a folder it can run in: one entry per folder, two after a `cd` that can fail or be skipped."""
+    shell = Folders(folder)
     found: list[tuple[list[str], str]] = []
+    made: set[str] = set()
     for item in simple_commands(_parsed(command)):
-        if item == "(":
-            scopes.append(folder)
+        if isinstance(item, str):
+            shell.operator(item)
+            shell.last = item
             continue
-        if item == ")":
-            folder = scopes.pop() if scopes else folder
-            continue
+        shell.last = ""
         words, detached = item
-        while words and (words[0] in KEYWORDS or ASSIGNMENT.match(words[0])):
-            if assigned is not None and words[0] not in KEYWORDS:
-                assigned.append((words[0].split("=", 1)[1], folder))
+        negated = assigns = False
+        while words:
+            word = words[0]
+            if word == "function" and len(words) > 1:
+                shell.defines, words = True, words[1:]
+            elif word in ("{", "if", "while", "until"):
+                shell.push("function" if word == "{" and shell.defines else word, detached)
+            elif word in ("then", "elif", "else", "do"):
+                shell.branch(word)
+            elif word in CLOSERS:
+                shell.close(word, detached)
+            elif ASSIGNMENT.match(word):
+                assigns = True
+                if assigned is not None:
+                    assigned += [(word.split("=", 1)[1], where) for where in shell.enter()]
+            elif word == "!":
+                negated = not negated
+            elif word != "time":
+                break
             words = words[1:]
         if not words:
+            if assigns:
+                shell.leave(shell.enter(), shell.enter())
             continue
+        closing = 0
+        while (len(words) > 1 and words[-1] == "}" and len(shell.frames) > closing
+               and shell.frames[-1 - closing].kind in CLOSERS["}"]):
+            words, closing = words[:-1], closing + 1
+        bare = next((k for k, word in enumerate(words) if word not in ("builtin", "command", "-p", "--")), 0)
+        if words[bare] in ("cd", "pushd", "popd"):
+            words = words[bare:]
         name, args = posixpath.basename(words[0]), words[1:]
-        if name in ("cd", "pushd", "popd"):
-            if detached:
-                continue
-            target = next((arg for arg in args if not arg.startswith("-")), "~" if name == "cd" else None)
-            if name == "popd" or "-" in args or target is None or re.match(r"\+\d", target):
-                folder = UNKNOWN_DIR
+        if name in ("for", "select", "case"):
+            shell.push(name, detached)
+        shell.defines = False
+        entry = shell.enter()
+        ok, bad = entry, entry
+        if name not in ("cd", "pushd", "popd"):
+            found += [(words, where) for where in entry]
+            if name == "mkdir":
+                made |= {norm(path) for arg in args if not arg.startswith("-") for where in entry for path in moved(where, arg, home)[0]}
+            if name == "exit" and not detached and shell.join in ("&&", "||") and all(frame.kind == "(" for frame in shell.frames):
+                ok, bad = [], []
+        elif not detached:
+            targets = [arg for arg in args if not arg.startswith("-")] or (["~"] if name == "cd" else [])
+            if name == "popd" or "-" in args or not targets or re.match(r"\+\d", targets[0]):
+                ok = [UNKNOWN_DIR]
             else:
-                folder = move(folder, target, home)
-        else:
-            found.append((words, folder))
+                moves = [(where, *moved(where, targets[0], home)) for where in entry]
+                ok = union(*[reached for _, reached, _ in moves])
+                bad = [where for where, reached, fails in moves
+                       if len(targets) > 1 or fails and not (len(reached) == 1 and reached[0] != UNKNOWN_DIR and norm(reached[0]) in made)]
+        shell.leave(*((bad, ok) if negated else (ok, bad)))
+        for _ in range(closing):
+            shell.close("}", detached)
     return found
 
 

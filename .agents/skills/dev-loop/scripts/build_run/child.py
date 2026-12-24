@@ -6,6 +6,7 @@ Public API: `STRIP`, `STRIP_PREFIXES`, `TURN_RULE`, `caller_harness`, `child_env
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import sys
@@ -50,8 +51,10 @@ def session_env(env: Mapping[str, str], temp: Path) -> dict[str, str]:
     return {**devloop.unpin_filter_drivers(env), "TMPDIR": str(temp)}
 
 
-def temp_folder(env: Mapping[str, str], run: str) -> Path:
-    return Path(env.get("TMPDIR") or tempfile.gettempdir()) / f"devloop-build-{run}"
+def temp_folder(env: Mapping[str, str], common: Path, run: str) -> Path:
+    """`<TMPDIR>/devloop-build-<key>-<run>`, `key` the first 8 hex digits of the SHA-256 of the resolved git common dir."""
+    key = hashlib.sha256(str(common.resolve()).encode()).hexdigest()[:8]
+    return Path(env.get("TMPDIR") or tempfile.gettempdir()) / f"devloop-build-{key}-{run}"
 
 
 def account(harness: str, env: Mapping[str, str]) -> str:

@@ -16,6 +16,7 @@ import devloop
 from devloop import emit, find_plan, frontmatter, git, specs
 from notes_path import NotesPathError, main_ref, resolve
 from seal.skills import listed_names, skill_roots
+from security_skill import audit_exempt_ok
 from status import branch_pattern, feature_slug, names_branch, rebasing
 import source_dirs
 
@@ -92,7 +93,7 @@ ABSENT = object()
 
 
 TRUSTED_DEFAULTS = {"merge": "auto", "merge_human_paths": [], "file_size_exempt": [], "commands": None,
-                    "walled_skills": [], "source_dirs": ABSENT, "test_time": ABSENT, "inert_paths": []}
+                    "walled_skills": [], "source_dirs": ABSENT, "test_time": ABSENT, "inert_paths": [], "audit_exempt": []}
 
 
 def trusted_values(config: dict) -> dict:
@@ -109,7 +110,7 @@ def config_shape_ok(config: dict) -> bool:
 
 
 class GitFailed(Exception):
-    """A merge-check git call failed: the command exits 1 with `error`, no `merge` value (fail closed)."""
+    """A git call failed (fail closed): `merge-check` exits 1 with `error`, `release-check` counts a code change."""
 
 
 def git_out(repo: Path, *args: str) -> str:
@@ -124,11 +125,11 @@ def git_out(repo: Path, *args: str) -> str:
 def changed_paths(repo: Path, *revs: str) -> list[str]:
     """`git diff --name-only --no-renames`, sorted: a rename counts as both paths. `--ignore-submodules=none`: a
     `.gitmodules` or user `ignore = all` cannot hide a submodule pointer move."""
-    out = git_out(repo, "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", *revs)
+    out = git_out(repo, "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "--no-relative", "-z", *revs)
     return sorted(p for p in out.split("\0") if p)
 
 
-DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "-a")
+DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "--no-relative", "-a")
 
 
 def diff_patch_id(repo: Path, *revs: str) -> str | None:
@@ -238,6 +239,12 @@ def merge_check(args: argparse.Namespace) -> int:
         head_config = read_config(repo, head)
         if head_config is None or trusted_values(head_config) != trusted_values(config):
             reasons.append({"reason": "config-changed"})
+        if (head_config or {}).get("audit_exempt", []) != config.get("audit_exempt", []):
+            reasons.append({"reason": "audit-exempt", "key": "audit_exempt"})
+        exempt = config.get("audit_exempt", [])
+        if audit_exempt_ok(exempt):
+            reasons.extend({"reason": "audit-exempt", "path": p} for p in landing_paths
+                           if any(fnmatch.fnmatchcase(p, glob) for glob in exempt))
         roots = [apfs_fold(root) for name in listed_names(config) for root in skill_roots(repo, ref, name)]
         reasons.extend({"reason": "walled-skill", "path": p} for p in landing_paths
                        if any(apfs_fold(p) == root or apfs_fold(p).startswith(f"{root}/") for root in roots))

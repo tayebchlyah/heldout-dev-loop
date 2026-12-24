@@ -42,3 +42,15 @@ extends = "dev-workspace"
 [permissions.dev-docker.network]
 dangerously_allow_all_unix_sockets = true
 
+[permissions.dev-workspace.filesystem]
+"~/.aws" = "deny"
+"~/.azure" = "deny"
+"~/.config/gcloud" = "deny"
+"~/.kube" = "deny"
+"~/.gnupg" = "deny"
+"~/.netrc" = "deny"
+"~/.docker/config.json" = "deny"
+"~/.npmrc" = "deny"
+
+[permissions.dev-docker.filesystem]
+"~/.docker/config.json" = "read"

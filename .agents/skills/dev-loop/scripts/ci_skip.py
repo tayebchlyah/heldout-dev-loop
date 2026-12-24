@@ -18,7 +18,7 @@ from pathlib import Path
 import release
 import release_rulings
 from devloop import emit
-from merge_check import read_config
+from merge_check import GitFailed, changed_paths, read_config
 
 VERSION = re.compile(release_rulings.VERSION.encode())
 HEADING = re.compile(rb"^## \[v?([^\]]+)\]", re.M)
@@ -59,8 +59,10 @@ class ConfigError(Exception):
 
 def changed(repo: Path, base: str, head: str) -> list[str]:
     """The paths changed from the merge base of `base` and `head` to `head`."""
-    diff = release.run_git(repo, "diff", "--name-only", "-z", "--no-renames", f"{base}...{head}")
-    return [p for p in diff.stdout.split("\0") if p] if diff.returncode == 0 else []
+    try:
+        return changed_paths(repo, f"{base}...{head}")
+    except GitFailed:
+        return []
 
 
 def version_files(repo: Path, head: str) -> list[str]:

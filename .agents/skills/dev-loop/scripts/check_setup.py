@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Mapping
 
 # Write no __pycache__ into the skill folder: in a project it is a vendored kit folder.
@@ -28,7 +28,7 @@ import second_review  # noqa: E402
 import source_dirs  # noqa: E402
 import stacks  # noqa: E402
 from mutation import setup as mutation_setup  # noqa: E402
-from security_skill import security_audit_groups, tree_id  # noqa: E402,F401
+from security_skill import AUDIT_EXEMPT_ERROR, audit_exempt_ok, security_audit_groups, tree_id  # noqa: E402,F401
 from seal.skills import NAMES_ERROR, names_ok, setup_lines  # noqa: E402
 from size import EXEMPT_ERROR, exempt_ok  # noqa: E402
 from verify import check as check_verify, gh_line  # noqa: E402
@@ -283,6 +283,8 @@ def check_project_config(repo: Path) -> list[str]:
         failures.append("merge_human_paths in dev-loop.json must be a list of non-empty strings")
     if "file_size_exempt" in config and not exempt_ok(config["file_size_exempt"]):
         failures.append(EXEMPT_ERROR)
+    if "audit_exempt" in config and not audit_exempt_ok(config["audit_exempt"]):
+        failures.append(AUDIT_EXEMPT_ERROR)
     if "walled_skills" in config and not names_ok(config["walled_skills"]):
         failures.append(NAMES_ERROR)
     if "security_audit" in config and audit_images(config) is None:
@@ -366,6 +368,7 @@ MIN_VERSIONS = {
 }
 BACKPORT = {39: 4, 40: 2, 41: 1, 42: 2, 43: 4, 44: 1}
 KIT_GUARDS = (".dev-loop/hooks/claude/git-guard.sh", ".dev-loop/hooks/claude/deny-acceptance-to-subagents.sh")
+CODEX_HOME_DENIES = ("~/.aws", "~/.azure", "~/.config/gcloud", "~/.kube", "~/.gnupg", "~/.netrc", "~/.docker/config.json", "~/.npmrc")
 CODEX_WALLS = ("git-guard.sh", "acceptance-wall.sh")
 CODEX_KIT_SCRIPT = re.compile(r'/\.dev-loop/hooks/codex/([\w.-]+)"')
 WALLED_AGENTS = ("implementer", "spec-tester")
@@ -478,6 +481,22 @@ def codex_hook_main(repo: Path) -> str:
     return "" if not first or "bare" in first else first[0].removeprefix("worktree ")
 
 
+def check_codex_home_rules(rules: dict) -> list[str]:
+    values = {}
+    home = f"{Path.home()}/"
+    for key, value in rules.items():
+        for name, permission in (value if isinstance(value, dict) else {".": value}).items():
+            full = str(PurePosixPath(key, name))
+            values["~/" + full.removeprefix(home) if full.startswith(home) else full] = permission
+    failures = [f"missing Codex filesystem rule: {path}" for path in CODEX_HOME_DENIES if path not in values]
+    for path in CODEX_HOME_DENIES:
+        below = [key for key, permission in values.items() if key.startswith(f"{path}/") and permission != "deny"]
+        if below and values.get(path) == "deny":
+            failures += [f"unsupported Codex filesystem rule below {path}: {key}" for key in below]
+            failures.append(f'open the whole path instead: "{path}" = "read"')
+    return failures
+
+
 def check_codex_root(root: Path, rules_path: Path) -> list[str]:
     """Config, hooks, agents and rules of the project .codex folder."""
     failures: list[str] = []
@@ -498,6 +517,7 @@ def check_codex_root(root: Path, rules_path: Path) -> list[str]:
     for pattern in ["**/.env", "**/.env.*"]:
         if workspace_rules.get(pattern) != "deny":
             failures.append(f"missing Codex filesystem deny: {pattern}")
+    failures += check_codex_home_rules(profile.get("filesystem", {}))
     network = profile.get("network", {})
     if network.get("enabled") is True and config.get("features", {}).get("network_proxy") is not True:
         failures.append("Codex network on without the managed proxy (features.network_proxy)")
