@@ -90,6 +90,22 @@ class SuiteRunTests(unittest.TestCase):
                 top = scratch_repo(Path(self.tmp.name).resolve() / name, {"commands": {"acceptance": value}})
                 self.assertTrue(run(top, typed))
 
+    def test_a_mapped_script_is_matched_by_its_path(self) -> None:
+        for name, value in (("plain", "tools/held.sh"), ("dot", "./tools/held.sh"), ("shell", "bash tools/held.sh"),
+                            ("cd", "cd tools && ./held.sh"), ("python", "python3 tools/held.sh")):
+            top = Path(self.tmp.name).resolve() / f"mapped-{name}"
+            put(top / "tools/held.sh", "#!/bin/sh\n")
+            put(top / "tools/other.sh", "#!/bin/sh\n")
+            scratch_repo(top, {"commands": {"acceptance": value}})
+            for command, expected in (("tools/held.sh", True), ("./tools/held.sh", True), (f"bash {top}/tools/held.sh", True),
+                                      ("cd tools && ./held.sh", True), ("cd tools; sh held.sh", True), ("$PWD/tools/held.sh", True),
+                                      ("sh -c 'cd tools && ./held.sh'", True), ("timeout 9 tools/../tools/held.sh", True),
+                                      ('cd "$X" && ./held.sh', True), ("x=$(y) 'a cd tools; ./held.sh", True),
+                                      ("tools/other.sh", False), ("cat tools/held.sh", False), ("git add tools/held.sh", False),
+                                      ("cd tools && ./other.sh", False), ("held.sh", False)):
+                with self.subTest(value=value, command=command):
+                    self.assertEqual(run(top, command), expected)
+
     def test_other_commands_are_no_run(self) -> None:
         for command in ("make test", "make acceptance-report", f"{D} gate --summary", "cat scripts/acceptance.sh",
                         'git commit -m "make acceptance"', "grep acceptance Makefile", "git add scripts/acceptance.sh",

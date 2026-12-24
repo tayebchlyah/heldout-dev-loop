@@ -11,6 +11,7 @@ One file per subject. A new test file adds its line here.
 - `test_hooks.py`, `test_seal.py`: board hook launch, Claude gate hook, kit CLI of each Claude hook; `seal`, `audit`.
 - `test_seal_check.py`, `test_search_wall.py`, `test_search_hooks.py`, `test_skill_wall.py`, `test_skill_hooks.py`: `seal-check`, `kit-changed`, `weakened`; `search-wall`: direct, via walls; `skill-wall`: direct, via the wall.
 - `test_suite_run.py`: `search-wall` held-out suite run match (D6): `seal.suite_run`, the shared command `walk`, the checkout list of `seal.folders`.
+- `test_suite_copy.py`: `search-wall` copy rule: `seal.suite_copy`, a recursive copy, archive or diff of a folder above the suite (#472).
 - `test_suite_collect.py`: `search-wall` collect rule: `seal.suite_collect`, a test runner whose root is in or above the suite.
 - `test_suite_git.py`: `search-wall` git content rule: `seal.suite_git`, a git command that prints the suite.
 - `test_suite_state.py`: `search-wall` git content rule: `seal.suite_state`, the state of the suite behind a plain `git diff` (#472).
