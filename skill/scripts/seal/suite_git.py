@@ -5,13 +5,12 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Iterator
-from pathlib import Path
 
-from seal import ACCEPTANCE_DIR, run_git
 from seal.folders import absolute, expand, git_top, places
 from seal.search import git_call, is_pathspec, parse_options, pathspec_scope, walk, worst
 from seal.suite_collect import text_commands
 from seal.suite_run import CARRIERS, LEVELS, READERS, carrier, command_strings, peeled
+from seal.suite_state import suite_unchanged
 
 DIFFS = ("diff", "difftool", "range-diff")
 WITH_PATCH = ("log", "whatchanged", "reflog", "diff-tree", "diff-index", "diff-files", "stash show", "stash list")
@@ -41,14 +40,6 @@ def patch_shown(name: str, options: set[str]) -> bool:
     if name in WITH_PATCH:
         return patch or ("-v" if name == "stash show" else "-u") in options
     return patch or "-u" in options or not options & NAMES_ONLY
-
-
-def suite_unchanged(folder: str) -> bool:
-    top = git_top(folder)
-    if top is None:
-        return False
-    status = run_git(Path(top), "status", "--porcelain", "--untracked-files=all", "--", ACCEPTANCE_DIR)
-    return status.returncode == 0 and not status.stdout.strip()
 
 
 def git_prints(args: list[str], folder: str, home: str, tops: list[tuple[str, str]], changed: bool) -> bool:
@@ -89,7 +80,8 @@ def prints_at(name: str, options: list[tuple[str, str | None]], names: set[str],
         positive = []
     if blobs and all(BLOB.fullmatch(rev) for rev in revs):
         return name in DIFFS and "ancestor" in named
-    if name == "diff" and set(revs) <= CURRENT and "--no-index" not in names and not changed and suite_unchanged(folder):
+    copies = "--find-copies-harder" in names or [option for option, _ in options].count("-C") > 1
+    if name == "diff" and set(revs) <= CURRENT and "--no-index" not in names and not copies and not changed and suite_unchanged(top):
         return False
     return any(worst([root], folder, home, suite) != "none" and not excluded(root, suite)
                for root in positive or [top] for _, suite in tops)
@@ -122,8 +114,9 @@ def prints_suite(command: str, folder: str, home: str, tops: list[tuple[str, str
     """True when a git command in `command`, or in a command string of it, prints the content of the held-out suite."""
     changed = False
     for args, where in git_calls(command, folder, home):
-        if git_prints(args, where, home, tops, changed):
-            return True
         words = git_call(args, where, home)[1]
+        other_tree = any(arg.startswith(("--git-dir", "--work-tree")) for arg in args[:len(args) - len(words)])
+        if git_prints(args, where, home, tops, changed or other_tree):
+            return True
         changed = changed or bool(CHANGING & set(words[:1])) and words[:2] not in (["stash", "list"], ["stash", "show"])
     return False

@@ -107,6 +107,7 @@ class SuiteGitTests(unittest.TestCase):
         self.check(("git reset --soft main && git diff --cached", "git checkout main~1 -- . ; git diff", "git -C src stash pop && git diff",
                     "bash -c 'git reset --soft main'; git diff --cached", "git reset --soft main && bash -c 'git diff --cached'",
                     "git reset --soft main && git diff --cached && echo \"it's"), True)
+        self.check(("git diff --find-copies-harder", "git diff -C -C", "git --git-dir .git diff", "git --work-tree=. diff HEAD"), True)
         self.check(("git diff --cached && git reset -q", "git stash list && git diff", "git reset -q && git diff src",
                     "git log -1 && git diff"), False)
         self.check(('git diff > "$T/p.diff"; echo "it\'s\necho "', "git diff main -- src >x; wc x; echo 'a"), False)
