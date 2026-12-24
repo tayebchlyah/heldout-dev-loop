@@ -1,4 +1,4 @@
-"""`devloop.py search-wall`: the one decider of the held-out suite run, read, git content, collect and search rules for a hook call (#421)."""
+"""`devloop.py search-wall`: the one decider of the held-out suite run, read, git content, collect, copy and search rules for a hook call (#421)."""
 
 from __future__ import annotations
 
@@ -36,8 +36,8 @@ COLLECT_BLOCK = ("Blocked: this test run collects the held-out suite tests/accep
                  "named right after the runner (pytest tests/unit, python3 -m unittest discover -s tests/unit, "
                  "vitest run tests/unit, go test ./internal/...).")
 COPY_BLOCK = ("Blocked: this command reads a folder above the held-out suite tests/acceptance with all its files. Name the folders "
-              "you need (cp -r src, diff -r src <folder>), or leave the suite out (rsync --exclude=acceptance, "
-              "tar --exclude=acceptance, diff -r -x acceptance).")
+              "you need (cp -r src, diff -r src <folder>), or leave the suite out with this form only: --exclude=acceptance "
+              "(rsync, diff -r, tar before the first folder).")
 NOT_OBJECT = "Blocked: guard error: hook input is not a JSON object"
 TESTERS = ("spec-tester", "spec_tester")
 ALLOW = {"deny": False, "reason": None}
@@ -74,7 +74,7 @@ def command_paths(command: str, folder: str, home: str, level: int = 0) -> Itera
     for words, where in commands:
         if where != UNKNOWN_DIR:
             yield where
-        for word in words:
+        for word in [*words, *(word[len(found.group()):] for word in words if (found := re.match(r"-[A-Za-z]+(?=[/~$.])", word)))]:
             word = expand(word.split("=", 1)[1] if "=" in word else word, where, home)
             for path in braces(absolute(word, where, home)) or []:
                 if path.startswith("/") and not re.search(r"[$`]", path):

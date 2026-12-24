@@ -4,89 +4,47 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Callable, Iterator
-from fnmatch import fnmatchcase
-from typing import NamedTuple
+from collections.abc import Iterator
 
-from seal.folders import absolute, braces, expand, norm, places
+from seal.folders import absolute, braces, expand, places
 from seal.search import parse_options, walk, worst
-from seal.suite_collect import text_commands
-from seal.suite_run import LEVELS, carrier, command_strings, peeled
+from seal.suite_collect import LAUNCHERS, text_commands
+from seal.suite_run import LEVELS, READERS, carrier, command_strings, peeled
 
+EXCLUDED = "acceptance"
+NO_FLAGS: frozenset[str] = frozenset()
 RECURSIVE = {"-r", "-R", "-a", "--recursive", "--archive"}
 TARGET = {"-t", "--target-directory"}
+RSYNC_LONG = ("--exclude", "--include", "--filter", "--exclude-from", "--include-from", "--rsh")
+RSYNC_RULES = {"-f", "-F", "-C", "--cvs-exclude", "--include", "--filter", "--exclude-from", "--include-from"}
 TAR_VALUED = "fbCTXI"
 TAR_LONG = ("--file", "--directory", "--cd", "--exclude")
-FILE = "\x01"
+TAR_READS = {"-c", "-r", "-u", "--create", "--append", "--update"}
 
 
-class Copy(NamedTuple):
-    folder: str
-    root: str
-    excluded: Callable[[str], bool]
+def diff_roots(args: list[str]) -> list[str]:
+    options, operands, _ = parse_options(args, "xXIFULWCSD", ("--exclude", "--exclude-from", "--label", "--starting-file"), NO_FLAGS)
+    recursive = {"-r", "--recursive"} & {name for name, _ in options}
+    return operands if recursive and not {("-x", EXCLUDED), ("--exclude", EXCLUDED)} & set(options) else []
 
 
-def chain(printed: str, depth: int) -> list[str]:
-    parts = printed.split("/")
-    return ["/".join(parts[:k]) for k in range(len(parts) - depth + 1, len(parts) + 1)]
+def without_target(operands: list[str]) -> list[str]:
+    return [alt for operand in operands for alt in braces(operand) or [operand, operand]][:-1]
 
 
-def tails(path: str) -> list[str]:
-    parts = path.split("/")
-    return ["/".join(parts[k:]) for k in range(len(parts))]
-
-
-def whole(pattern: str) -> str:
-    return re.sub(r"(/\*+|/)$", "", pattern)
-
-
-def no_exclusion(rel: str) -> bool:
-    return False
-
-
-def options_of(args: list[str], short: str, long: tuple[str, ...]) -> tuple[list[tuple[str, str]], list[str]]:
-    options, operands, _ = parse_options(args, short, long, frozenset())
-    return [(name, value or "") for name, value in options], operands
-
-
-def diff_copies(args: list[str], folder: str) -> Iterator[Copy]:
-    options, operands = options_of(args, "xXIFULWCSD", ("--exclude", "--exclude-from", "--label", "--starting-file"))
-    if {"-r", "--recursive"} & {name for name, _ in options}:
-        skipped = [value for name, value in options if name in ("-x", "--exclude")]
-        for root in operands:
-            yield Copy(folder, root, lambda rel: any(fnmatchcase(part, value) for value in skipped for part in rel.split("/")))
-
-
-def copy_sources(args: list[str], folder: str, always: bool) -> Iterator[Copy]:
-    options, operands = options_of(args, "t", ("--target-directory",))
+def copy_roots(args: list[str], always: bool) -> list[str]:
+    options, operands, _ = parse_options(args, "t", ("--target-directory",), NO_FLAGS)
     names = {name for name, _ in options}
-    if always or names & RECURSIVE:
-        for root in operands if names & TARGET else operands[:-1]:
-            yield Copy(folder, root, no_exclusion)
+    if not (always or names & RECURSIVE):
+        return []
+    return operands if names & TARGET else without_target(operands)
 
 
-def rsync_excludes(value: str, rel: str, root: str) -> bool:
-    name = "" if root.endswith("/") or root in (".", "..") else posixpath.basename(root) + "/"
-    paths = chain(name + rel, len(rel.split("/")))
-    value = whole(value)
-    if value.startswith("/"):
-        return any(fnmatchcase(path, value[1:]) for path in paths)
-    return any(fnmatchcase(tail, value) for path in paths for tail in tails(path))
-
-
-def rsync_copies(args: list[str], folder: str) -> Iterator[Copy]:
-    options, operands = options_of(args, "efBTM", ("--exclude", "--include", "--filter", "--rsh"))
-    if not {name for name, _ in options} & RECURSIVE:
-        return
-    skipped: list[str] = []
-    for name, value in options:
-        rule = re.fullmatch(r"(?:-|exclude)[ _](.+)", value) if name in ("-f", "--filter") else None
-        if name == "--exclude" or rule:
-            skipped.append(rule.group(1) if rule else value)
-        elif name in ("--include", "--include-from", "-f", "--filter", "-F"):
-            break
-    for root in operands[:-1] or operands:
-        yield Copy(folder, root, lambda rel, root=root: any(rsync_excludes(value, rel, root) for value in skipped))
+def rsync_roots(args: list[str]) -> list[str]:
+    options, operands, _ = parse_options(args, "efBTM", RSYNC_LONG, NO_FLAGS)
+    names = {name for name, _ in options}
+    excluded = ("--exclude", EXCLUDED) in options and not names & RSYNC_RULES
+    return without_target(operands) if names & (RECURSIVE - {"-R"}) and not excluded else []
 
 
 def tar_words(args: list[str]) -> Iterator[tuple[str, str]]:
@@ -117,58 +75,48 @@ def tar_words(args: list[str]) -> Iterator[tuple[str, str]]:
             yield "", arg
 
 
-def tar_copies(args: list[str], folder: str, home: str) -> Iterator[Copy]:
+def joined(base: str, path: str) -> str:
+    return path if not base or path.startswith(("/", "~", "$PWD", "$HOME", "${PWD}", "${HOME}")) else f"{base}/{path}"
+
+
+def tar_roots(args: list[str]) -> list[str]:
     words = list(tar_words(args))
-    if not {"-c", "-r", "-u", "--create", "--append", "--update"} & {name for name, _ in words}:
-        return
-    skipped = [whole(value) for name, value in words if name == "--exclude"]
+    if not TAR_READS & {name for name, _ in words}:
+        return []
+    base, roots = "", []
     for name, value in words:
         if name in ("-C", "--directory", "--cd"):
-            folder = absolute(expand(value, folder, home), folder, home)
+            base = joined(base, value)
+        elif (name, value) == ("--exclude", EXCLUDED) and not roots:
+            return []
         elif not name:
-            yield Copy(folder, value, lambda rel, root=value: any(
-                fnmatchcase(tail, pattern) for pattern in skipped
-                for path in chain(f"{root.rstrip('/')}/{rel}", len(rel.split("/"))) for tail in tails(path)))
+            roots.append(joined(base, value))
+    return roots
 
 
-def zip_copies(args: list[str], folder: str) -> Iterator[Copy]:
-    cut = next((k for k, arg in enumerate(args) if arg in ("-x", "--exclude")), len(args))
-    options, operands = options_of(args[:cut], "bt", ("--temp-path",))
-    if {name for name, _ in options} & {"-r", "-R", "--recurse-paths", "--recurse-patterns"}:
-        skipped = args[cut + 1:]
-        for root in operands[1:]:
-            yield Copy(folder, root, lambda rel, root=root: any(
-                fnmatchcase(posixpath.normpath(f"{root}/{rel}/{FILE}").lstrip("/"), value) for value in skipped))
+def zip_roots(args: list[str]) -> list[str]:
+    options, operands, _ = parse_options(args, "bt", ("--temp-path",), NO_FLAGS)
+    names = {name for name, _ in options}
+    if names & {"-R", "--recurse-patterns"}:
+        return [".", *operands]
+    return operands if names & {"-r", "--recurse-paths"} else []
 
 
-def copies(words: list[str], folder: str, home: str) -> Iterator[Copy]:
-    for k, word in enumerate(words):
-        name, args = posixpath.basename(word), words[k + 1:]
-        if name == "diff":
-            yield from diff_copies(args, folder)
-        elif name in ("cp", "scp", "mv", "ditto"):
-            yield from copy_sources(args, folder, name in ("mv", "ditto"))
-        elif name == "rsync":
-            yield from rsync_copies(args, folder)
-        elif name in ("tar", "bsdtar", "gtar"):
-            yield from tar_copies(args, folder, home)
-        elif name == "zip":
-            yield from zip_copies(args, folder)
+COPIERS = {"diff": diff_roots, "cp": lambda args: copy_roots(args, False), "scp": lambda args: copy_roots(args, False),
+           "mv": lambda args: copy_roots(args, True), "ditto": lambda args: copy_roots(args, True), "rsync": rsync_roots,
+           "tar": tar_roots, "bsdtar": tar_roots, "gtar": tar_roots, "zip": zip_roots}
 
 
-def reaches(copy: Copy, home: str, tops: list[tuple[str, str]]) -> bool:
-    for where in places(copy.folder, tops):
-        root = expand(copy.root, where, home)
-        if re.search(r"[$`]", absolute(root, where, home)):
-            continue
-        for _, suite in tops:
-            kind = worst([root], where, home, suite)
-            if kind == "none":
-                continue
-            for alt in braces(root) or [root]:
-                base = norm(absolute(alt, where, home)).rstrip("/")
-                if not suite.startswith(base + "/") or not copy.excluded(suite[len(base) + 1:]):
-                    return True
+def copied(words: list[str], folder: str, home: str, tops: list[tuple[str, str]]) -> bool:
+    k = next((k for k, word in enumerate(words) if posixpath.basename(word) in COPIERS), None)
+    if k is None:
+        return False
+    roots = COPIERS[posixpath.basename(words[k])](words[k + 1:])
+    for where in places(folder, tops):
+        texts = [expand(root, where, home) for root in roots]
+        texts = [text for text in texts if not re.search(r"[$`]", absolute(text, where, home))]
+        if any(worst(texts, where, home, suite) != "none" for _, suite in tops):
+            return True
     return False
 
 
@@ -180,12 +128,13 @@ def copies_suite(command: str, folder: str, home: str, tops: list[tuple[str, str
     except ValueError:
         commands = None
     if commands is None:
-        return any(reaches(copy, home, tops) for words in text_commands(command) for copy in copies(words, folder, home))
+        return any(copied(words, folder, home, tops) for words in text_commands(command)
+                   if posixpath.basename(words[0]) in (*COPIERS, *LAUNCHERS))
     for words, where in commands:
-        if carrier(words):
+        inner = peeled(words)
+        name = posixpath.basename(inner[0]) if inner else ""
+        if carrier(words) or (name in READERS and name != "diff"):
             continue
-        if any(reaches(copy, home, tops) for copy in copies(peeled(words), where, home)):
-            return True
-        if any(copies_suite(text, where, home, tops, level + 1) for text in command_strings(words)):
+        if copied(inner, where, home, tops) or any(copies_suite(text, where, home, tops, level + 1) for text in command_strings(words)):
             return True
     return any(copies_suite(value, where, home, tops, level + 1) for value, where in assigned if command_strings([value]))
