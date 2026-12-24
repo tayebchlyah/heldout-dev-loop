@@ -13,6 +13,7 @@ One file per subject. A new test file adds its line here.
 - `test_suite_run.py`: `search-wall` held-out suite run match (D6): `seal.suite_run`, the shared command `walk`, the checkout list of `seal.folders`.
 - `test_suite_collect.py`: `search-wall` collect rule: `seal.suite_collect`, a test runner whose root is in or above the suite.
 - `test_suite_git.py`: `search-wall` git content rule: `seal.suite_git`, a git command that prints the suite.
+- `test_suite_state.py`: `search-wall` git content rule: `seal.suite_state`, the state of the suite behind a plain `git diff` (#472).
 - `test_suite_read.py`: `search-wall` read rule (D3): `seal.suite_read`, path fields and read command operands.
 - `test_suite_wall.py`: `search-wall` decider (D1, D2, D7 to D9): `seal.suite_wall`, walled worktree, review table marker, main session and subagent rules; fixture `worktree_repo` for the hook tests.
 - `test_suite_hooks.py`: suite walls through the Claude hook `deny-acceptance-to-subagents.sh`: main session read, run, search; subagent run; main checkout CLI; fail closed.

@@ -71,9 +71,14 @@ def moved(folder: str, target: str, home: str) -> tuple[list[str], bool]:
     return found, len(found) != 1 or not os.path.isdir(found[0])
 
 
+def is_git_top(path: str) -> bool:
+    git = os.path.join(path, ".git")
+    return os.path.isfile(git) or all(os.path.exists(os.path.join(git, name)) for name in ("HEAD", "objects", "refs"))
+
+
 def git_top(path: str) -> str | None:
     path = os.path.realpath(path)
-    while not os.path.lexists(os.path.join(path, ".git")):
+    while not is_git_top(path):
         if path == "/":
             return None
         path = posixpath.dirname(path)
@@ -83,7 +88,7 @@ def git_top(path: str) -> str | None:
 def holds_nested(path: str, suite: str) -> bool:
     """True when `path` is a git top and `suite` belongs to another checkout below it."""
     real = os.path.realpath(path)
-    return os.path.lexists(os.path.join(real, ".git")) and norm(f"{real}/{ACCEPTANCE_DIR}") != suite
+    return is_git_top(real) and norm(f"{real}/{ACCEPTANCE_DIR}") != suite
 
 
 def common_dir(top: str) -> str:
