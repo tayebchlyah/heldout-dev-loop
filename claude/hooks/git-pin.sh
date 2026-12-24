@@ -32,18 +32,27 @@ __GP_EOF__
 }
 project_dir() {
   [ -n "$CLAUDE_PROJECT_DIR" ] || { printf '%s' "$1"; return; }
-  __pd=$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-  __pd_top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)
-  case "$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" in
-    "$__pd"|"$__pd"/worktrees/*) ;;
+  __pd_lf='
+'
+  __pd=$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir --show-toplevel 2>/dev/null)
+  __pd_cwd=$(git -C "$1" rev-parse --absolute-git-dir --show-toplevel 2>/dev/null)
+  __pd_top=${__pd_cwd#*"$__pd_lf"}
+  case "${__pd_cwd%%"$__pd_lf"*}" in
+    "${__pd%%"$__pd_lf"*}"|"${__pd%%"$__pd_lf"*}"/worktrees/*) ;;
     *) __pd_top= ;;
   esac
-  { git -C "$CLAUDE_PROJECT_DIR" rev-parse --show-toplevel
-    git -C "$CLAUDE_PROJECT_DIR" worktree list --porcelain | sed -n 's/^worktree //p'; } 2>/dev/null | {
-    while IFS= read -r __pd_tree; do
-      [ -n "$__pd_top" ] && [ "$__pd_tree" -ef "$__pd_top" ] && { printf '%s' "$1"; exit; }
-    done
+  if [ -z "$__pd_top" ]; then
     printf '%s' "$CLAUDE_PROJECT_DIR"
-  }
+  elif [ "${__pd#*"$__pd_lf"}" -ef "$__pd_top" ]; then
+    printf '%s' "$1"
+  else
+    git -C "$CLAUDE_PROJECT_DIR" worktree list --porcelain 2>/dev/null | {
+      while IFS= read -r __pd_tree; do
+        case "$__pd_tree" in "worktree /"*) ;; *) continue ;; esac
+        [ "${__pd_tree#worktree }" -ef "$__pd_top" ] && { printf '%s' "$1"; exit; }
+      done
+      printf '%s' "$CLAUDE_PROJECT_DIR"
+    }
+  fi
 }
 git_pin_repo .

@@ -313,6 +313,8 @@ class KitCliTests(unittest.TestCase):
         gate = """echo '["archive", "gate", ""]' >> "$KIT_LOG\""""
         write(folder / "dev-loop.json", json.dumps({"commands": {"gate": gate}}))
         main = str(self.main)
+        self.git(self.main, "worktree", "add", "-q", "--detach", str(self.tmp / "loose"))
+        (folder / "detached").symlink_to(".")
         for link in ("../../.git", "../../.git/worktrees/tree"):
             write(folder / ".git", f"gitdir: {link}\n")
             for script, args, expected in [("gate.sh", (), []), ("pause.sh", (), [["main", "pause", main]]),
