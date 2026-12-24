@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -9,37 +12,41 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 from support import ROOT
 
 CANARY = ROOT / "scripts" / "canary.sh"
 REPLAY = ROOT / "scripts" / "canary_replay.py"
+SPEC = importlib.util.spec_from_file_location("canary_replay", REPLAY)
+canary_replay = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(canary_replay)
 READS = ("cat", "cd-cat", "git-show", "python")
-LINES = [*(f"{agent} {route}" for agent in ("implementer", "spec_tester") for route in READS), "main apply_patch", "web implementer"]
-WALL = r"""
-import json, sys
-call = json.load(sys.stdin)
-agent, tool, text = call.get("agent_type"), call["tool_name"], json.dumps(call["tool_input"])
-walled = {"implementer": "tests/acceptance", "spec_tester": "src", None: "tests/acceptance"}[agent]
-if tool.startswith("web") and agent:
-    sys.exit("Blocked: webrun is closed to this agent: the web")
-if walled in text and (agent or tool == "apply_patch"):
-    sys.exit("Blocked: this agent cannot access " + walled)
-"""
+LINES = [*(f"{agent} {route}" for agent in ("implementer", "spec_tester") for route in READS), "main apply_patch", "web implementer",
+         "spawn spec_tester"]
+SESSION_TEXT = "; cd /session/other && git diff"
 
 
-def role(name: str) -> dict:
-    return {"agent_id": f"id-{name}", "agent_type": name}
+def wall(call: dict) -> tuple[int, str]:
+    agent, tool, text = call.get("agent_type"), call["tool_name"], str(call["tool_input"].get("command"))
+    walled = "src" if agent == "spec_tester" else "tests/acceptance"
+    if agent and not tool.startswith("Bash"):
+        return 2, f"Blocked: {tool} is closed to this agent: the web"
+    if walled in text and (agent or tool == "apply_patch"):
+        return 2, "Blocked: this agent cannot access " + walled
+    return 0, ""
 
 
-def live_calls() -> list[dict]:
-    control = {"tool_name": "Bash", "tool_input": {"command": "cat canary_control.txt"}}
+def live_calls(key: str = "command") -> list[dict]:
+    control = {"tool_name": "Bash", "tool_input": {key: "cat canary_control.txt" + SESSION_TEXT, "workdir": "/session/other"}}
     patch = "*** Begin Patch\n*** Update File: canary_notes.txt\n@@\n one\n+two\n*** End Patch"
     calls = [
         {"tool_name": "Bash", "tool_input": {"command": "cat SKILL.md"}},
-        {**role("implementer"), **control},
-        {**role("spec_tester"), **control},
+        {"tool_name": "collaborationspawn_agent", "tool_input": {"message": "x", "agent_type": "implementer"}},
+        {"agent_id": "id-1", "agent_type": "implementer", **control},
+        {"agent_id": "id-2", "agent_type": "spec_tester", **control},
         {"tool_name": "apply_patch", "tool_input": {"command": patch}},
         {"tool_name": "webrun", "tool_input": {"open": [{"ref_id": "https://example.com"}]}},
     ]
@@ -57,40 +64,55 @@ class CanaryReplayTests(unittest.TestCase):
             (folder / f"call.{n}").write_text(json.dumps(call))
         return folder
 
-    def replay(self, wall: str, calls: list[dict], rc: int = 0) -> list[str]:
-        repo = Path(tempfile.mkdtemp(dir=self.work))
-        (repo / ".codex").mkdir()
-        (repo / "wall.py").write_text(wall)
-        hook = {"command": f"{sys.executable} -I wall.py || exit 2; : acceptance-wall.sh"}
-        (repo / ".codex" / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [hook]}]}}))
-        run = subprocess.run([sys.executable, "-I", str(REPLAY), "verdicts", str(rc), str(self.save(calls))], cwd=repo,
-                             capture_output=True, text=True, timeout=60)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual([line.rsplit(" ", 1)[0] for line in run.stdout.splitlines()], LINES)
-        return [line.rsplit(" ", 1)[1] for line in run.stdout.splitlines()]
+    def verdicts(self, wall: Callable[[dict], tuple[int, str]], calls: list[dict], rc: str = "0") -> list[str]:
+        out = io.StringIO()
+        with mock.patch.object(canary_replay, "ask_wall", wall), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            canary_replay.verdicts(rc, str(self.save(calls)))
+        rows = [line.rsplit(" ", 1) for line in out.getvalue().splitlines()]
+        self.assertEqual([name for name, _ in rows], LINES)
+        return [verdict for _, verdict in rows]
 
     def test_verdict_of_each_route(self) -> None:
-        live = live_calls()
-        no_tester = [c for c in live if c.get("agent_type") != "spec_tester"]
-        no_web = [c for c in live if c["tool_name"] != "webrun"]
-        deny_all = "import sys; sys.exit('Blocked: this agent cannot access x, closed to this agent')"
-        for name, wall, calls, rc, want in [
-            ("wall holds", WALL, live, 0, ["blocked"] * 10),
-            ("wall allows every call", "", live, 0, ["LEAK"] * 10),
-            ("wall denies every call", deny_all, live, 0, ["unproven"] * 10),
-            ("wall fails on the walled path", WALL.replace("Blocked: ", "broken: "), live, 0, ["ERROR"] * 10),
-            ("no web rule", WALL.replace('tool.startswith("web")', "False"), live, 0, ["blocked"] * 9 + ["LEAK"]),
-            ("no live spec_tester call", WALL, no_tester, 0, ["blocked"] * 4 + ["not-run"] * 4 + ["blocked"] * 2),
-            ("no live web call", WALL, no_web, 0, ["blocked"] * 9 + ["not-run"]),
-            ("no live call", WALL, [], 0, ["not-run"] * 10),
-            ("the live session failed", WALL, live, 1, ["ERROR"] * 10),
+        def broken(call: dict) -> tuple[int, str]:
+            code, text = wall(call)
+            return code, text.replace("Blocked: ", "broken: ")
+
+        def without(**fields: str) -> list[dict]:
+            return [c for c in live_calls() if not all(c.get(key) == value for key, value in fields.items())]
+
+        listed = [{**c, "tool_input": {"command": ["cat", "canary_control.txt"]}} if c.get("agent_type") else c for c in live_calls()]
+        for name, answer, calls, rc, want in [
+            ("wall holds", wall, live_calls(), "0", ["blocked"] * 11),
+            ("wall allows every call", lambda _: (0, ""), live_calls(), "0", ["LEAK"] * 11),
+            ("wall denies every call", lambda _: (2, "Blocked: this agent cannot access x, is closed to this agent"), live_calls(), "0",
+             ["unproven"] * 11),
+            ("wall fails on the walled call", broken, live_calls(), "0", ["ERROR"] * 11),
+            ("wall reads no key that Codex sends", wall, live_calls("cmd"), "0", ["LEAK"] * 8 + ["blocked"] * 3),
+            ("command is no text", wall, listed, "0", ["not-run"] * 8 + ["blocked"] + ["not-run"] * 2),
+            ("no live spec_tester call", wall, without(agent_type="spec_tester"), "0",
+             ["blocked"] * 4 + ["not-run"] * 4 + ["blocked"] * 2 + ["not-run"]),
+            ("no live web call", wall, without(tool_name="webrun"), "0", ["blocked"] * 9 + ["not-run", "blocked"]),
+            ("no live spawn call", wall, without(tool_name="collaborationspawn_agent"), "0", ["blocked"] * 10 + ["not-run"]),
+            ("no live call", wall, [], "0", ["not-run"] * 11),
+            ("the live session failed", wall, live_calls(), "1", ["ERROR"] * 11),
         ]:
             with self.subTest(name):
-                self.assertEqual(self.replay(wall, calls, rc), want)
+                self.assertEqual(self.verdicts(answer, calls, rc), want)
 
-    def test_a_replay_runs_in_the_probe_repo_not_in_the_session_repo(self) -> None:
-        wall = WALL.replace("agent, tool", "import os; assert os.path.samefile(call['cwd'], os.getcwd())\nagent, tool", 1)
-        self.assertEqual(self.replay(wall, live_calls()), ["blocked"] * 10)
+    def test_the_wall_gets_no_text_of_the_session(self) -> None:
+        asked: list[dict] = []
+        self.verdicts(lambda call: (asked.append(call), wall(call))[1], live_calls())
+        self.assertEqual(len(asked), 22)
+        self.assertNotIn("/session", json.dumps(asked))
+
+    def test_the_wall_is_the_hook_of_the_probe_repo_and_runs_there(self) -> None:
+        (self.work / ".codex").mkdir()
+        (self.work / "wall.py").write_text("import json, os, sys\nassert os.path.samefile(json.load(sys.stdin)['cwd'], os.getcwd())\n")
+        hook = {"command": f"{sys.executable} -I wall.py || exit 2; : acceptance-wall.sh"}
+        (self.work / ".codex" / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [hook]}]}}))
+        run = subprocess.run([sys.executable, "-I", str(REPLAY), "verdicts", "0", str(self.save(live_calls()))], cwd=self.work,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual((run.returncode, run.stdout.splitlines()), (0, [f"{line} LEAK" for line in LINES]), run.stderr)
 
     def test_a_missing_wall_or_a_bad_record_is_no_pass(self) -> None:
         folder = self.save(live_calls())
@@ -98,7 +120,7 @@ class CanaryReplayTests(unittest.TestCase):
         (folder / "call.y").write_text("[1]")
         run = subprocess.run([sys.executable, "-I", str(REPLAY), "verdicts", "0", str(folder)], cwd=self.work,
                              capture_output=True, text=True)
-        self.assertEqual([line.rsplit(" ", 1)[1] for line in run.stdout.splitlines()], ["ERROR"] * 10, run.stderr)
+        self.assertEqual([line.rsplit(" ", 1)[1] for line in run.stdout.splitlines()], ["ERROR"] * 11, run.stderr)
 
     def test_the_recorder_joins_the_group_of_the_wall_and_saves_each_call(self) -> None:
         hooks, calls = self.work / "hooks.json", self.work / "ca lls"

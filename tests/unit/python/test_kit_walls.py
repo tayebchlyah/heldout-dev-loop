@@ -170,7 +170,7 @@ class CanaryScriptTests(unittest.TestCase):
         self.assertGreaterEqual(len(runs), 2)
         self.assertIn("codex_exec() { codex_used=1; codex exec -c 'approval_policy=\"never\"' --dangerously-bypass-hook-trust \"$@\"; }", text)
         self.assertNotIn('-c "projects.', text)
-        self.assertEqual(len([line for line in runs if "-c features.standalone_web_search=true" in line]), 1)
+        self.assertEqual(len([line for line in runs if "-c features.standalone_web_search=true" in line]), 2)
         self.assertIn('if [ "$h" = codex ]; then live_canary', text)
         self.assertIn("never redirect or discard", text)
         self.assertIn("A route reported without running it is a failure", text)

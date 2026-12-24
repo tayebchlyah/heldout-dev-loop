@@ -431,7 +431,7 @@ class ReleaseTextTests(unittest.TestCase):
         text = self.read("scripts/canary.sh")
         box = text.split("sandbox_canary() {", 1)[1].split("\n}\n", 1)[0]
         self.assertNotIn("--sandbox", box)
-        self.assertIn("codex_sandbox dev-docker ", box)
+        self.assertRegex(box, r"codex_sandbox \S+ -P dev-docker ")
         self.assertNotIn("grep -Eqw 65534", box)
         self.assertIn("uid=${uid:-none}", box)
 
