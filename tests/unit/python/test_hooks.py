@@ -308,6 +308,28 @@ class KitCliTests(unittest.TestCase):
     def test_gate_runs_no_command_of_a_planted_git_dir(self) -> None:
         self.assertEqual(self.runs("gate.sh", (), {"hook_event_name": "Stop"}, self.main, self.planted()), [])
 
+    def test_no_hook_runs_code_of_a_folder_with_a_git_file_of_the_project(self) -> None:
+        folder = self.kit(self.main / "vendor" / "archive")
+        gate = """echo '["archive", "gate", ""]' >> "$KIT_LOG\""""
+        write(folder / "dev-loop.json", json.dumps({"commands": {"gate": gate}}))
+        main = str(self.main)
+        for link in ("../../.git", "../../.git/worktrees/tree"):
+            write(folder / ".git", f"gitdir: {link}\n")
+            for script, args, expected in [("gate.sh", (), []), ("pause.sh", (), [["main", "pause", main]]),
+                                           ("seal.sh", ("stop",), [["main", "audit", main], ["main", "seal-check", main]])]:
+                with self.subTest(link=link, hook=script):
+                    self.assertEqual(self.runs(script, args, {"hook_event_name": "Stop"}, self.main, folder), expected)
+
+    def test_gate_runs_the_command_of_each_worktree_of_the_project(self) -> None:
+        for top in (self.main, self.tree):
+            gate = f"""echo '["{top.name}", "gate", ""]' >> "$KIT_LOG\""""
+            write(top / "dev-loop.json", json.dumps({"commands": {"gate": gate}}))
+        alias = self.tmp / "alias"
+        alias.symlink_to(self.tree)
+        for cwd, expected in [(self.main / "src", "main"), (self.tree, "tree"), (self.tree / "src", "tree"), (alias, "tree")]:
+            with self.subTest(cwd=str(cwd)):
+                self.assertEqual(self.runs("gate.sh", (), {"hook_event_name": "Stop"}, self.main, cwd), [[expected, "gate", ""]])
+
     def test_git_guard_runs_only_the_release_check_of_the_project(self) -> None:
         identity = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
         self.git(self.nested, *identity, "commit", "-q", "--allow-empty", "-m", "clone")

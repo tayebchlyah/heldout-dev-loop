@@ -5,9 +5,10 @@
 # The index refresh of git status (GIT_OPTIONAL_LOCKS=0) and of porcelain git diff (diff.autoRefreshIndex) is off: the
 # index write runs the post-index-change hook, and core.hooksPath may point into the worktree (#238). No lazy fetch
 # (GIT_NO_LAZY_FETCH=1): a promisor remote's uploadpack is a program the repo names (#281).
-# project_dir <cwd>: <cwd> when its git dir is the git common dir of CLAUDE_PROJECT_DIR or a linked worktree's (or the
-# variable is empty), else CLAUDE_PROJECT_DIR. The git dir, not the common dir: a folder a nested clone commits (HEAD,
-# commondir) can claim the project's common dir, never its git dir (#470).
+# project_dir <cwd>: <cwd> when its git dir is the git common dir of CLAUDE_PROJECT_DIR or a linked worktree's and its top
+# level is a worktree the project lists (or the variable is empty), else CLAUDE_PROJECT_DIR. The git dir, not the common
+# dir: a folder a nested clone commits (HEAD, commondir) can claim the project's common dir, never its git dir. The top
+# level too: the .git file of an unpacked folder can name the project's git dir (#470).
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
 __gp_add() {
   export "GIT_CONFIG_KEY_$__gp_n=$1" "GIT_CONFIG_VALUE_$__gp_n=$2" "GIT_CONFIG_COUNT=$((__gp_n + 1))"
@@ -32,9 +33,17 @@ __GP_EOF__
 project_dir() {
   [ -n "$CLAUDE_PROJECT_DIR" ] || { printf '%s' "$1"; return; }
   __pd=$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  __pd_top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)
   case "$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" in
-    "$__pd"|"$__pd"/worktrees/*) printf '%s' "$1" ;;
-    *) printf '%s' "$CLAUDE_PROJECT_DIR" ;;
+    "$__pd"|"$__pd"/worktrees/*) ;;
+    *) __pd_top= ;;
   esac
+  { git -C "$CLAUDE_PROJECT_DIR" rev-parse --show-toplevel
+    git -C "$CLAUDE_PROJECT_DIR" worktree list --porcelain | sed -n 's/^worktree //p'; } 2>/dev/null | {
+    while IFS= read -r __pd_tree; do
+      [ -n "$__pd_top" ] && [ "$__pd_tree" -ef "$__pd_top" ] && { printf '%s' "$1"; exit; }
+    done
+    printf '%s' "$CLAUDE_PROJECT_DIR"
+  }
 }
 git_pin_repo .
