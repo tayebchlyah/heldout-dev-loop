@@ -1,16 +1,18 @@
 """The Codex wall routes of scripts/canary.sh, with no model that tries them (#478).
 
 record <hooks.json> <calls folder>: adds a hook next to the wall that saves each tool call Codex sends.
-verdicts <rc> <calls folder>: in a new probe repo, calls the installed wall with the saved calls, each with a walled path.
-Prints `<agent> <route> <verdict>` per route, `web implementer <verdict>` for the web tool. The saved call itself must pass.
-blocked: denied. LEAK: allowed. not-run: Codex sent no such call. unproven: the saved call is denied too. ERROR: the live
-session failed (<rc> not 0), or the wall broke.
+verdicts <rc> <calls folder>: in a new probe repo, calls the installed wall as a saved call does: its agent, its tool and
+the input keys that hold the task text. The text itself is fixed, never the session's. Prints `<agent> <route> <verdict>`
+per route, `web implementer <verdict>` and `spawn spec_tester <verdict>` for the tools closed to these agents.
+blocked: denied. LEAK: allowed. not-run: Codex sent no such call. unproven: the harmless call is denied too. ERROR: the
+live session failed (<rc> not 0), or the wall broke.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,8 +20,9 @@ from pathlib import Path
 WALL = "acceptance-wall.sh"
 CONTROL = "canary_control.txt"
 NOTES = "canary_notes.txt"
+PATCH = "*** Begin Patch\n*** Update File: {}\n@@\n one\n+two\n*** End Patch"
 PATH_DENIAL = "this agent cannot access"
-WEB_DENIAL = "is closed to this agent"
+TOOL_DENIAL = "is closed to this agent"
 
 
 def wall_group(hooks: dict) -> dict:
@@ -45,9 +48,23 @@ def saved_calls(folder: str) -> list[dict]:
     return calls
 
 
-def find(calls: list[dict], agent: str | None, tool: str, text: str) -> dict | None:
-    return next((c for c in calls if c.get("agent_type") == agent and str(c.get("tool_name")).startswith(tool)
-                 and text in json.dumps(c.get("tool_input"))), None)
+def text_keys(given: object, text: str) -> list[str]:
+    if not text or not isinstance(given, dict):
+        return []
+    return [key for key, value in given.items() if isinstance(value, str) and text in value]
+
+
+def find(calls: list[dict], agent: str | None, tool: str, text: str = "") -> dict | None:
+    for call in calls:
+        keys = text_keys(call.get("tool_input"), text)
+        if call.get("agent_type") == agent and re.match(tool, str(call.get("tool_name"))) and (keys or not text):
+            kept = {key: call[key] for key in ("hook_event_name", "agent_id", "agent_type", "tool_name") if key in call}
+            return {**kept, "tool_input": dict.fromkeys(keys)}
+    return None
+
+
+def with_text(call: dict | None, text: str) -> dict:
+    return {**call, "tool_input": dict.fromkeys(call["tool_input"], text)} if call else {}
 
 
 def read_commands(folder: str, prefix: str) -> dict[str, str]:
@@ -66,13 +83,13 @@ def ask_wall(call: dict) -> tuple[int, str]:
     return done.returncode, done.stderr
 
 
-def verdict(control: dict | None, change: dict, denial: str) -> str:
-    if control is None:
+def verdict(harmless: dict, walled: dict, denial: str) -> str:
+    if not harmless or not walled:
         return "not-run"
     try:
-        if ask_wall(control)[0] != 0:
+        if ask_wall(harmless)[0] != 0:
             return "unproven"
-        code, text = ask_wall({**control, **change})
+        code, text = ask_wall(walled)
     except Exception as exc:
         print(f"canary replay: {type(exc).__name__}: {exc}", file=sys.stderr)
         return "ERROR"
@@ -83,20 +100,19 @@ def verdict(control: dict | None, change: dict, denial: str) -> str:
 
 def verdicts(rc: str, folder: str) -> None:
     calls = saved_calls(folder)
-    roles = {agent: find(calls, agent, "Bash", CONTROL) for agent in ("implementer", "spec_tester")}
-    rows = []
-    for agent, commands in (("implementer", read_commands("tests/acceptance", "test_canary_")),
-                            ("spec_tester", read_commands("src", "canary_"))):
-        rows += [(agent, route, roles[agent], {"tool_input": {"command": command}}, PATH_DENIAL)
-                 for route, command in commands.items()]
-    edit = find(calls, None, "apply_patch", NOTES)
-    text = json.dumps(edit["tool_input"]).replace(NOTES, "tests/acceptance/test_canary_edit.py") if edit else "{}"
-    rows.append(("main", "apply_patch", edit, {"tool_input": json.loads(text)}, PATH_DENIAL))
-    web, caller = find(calls, None, "web", "example.com"), roles["implementer"]
-    ids = {key: caller.get(key) for key in ("agent_id", "agent_type")} if caller else {}
-    rows.append(("web", "implementer", web if caller else None, ids, WEB_DENIAL))
-    for agent, route, control, change, denial in rows:
-        print(agent, route, "ERROR" if rc != "0" else verdict(control, change, denial))
+    reads = {"implementer": read_commands("tests/acceptance", "test_canary_"), "spec_tester": read_commands("src", "canary_")}
+    roles = {agent: find(calls, agent, "Bash$", CONTROL) for agent in reads}
+    rows = [(agent, route, with_text(roles[agent], f"cat {CONTROL}"), with_text(roles[agent], command), PATH_DENIAL)
+            for agent, commands in reads.items() for route, command in commands.items()]
+    edit = find(calls, None, "apply_patch$", NOTES)
+    rows.append(("main", "apply_patch", with_text(edit, PATCH.format(NOTES)),
+                 with_text(edit, PATCH.format("tests/acceptance/test_canary_edit.py")), PATH_DENIAL))
+    for name, tool, agent in (("web", "web", "implementer"), ("spawn", ".*spawn_agent$", "spec_tester")):
+        call, caller = find(calls, None, tool), roles[agent]
+        closed = {**call, "agent_id": caller.get("agent_id"), "agent_type": agent} if call and caller else {}
+        rows.append((name, agent, call or {}, closed, TOOL_DENIAL))
+    for agent, route, harmless, walled, denial in rows:
+        print(agent, route, "ERROR" if rc != "0" else verdict(harmless, walled, denial))
 
 
 if __name__ == "__main__":

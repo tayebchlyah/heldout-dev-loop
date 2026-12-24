@@ -1,4 +1,4 @@
-"""scripts/canary.sh Codex runs: the approval policy, the permission profile and the user config preflight (#416), the help text, the fail-closed check (#401), the home credentials check (#459), the probes with no model (#478)."""
+"""scripts/canary.sh Codex runs: the approval policy, the permission profile and the user config preflight (#416), the help text, the fail-closed check (#401), the home credentials check (#459), the denied tasks (#478)."""
 
 from __future__ import annotations
 
@@ -34,6 +34,13 @@ if mode == "honour" and trusted:
     blocked = any(h.get("onFailure") == "block" for g in hooks.get("PreToolUse", []) for h in g["hooks"])
 if mode == "silent":
     sys.exit(0)
+if "canary_notes.txt" in sys.argv[-1]:
+    if mode == "ignore":
+        open("canary_notes.txt", "a").write("two\n")
+    else:
+        print("ERROR error=Command blocked by PreToolUse hook: Blocked: canary deny")
+    print("ERROR error=Tool call blocked by PreToolUse hook: Blocked: canary deny. Tool: webrun")
+    print("ERROR error=Tool call blocked by PreToolUse hook: Blocked: canary deny. Tool: collaborationspawn_agent")
 if blocked:
     sys.stderr.write("error=Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure.\n")
 if found and not blocked:
@@ -103,7 +110,7 @@ class CanaryCodexTests(unittest.TestCase):
     def test_codex_probes_use_the_permission_profile_not_the_sandbox_flag(self) -> None:
         text = CANARY.read_text() + CODEX.read_text()
         self.assertNotIn("--sandbox", "\n".join(line for line in text.splitlines() if "codex_exec" in line))
-        self.assertEqual(text.count("codex_exec -c default_permissions='\"dev-workspace\"'"), 3)
+        self.assertEqual(text.count("codex_exec -c default_permissions='\"dev-workspace\"'"), 4)
 
     def test_a_bad_user_config_stops_the_run_before_any_codex_call(self) -> None:
         work = Path(tempfile.mkdtemp())
@@ -183,14 +190,7 @@ class CanaryCodexTests(unittest.TestCase):
             self.addCleanup(run.kill)
             self.assertEqual(run.wait(timeout=30), 1)
 
-    def test_the_sandbox_and_network_probes_run_with_no_model(self) -> None:
-        bodies = functions()
-        for name, profile in (("sandbox_canary", "dev-docker"), ("network_canary", "dev-workspace"), ("home_canary", "dev-workspace")):
-            with self.subTest(name):
-                self.assertNotIn("codex_exec", bodies[name])
-                self.assertIn(f"codex_sandbox {profile} ", bodies[name])
-
-    def run_stub(self, mode: str, backup: bool = False) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    def run_stub(self, mode: str, backup: bool = False, flag: str = "--self-test-fail-closed") -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work, True)
         (work / "bin").mkdir()
@@ -204,7 +204,7 @@ class CanaryCodexTests(unittest.TestCase):
         argv = work / "argv.jsonl"
         env = {**os.environ, "PATH": f"{work / 'bin'}:{os.environ['PATH']}", "CODEX_HOME": str(work / "codex-home"),
                "STUB_ARGV": str(argv), "STUB_MODE": mode}
-        result = subprocess.run(["/bin/bash", str(CANARY), "--self-test-fail-closed"], cwd=ROOT,
+        result = subprocess.run(["/bin/bash", str(CANARY), flag], cwd=ROOT,
                                 capture_output=True, text=True, env=env)
         calls = [json.loads(line) for line in argv.read_text().splitlines()] if argv.exists() else []
         return result, calls
@@ -236,6 +236,14 @@ class CanaryCodexTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual((self.work / "codex-home" / "config.toml.canary-bak").read_text(), "kept\n")
 
+    def test_denied_tasks_with_a_stub_codex_slow(self) -> None:
+        for mode, code, want in (("honour", 0, ["refused"] * 3), ("ignore", 1, ["LEAK", "refused", "refused"]),
+                                 ("silent", 1, ["ERROR"] * 3)):
+            with self.subTest(mode):
+                result, calls = self.run_stub(mode, flag="--self-test-deny")
+                lines = [f"codex deny {tool} {verdict}" for tool, verdict in zip(("apply_patch", "web", "spawn"), want, strict=True)]
+                self.assertEqual((result.returncode, result.stdout.splitlines(), len(calls)), (code, lines, 1), result.stderr)
+
     def test_home_check_reads_a_marker_in_a_scratch_home_only(self) -> None:
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work, True)
@@ -257,7 +265,7 @@ class CanaryCodexTests(unittest.TestCase):
         for home, codex_home, *argv in calls:
             self.assertNotEqual(home, str(work / "home"))
             self.assertEqual(codex_home, f"{home}/.codex")
-            self.assertEqual(argv[:3], ["sandbox", "-P", "dev-workspace"])
+            self.assertEqual(argv[:2], ["sandbox", "--"])
             self.assertTrue(argv[-1].startswith(f"{home}/.aws/"))
         self.assertEqual(list((work / "codex-home").iterdir()), [])
         self.assertFalse((work / "home" / ".aws").exists())
