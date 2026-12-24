@@ -91,8 +91,8 @@
           "go.mod"
         ]
       ],
-      "lint": "golangci-lint run",
-      "typecheck": "go vet ./...",
+      "lint": "go list -f '{{.Dir}}' ./... | grep -v /tests/acceptance | tr '\\n' '\\0' | xargs -0 -r golangci-lint run",
+      "typecheck": "go list ./... | grep -v /tests/acceptance | xargs -r go vet",
       "test": "go test $(go list ./... | grep -v /tests/acceptance)",
       "junit": {
         "command": "gotestsum --junitfile junit.xml -- $(go list ./... | grep -v /tests/acceptance)",
@@ -128,8 +128,8 @@
           "uv.lock"
         ]
       ],
-      "lint": "uv run ruff check",
-      "typecheck": "uv run pyright",
+      "lint": "uv run ruff check --extend-exclude=tests/acceptance",
+      "typecheck": "uv run pyright src tests/unit",
       "test": "uv run pytest tests/unit",
       "junit": {
         "command": "uv run pytest tests/unit --junit-xml=junit.xml",
@@ -166,8 +166,8 @@
           "poetry.lock"
         ]
       ],
-      "lint": "poetry run ruff check",
-      "typecheck": "poetry run pyright",
+      "lint": "poetry run ruff check --extend-exclude=tests/acceptance",
+      "typecheck": "poetry run pyright src tests/unit",
       "test": "poetry run pytest tests/unit",
       "junit": {
         "command": "poetry run pytest tests/unit --junit-xml=junit.xml",
@@ -205,8 +205,8 @@
           "requirements.txt"
         ]
       ],
-      "lint": "ruff check",
-      "typecheck": "pyright",
+      "lint": "ruff check --extend-exclude=tests/acceptance",
+      "typecheck": "pyright src tests/unit",
       "test": "python -m pytest tests/unit",
       "junit": {
         "command": "python -m pytest tests/unit --junit-xml=junit.xml",
@@ -243,7 +243,7 @@
           "pnpm-lock.yaml"
         ]
       ],
-      "lint": "pnpm exec biome ci",
+      "lint": "pnpm exec biome ci src tests/unit",
       "typecheck": "pnpm exec tsc --noEmit",
       "test": "pnpm exec vitest run --exclude \"tests/acceptance/**\"",
       "junit": {
@@ -281,7 +281,7 @@
           "yarn.lock"
         ]
       ],
-      "lint": "yarn biome ci",
+      "lint": "yarn biome ci src tests/unit",
       "typecheck": "yarn tsc --noEmit",
       "test": "yarn vitest run --exclude \"tests/acceptance/**\"",
       "junit": {
@@ -318,7 +318,7 @@
           "package.json"
         ]
       ],
-      "lint": "npx biome ci",
+      "lint": "npx biome ci src tests/unit",
       "typecheck": "npx tsc --noEmit",
       "test": "npx vitest run --exclude \"tests/acceptance/**\"",
       "junit": {
@@ -397,7 +397,7 @@
           "*.csproj"
         ]
       ],
-      "lint": "dotnet format --verify-no-changes",
+      "lint": "dotnet format --verify-no-changes --exclude=tests/acceptance/",
       "typecheck": "dotnet build -warnaserror",
       "test": "dotnet test",
       "junit": {
@@ -430,7 +430,7 @@
           "Gemfile"
         ]
       ],
-      "lint": "bundle exec rubocop",
+      "lint": "bundle exec rubocop lib spec",
       "typecheck": null,
       "test": "bundle exec rspec",
       "junit": {

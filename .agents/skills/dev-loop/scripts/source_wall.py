@@ -15,7 +15,7 @@ from pathlib import Path
 
 from devloop import emit
 from seal import ACCEPTANCE_DIR as SUITE
-from seal.search import strip_heredocs
+from seal.search import shell_tokens, strip_heredocs
 from source_dirs import fold, matches, read_main
 
 NOT_OBJECT = "source-wall: hook input is not a JSON object"
@@ -24,12 +24,14 @@ CLI = "/.agents/skills/dev-loop/scripts/devloop.py"
 FIELDS = ("file_path", "path", "notebook_path", "glob", "paths", "files", "url", "source", "destination", "directory",
           "filePath", "uri", "args", "pattern")
 PATCH_LINE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.*)$", re.MULTILINE)
-UNRESOLVED = re.compile(r"[$`*?\[{]")
+UNRESOLVED = re.compile(r"[$`*?\[{}]")
 HOME = re.compile(r"\$HOME(?![A-Za-z0-9_])|\$\{HOME\}")
 PWD = re.compile(r"\$PWD(?![A-Za-z0-9_])|\$\{PWD\}")
 PUNCTUATION = "();<>|&\n"
 SEPARATORS = ("&&", ";", "\n")
 CD_OPS = re.compile(r"[;&|<>()]")
+AFTER_CLOSE = re.compile(r"\)([^\s;|&<>()][^\n;|&<>()]*)")
+QUOTES = re.compile(r"['\"\\]")
 GLOB_RISK = re.compile(r"[$`\[{]|(^|/)\.")
 Folders = tuple[str | None, ...]
 
@@ -160,20 +162,43 @@ def _leading_moves(words: Sequence[str], start: str, env: Mapping[str, str]) -> 
     return moves
 
 
+def _case_in_parens(tokens: Sequence[tuple[str, str]]) -> bool:
+    depth = 0
+    for kind, word in tokens:
+        if kind == "op":
+            depth = max(depth + (word == "(") - (word == ")"), 0)
+        elif word == "case" and depth:
+            return True
+    return False
+
+
+def _substituted(text: str) -> Iterator[str]:
+    if "$(" not in text:
+        return
+    try:
+        tokens = shell_tokens(text)
+    except ValueError:
+        tokens = None
+    if tokens is None or "$((" in text or _case_in_parens(tokens):
+        yield from ("$" + tail for tail in AFTER_CLOSE.findall(text))
+    else:
+        yield from (word for kind, word in tokens if kind == "word" and "$" in word)
+
+
 def _command_candidates(command: str, start: str, env: Mapping[str, str]) -> Iterator[tuple[str, Folders]]:
     text = strip_heredocs(command).replace("\\\n", "")
     try:
         words = [(word, word) for word in _tokens(text)]
         moves = _leading_moves([word for word, _ in words], start, env)
     except ValueError:
-        words = [(word, re.sub(r"['\"\\]", "", word)) for word in text.split()]
+        words = [(word, QUOTES.sub("", word)) for word in text.split()]
         moves = {}
     folders: Folders = (start,)
     seen: Folders = (start,)
     current: str | None = start
     moving = False
     for i, (word, bare) in enumerate(words):
-        parts = dict.fromkeys([*_word_parts(word), *_word_parts(bare), *_word_parts(re.sub(r"['\"\\]", "", word))])
+        parts = dict.fromkeys([*_word_parts(word), *_word_parts(bare), *_word_parts(QUOTES.sub("", word))])
         for part in parts:
             if part:
                 yield part, folders
@@ -195,6 +220,13 @@ def _command_candidates(command: str, start: str, env: Mapping[str, str]) -> Ite
             moving = True
         elif any(part in ("cd", "pushd") for part in parts):
             folders = (*seen, *folders, None)
+    own = {word for word, _ in words}
+    for found in _substituted(text):
+        if found in own:
+            continue
+        for part in dict.fromkeys([*_word_parts(found), *_word_parts(QUOTES.sub("", found))]):
+            if "$" in part:
+                yield part, (None,)
 
 
 def _candidates(hook: dict, start: str, env: Mapping[str, str]) -> Iterator[tuple[str, Folders]]:
@@ -219,7 +251,7 @@ def _candidates(hook: dict, start: str, env: Mapping[str, str]) -> Iterator[tupl
 
 
 def _text_hit(entries: Sequence[str], text: str) -> str | None:
-    folded = fold(text)
+    folded = re.sub(r"/(?:\.?/)+", "/", fold(text))
     for entry in entries:
         name = re.escape(fold(entry)[:-1])
         if re.search(rf"(^|[^a-z0-9_.-]){name}(/|[\"'`;|&)<>*\s{{}},$]|$)", folded):

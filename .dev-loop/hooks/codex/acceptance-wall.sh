@@ -10,7 +10,7 @@
 # hook cwd is the session cwd, so a session started in the main checkout is open. Read: every word of
 # every command in a simple command is an operand but options, non-path positions and echo/printf words.
 # Run: no word position. Written gaps: a path in a variable or a substitution but $PWD and $HOME, input
-# redirection, git object syntax (git show HEAD:path), a $( ) inside double quotes, paths xargs reads
+# redirection, a git object named by its hash, a $( ) inside double quotes, paths xargs reads
 # from stdin, a run through a command word of the run exception list (git bisect run), an early
 # review-save, a path into a walled worktree from a cwd outside it.
 # Subagent run rule: every subagent but spec_tester, in every checkout, cannot run the suite.

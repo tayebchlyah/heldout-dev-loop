@@ -44,7 +44,7 @@ def deferred_items(text: str, tag: str | None = None) -> tuple[list[dict], list[
 
     An item is `{line, verdict, source, fingerprint, closed, ruling}`. A ruling line is two spaces or one tab, `- Ruling <date>: <word> <reason>`. `closed`: its last ruling line in file order and its newest ruling by date (a date tie: the
     later line) both close it, so any other word opens it again (#216). Closing: `accept`, `close`, and `waive <tag> <reason>` whose tag equals `tag`; a waive of another tag, or any waive with `tag` None, does not close. `ruling`:
-    `{date, word, carried, tag}` of its last ruling line (`carried`: an automatic `accept carried from the` ruling; `tag`: the waive tag, else None), else None. An `accept` or `close` whose reason names a release candidate
+    `{date, word, carried, tag}` of its last ruling line (`carried`: an automatic `accept carried from the` or `close carried from the` ruling; `tag`: the waive tag, else None), else None. An `accept` or `close` whose reason names a release candidate
     (`rc.N only`, `for rc.N`, `before the final`, `not for the final`) is no ruling. Unparsed: a top-level bullet (`-`, `*` or `+`, at most one space before it) that names security and does not match the item format; under an item, an indented bullet that starts
     with `ruling` and is not a valid ruling (a waive with no tag or reason included), whatever the item state; a rc-scoped `accept` or `close` line while the item is not closed for `tag`; the opening line of a fence
     (three backticks or tildes) still open at the end of its item; after a column 0 line of an item that is not a `- ` bullet or a fence, or after such a security bullet, every indented bullet that starts with `ruling`, valid or
@@ -116,7 +116,7 @@ def deferred_items(text: str, tag: str | None = None) -> tuple[list[dict], list[
             if ruling and word in CLOSING_WORDS and LEGACY_RE.search(reason):
                 legacy.append(line.rstrip())
             elif ruling:
-                carried = line[ruling.start(2):].startswith("accept carried from the ")
+                carried = line[ruling.start(2):].startswith(tuple(f"{w} carried from the " for w in CLOSING_WORDS))
                 current["ruling"] = {"date": ruling.group(1), "word": word, "carried": carried, "tag": waive.group(1) if waive else None}
                 closes = word in CLOSING_WORDS or (waive is not None and waive.group(1) == tag)
                 if ruling.group(1) >= newest:

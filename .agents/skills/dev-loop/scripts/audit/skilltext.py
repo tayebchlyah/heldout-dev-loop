@@ -49,7 +49,7 @@ def level(line: str) -> int:
 
 def matches(line: str, heading: str) -> bool:
     rest = line.rstrip("\n")[len(heading):]
-    return line.startswith(heading) and not (rest[:1].isalnum())
+    return line.startswith(heading) and not (rest[:1].isalnum() or rest[:1] == "_")
 
 
 def section_lines(skill: Path, file: str, heading: str) -> list[str]:
@@ -65,6 +65,15 @@ def section_lines(skill: Path, file: str, heading: str) -> list[str]:
 def section(skill: Path, file: str, heading: str) -> str:
     """The heading line through the end of its section (the next heading of the same or a higher level)."""
     return "".join(section_lines(skill, file, heading))
+
+
+def part(skill: Path, name: str, marker: str) -> str:
+    """The body of `## <name>` in `prompt-parts.md`, `{{MARKER}}` filled; any other placeholder left is a miss."""
+    heading = f"## {name}"
+    body = "".join(section_lines(skill, "prompt-parts.md", heading)[1:]).strip().replace("{{MARKER}}", marker)
+    if not body or "{{" in body:
+        raise SkillChanged("prompt-parts.md", heading)
+    return body
 
 
 def fences(skill: Path, file: str, heading: str, count: int) -> list[str]:
