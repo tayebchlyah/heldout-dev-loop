@@ -225,6 +225,12 @@ class SkillWallTests(unittest.TestCase):
             (folder / "assets").chmod(0)
             self.addCleanup((folder / "assets").chmod, 0o755)
 
+        def submodule(top: Path, folder: Path) -> None:
+            head = git(top, "rev-parse", "HEAD").strip()
+            git(top, "update-index", "--add", "--cacheinfo", f"160000,{head},{FOLDER}/vendor")
+            git(top, "commit", "-qm", "x")
+            (folder / "vendor").mkdir()
+
         self.check_rows(self.folder_repo(), [
             ("same length", lambda top, folder: write(folder / "references" / "x.md", "two\n"), DENY),
             ("case", lambda top, folder: (folder / "references" / "x.md").rename(folder / "references" / "X.md"), DENY),
@@ -237,7 +243,8 @@ class SkillWallTests(unittest.TestCase):
             (".DS_Store FIFO", lambda top, folder: os.mkfifo(folder / ".DS_Store"), DENY),
             (".DS_Store folder", lambda top, folder: write(folder / ".DS_Store" / "x.md", "x"), DENY),
             ("unreadable file", lambda top, folder: (folder / "references" / "x.md").chmod(0), DENY),
-            ("unreadable folder", closed_folder, DENY)])
+            ("unreadable folder", closed_folder, DENY),
+            ("submodule at the main ref", submodule, DENY)])
 
     def test_excepted_and_odd_names_at_the_main_ref(self) -> None:
         cache, odd = Path("scripts", "__pycache__"), Path("references", 'a "b"\n\u00e9.md')
@@ -270,14 +277,6 @@ class SkillWallTests(unittest.TestCase):
         self.check_rows(self.folder_repo(), [("skills folder", skills_moved, DENY)])
         self.check_rows(self.folder_repo(str(guide)), [
             ("skills folder of a linked skill", skills_away, DENY), ("target folder", target_moved, DENY)])
-
-    def test_a_submodule_at_the_main_ref(self) -> None:
-        top = self.folder_repo()
-        head = git(top, "rev-parse", "HEAD").strip()
-        git(top, "update-index", "--add", "--cacheinfo", f"160000,{head},{FOLDER}/vendor")
-        git(top, "commit", "-qm", "x")
-        (top / FOLDER / "vendor").mkdir()
-        self.assertEqual(verdict(top), DENY)
 
     def test_object_ids_need_no_git_call_per_file(self) -> None:
         counts = []
