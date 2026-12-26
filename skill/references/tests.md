@@ -33,6 +33,7 @@ A red `ratchet` of `gate --summary` (rule 6) is a red gate: make the test faster
 Re-time: `commands.gate_retime` at the main ref runs each red id once more, alone and serially (at most 10 ids), and the lower time counts (`ratchet.retime`). No key: `retime.state` `unmapped`.
 Load noise: a red that is only the ratchet (`exit` 0, `ratchet.reason` `red`) whose red ids change between runs is a stop item at once, never a fix round: the user rules.
 Growth a feature needs (`ratchet.reason` `growth`): a `Test-Time: <reason>` commit trailer waives the growth rule, never a rule per test; log it with `scripts/devloop.py decide --risk`; `merge-check` then gives `test-time-waived` and the PR waits for the user.
+Put the trailer on a commit that changes files, such as the commit that adds the slow tests. A rebase merge can drop an empty commit and its waiver.
 `ratchet.near` (new tests over 75% of their limit) and a non-empty `flaky` (ids red earlier on the same working tree, green now): an Attention item each, never a fix round.
 
 ## Verification budget
