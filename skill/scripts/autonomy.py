@@ -140,7 +140,7 @@ def read_note(git_dir: Path) -> dict | None:
         return None
     try:
         note = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return dict(UNREADABLE_NOTE)
     return note if isinstance(note, dict) else dict(UNREADABLE_NOTE)
 
