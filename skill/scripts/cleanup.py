@@ -135,8 +135,11 @@ def worktree_part(main: str, entry: dict[str, str] | None, is_main: bool, is_mer
         return "skipped", "dirty"
     if paused(git_dir):
         return "skipped", "paused"
-    for cache in caches:
-        cache.unlink(missing_ok=True)
+    try:
+        for cache in caches:
+            cache.unlink(missing_ok=True)
+    except OSError as exc:
+        return "skipped", f"remove-failed: {exc}"
     result = run(main, "worktree", "remove", path)
     if result.returncode != 0:
         return "skipped", f"remove-failed: {first_line(result)}"

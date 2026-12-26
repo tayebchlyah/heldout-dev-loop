@@ -10,9 +10,11 @@ import shutil
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_devloop import Sandbox, git, put, run_cli  # noqa: E402
+import cleanup  # noqa: E402
 
 
 class CleanupTests(Sandbox):
@@ -105,22 +107,37 @@ class CleanupTests(Sandbox):
         for source in (path / scripts).rglob("*.py"):
             py_compile.compile(str(source), doraise=True)
         git(path, "push", "origin", "HEAD:main")
-        for extra in (path / scripts / "__pycache__/notes.txt", path / "app/__pycache__/app.cpython-312.pyc"):
-            put(extra, "keep\n")
-            code, payload = self.cleanup("feat/widget")
-            self.assertEqual((code, payload["reasons"]), (1, ["worktree: dirty", "branch: worktree-kept"]))
-            self.assertEqual(extra.read_text(), "keep\n")
-            extra.unlink()
-        link = path / scripts / "__pycache__/other.cpython-312.pyc"
-        link.symlink_to(path / "GLOSSARY.md")
-        self.assertEqual(self.cleanup("feat/widget")[1]["reasons"], ["worktree: dirty", "branch: worktree-kept"])
-        link.unlink()
+        with mock.patch.dict(os.environ, self.env):
+            self.assertEqual(len(cleanup.kit_caches(str(path))), 2)
+            for extra in (path / scripts / "__pycache__/notes.txt", path / "app/__pycache__/app.cpython-312.pyc"):
+                put(extra, "keep\n")
+                self.assertIsNone(cleanup.kit_caches(str(path)), extra)
+                extra.unlink()
+            link = path / scripts / "__pycache__/other.cpython-312.pyc"
+            link.symlink_to(path / "GLOSSARY.md")
+            self.assertIsNone(cleanup.kit_caches(str(path)), link)
+            link.unlink()
         excludes = self.root / "excludes"
         put(excludes, "*.scratch\n")
         git(self.repo, "config", "core.excludesFile", str(excludes))
         put(path / "notes.scratch", "ignored by the user\n")
         code, payload = self.cleanup("feat/widget")
         self.assertEqual((code, payload["worktree"], payload["branch"]), (0, "removed", "deleted"), payload)
+
+    @unittest.skipIf(os.geteuid() == 0, "root deletes from a read-only folder")
+    def test_undeletable_kit_bytecode_keeps_the_worktree(self) -> None:
+        path = self.merged("feat/widget")
+        cache = path / ".agents/skills/dev-loop/scripts/__pycache__"
+        put(cache / "devloop.cpython-312.pyc", "x\n")
+        cache.chmod(0o555)
+        try:
+            code, payload = self.cleanup("feat/widget")
+        finally:
+            cache.chmod(0o755)
+        self.assertEqual((code, payload["worktree"], payload["branch"], payload["main"]),
+                         (1, "skipped", "skipped", "rebased"), payload)
+        self.assertTrue(payload["reasons"][0].startswith("worktree: remove-failed: "), payload)
+        self.assertIn("branch: worktree-kept", payload["reasons"])
 
     def test_repo_may_name_any_checkout_folder(self) -> None:
         keep = self.worktree("feat/keep", "keeper")

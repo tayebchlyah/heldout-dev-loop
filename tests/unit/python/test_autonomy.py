@@ -397,6 +397,10 @@ class PauseStatusTests(PauseSandbox):
         out = self.status_in(self.wt)
         self.assertEqual((out["paused"], out["next"]), ({"error": "unreadable pause note"}, "resume from the pause note"))
 
+    def test_deeply_nested_note_is_unreadable(self) -> None:
+        put(autonomy.note_path(self.root), "[" * 200000)
+        self.assertEqual(autonomy.read_note(self.root), {"error": "unreadable pause note"})
+
 
 HOOKS = ROOT / "claude" / "hooks"
 DENY_REASON = ("Delivery autonomy grant: no questions. Decide, log it with devloop.py decide, and go on. "
