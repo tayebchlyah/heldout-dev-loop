@@ -32,6 +32,10 @@ if args[:2] == ["pr", "view"]:
     kind = "view"
 elif args[:2] == ["api", "graphql"]:
     kind = "graphql"
+elif args[:1] == ["api"] and "/rules/branches/" in args[1]:
+    kind = "rules"
+elif args[:1] == ["api"] and "/actions/runs?" in args[1]:
+    kind = "runs"
 elif args[:1] == ["api"] and "/compare/" in args[1]:
     kind = "compare"
 elif args[:2] == ["run", "view"]:
@@ -252,7 +256,8 @@ class CiWaitTests(StubGh):
                            "baseRefName": "main", **fields}))
 
     def wait(self, script: dict, *args: str, cwd: Path | None = None, **extra: str) -> tuple[int, dict]:
-        script = {"graphql": [graphql()], "compare": [out("0")], **script}
+        script = {"graphql": [graphql()], "compare": [out("0")], "rules": [out([[]])],
+                  "runs": [out([{"workflow_runs": []}])], **script}
         result = subprocess.run([sys.executable, str(DEVLOOP), "ci", "wait", "--timeout", "1", *args],
                                 cwd=cwd or self.repo, env=self.env(script, **extra), capture_output=True, text=True,
                                 timeout=60)
@@ -376,6 +381,45 @@ class CiWaitTests(StubGh):
             with self.subTest(name):
                 code, got = self.wait({"view": [answer]}, "--timeout", "0.001", DEVLOOP_TEST_CI_POLL="0.05")
                 self.assertEqual((code, got["state"], got["pending"]), (1, "timeout", pending))
+
+    def test_required_checks_and_reopened_runs(self) -> None:
+        rules = out([[{"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "test"}, {"context": "acceptance"}]}}]])
+
+        def poll(views, runs, timeout=1, **overrides):
+            script = {"view": views, "graphql": [graphql()], "rules": [rules], "runs": runs, **overrides}
+            with mock.patch.dict(os.environ, self.env(script)), contextlib.chdir(self.repo):
+                return ci.wait(None, timeout)
+
+        missing = self.pr(mergeStateStatus="BLOCKED", statusCheckRollup=[run(name="scan")])
+        active = out([{"workflow_runs": [{"name": "CI", "status": "in_progress", "head_sha": self.head}]}])
+        completed = out([{"workflow_runs": [{"name": "CI", "status": "completed", "head_sha": self.head},
+                                            {"name": "CI", "status": "queued", "head_sha": "b" * 40}]}])
+        rows = [
+            ("missed open", missing, [completed], "no-run", ["test", "acceptance"]),
+            ("missing despite clean state", self.pr(statusCheckRollup=[run()]), [completed], "no-run", ["acceptance"]),
+            ("reopened", self.pr(), [active], "timeout", ["CI"]),
+            ("active with missing jobs", missing, [active], "timeout", ["CI", "test", "acceptance"]),
+        ]
+        for name, answer, runs, state, pending in rows:
+            with self.subTest(name):
+                code, got = poll([answer], runs, 0)
+                self.assertEqual((code, got["state"], got["pending"]), (1, state, pending))
+                if state == "no-run":
+                    self.assertIn("close and reopen", got["message"])
+        for name, views, runs in [("late checks", [missing, self.pr()], [completed]),
+                                  ("repeat completes", [self.pr()], [active, completed])]:
+            with self.subTest(name):
+                code, got = poll(views, runs)
+                self.assertEqual((code, got["state"], self.kinds().count("pr view")), (0, "pass", 2))
+        no_plan = {"err": "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)",
+                   "code": 1}
+        code, got = poll([self.pr()], [completed], rules=[no_plan])
+        self.assertEqual((code, got["state"]), (0, "pass"))
+        for result in (poll([self.pr()], [completed], rules=[BUSY]), poll([self.pr()], [BUSY])):
+            code, got = result
+            self.assertEqual((code, got["state"]), (1, "error"))
+            self.assertIn("HTTP 502", got["message"])
 
     def test_pr_number_goes_to_pr_view(self) -> None:
         for args, third in ((("--pr", "7"), "7"), ((), "--json")):
