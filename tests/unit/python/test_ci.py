@@ -106,7 +106,8 @@ def view(**fields) -> dict:
 
 
 PENDING = run(None, "IN_PROGRESS", "test")
-FAILED = run("FAILURE", name="acceptance", link="https://github.com/o/r/actions/runs/99/job/5")
+FAIL_LINK = "https://github.com/o/r/actions/runs/99/job/5"
+FAILED = run("FAILURE", name="acceptance", link=FAIL_LINK)
 THREAD = {"path": "skill/x.py", "line": 12, "author": "bot", "url": "u", "text": "Line one"}
 CHANGES = [{"state": "CHANGES_REQUESTED"}]
 SCANNER = {**THREAD, "line": None, "author": "github-advanced-security", "text": None}
@@ -142,13 +143,6 @@ class CiVerdictTests(unittest.TestCase):
              ("fail", None, FAILED)),
             ("status context fails", view(statusCheckRollup=[context("ERROR")]), [],
              ("fail", None, context("ERROR"))),
-            ("draft, green", view(isDraft=True), [], ("blocked", "draft", None)),
-            ("behind, green", view(mergeStateStatus="BEHIND"), [], ("blocked", "behind", None)),
-            ("blocked, review required", view(mergeStateStatus="BLOCKED", reviewDecision="REVIEW_REQUIRED"), [],
-             ("blocked", "review-required", None)),
-            ("blocked, changes requested", view(mergeStateStatus="BLOCKED", reviewDecision="CHANGES_REQUESTED"), [],
-             ("blocked", "changes-requested", None)),
-            ("blocked, other rule", view(mergeStateStatus="BLOCKED"), [], ("blocked", "rule", None)),
             ("green", view(), [], ("pass", None, None)),
             ("approved and commented reviews", view(latestReviews=[{"state": "APPROVED"}, {"state": "COMMENTED"}]), [],
              ("pass", None, None)),
@@ -159,12 +153,6 @@ class CiVerdictTests(unittest.TestCase):
             ("merge state unknown", view(mergeStateStatus="UNKNOWN"), [], None),
             ("draft with a pending check", view(isDraft=True, statusCheckRollup=[PENDING]), [], None),
             ("unknown rollup kind", view(statusCheckRollup=[{"name": "x"}]), [], None),
-            ("outdated scanner thread while a check runs", view(statusCheckRollup=[run(), PENDING]), [SCANNER], None),
-            ("outdated scanner thread, app login", view(statusCheckRollup=[PENDING]),
-             [{**SCANNER, "author": "github-advanced-security[bot]"}], None),
-            ("outdated scanner thread, no check yet", view(statusCheckRollup=[]), [SCANNER], None),
-            ("outdated scanner thread, mergeable unknown", view(mergeable="UNKNOWN"), [SCANNER], None),
-            ("outdated scanner thread, merge state unknown", view(mergeStateStatus="UNKNOWN"), [SCANNER], None),
             ("outdated scanner thread, failed check, unknown", view(statusCheckRollup=[FAILED], mergeable="UNKNOWN"),
              [SCANNER], ("fail", None, FAILED)),
             ("outdated scanner thread, checks done", view(), [SCANNER], ("threads", None, None)),
@@ -175,10 +163,30 @@ class CiVerdictTests(unittest.TestCase):
             ("scanner and other thread", view(statusCheckRollup=[PENDING]), [SCANNER, THREAD], ("threads", None, None)),
             ("outdated scanner thread, a check failed", view(statusCheckRollup=[FAILED, PENDING]), [SCANNER],
              ("fail", None, FAILED)),
+            ("green, a context missing", view(), [], None, [], ["lint"]),
+            ("blocked, a context missing", view(mergeStateStatus="BLOCKED"), [], None, [], ["lint"]),
+            ("failed check, a context missing", view(statusCheckRollup=[FAILED]), [], ("fail", None, FAILED), [],
+             ["lint"]),
+            ("outdated scanner thread, a context missing", view(), [SCANNER], None, [], ["lint"]),
+            ("green, a run active", view(), [], None, ["CI"], []),
         ]
-        for name, pr, threads, want in rows:
+        waiting = [("a check runs", view(statusCheckRollup=[run(), PENDING]), SCANNER),
+                   ("app login", view(statusCheckRollup=[PENDING]), {**SCANNER, "author": SCANNER["author"] + "[bot]"}),
+                   ("no check yet", view(statusCheckRollup=[]), SCANNER),
+                   ("mergeable unknown", view(mergeable="UNKNOWN"), SCANNER),
+                   ("merge state unknown", view(mergeStateStatus="UNKNOWN"), SCANNER)]
+        rows += [(f"outdated scanner thread, {name}", pr, [thread], None) for name, pr, thread in waiting]
+        for decision, why in (("REVIEW_REQUIRED", "review-required"), ("CHANGES_REQUESTED", "changes-requested"),
+                              ("", "rule")):
+            blocked = view(mergeStateStatus="BLOCKED", reviewDecision=decision)
+            rows.append((f"blocked, {why}", blocked, [], ("blocked", why, None)))
+        for reason, pr in (("draft", view(isDraft=True)), ("behind", view(mergeStateStatus="BEHIND"))):
+            rows += [(f"{reason}, green", pr, [], ("blocked", reason, None)),
+                     (f"{reason}, a context missing", pr, [], ("blocked", reason, None), [], ["lint"]),
+                     (f"{reason}, a run active", pr, [], None, ["CI"], [])]
+        for name, pr, threads, want, *waits in rows:
             with self.subTest(name):
-                got = ci.verdict(pr, threads)
+                got = ci.verdict(pr, threads, *(waits or ([], [])))
                 if want is None:
                     self.assertIsNone(got)
                     continue
@@ -201,6 +209,7 @@ class CiVerdictTests(unittest.TestCase):
         long = "x" * 300
         bare = node()
         del bare["comments"]["nodes"][0]["authorAssociation"]
+        hidden = [{**THREAD, "text": None}]
         rows = [
             ("resolved", answer(node(resolved=True)), []),
             ("open", answer(node()), [THREAD]),
@@ -208,23 +217,17 @@ class CiVerdictTests(unittest.TestCase):
             ("first line, 200 characters", answer(node(body=long + "\nmore")), [{**THREAD, "text": "x" * 200}]),
             ("deleted author", answer(ghost), [{**THREAD, "author": None}]),
             ("file comment", answer(node(line=None)), [{**THREAD, "line": None}]),
-            ("owner", answer(node(association="OWNER")), [THREAD]),
-            ("member", answer(node(association="MEMBER")), [THREAD]),
-            ("contributor: no text", answer(node(association="CONTRIBUTOR")), [{**THREAD, "text": None}]),
-            ("outside user: no text", answer(node(association="NONE")), [{**THREAD, "text": None}]),
-            ("no association: no text", answer(node(association=None)), [{**THREAD, "text": None}]),
-            ("first timer: no text", answer(node(association="FIRST_TIMER")), [{**THREAD, "text": None}]),
-            ("first time contributor: no text", answer(node(association="FIRST_TIME_CONTRIBUTOR")),
-             [{**THREAD, "text": None}]),
-            ("mannequin: no text", answer(node(association="MANNEQUIN")), [{**THREAD, "text": None}]),
-            ("association key missing: no text", answer(bare), [{**THREAD, "text": None}]),
+            ("association key missing: no text", answer(bare), hidden),
             ("outside user, long line: no text", answer(node(association="NONE", body=long + "\nmore")),
-             [{**THREAD, "text": None}]),
+             hidden),
             ("member then outside user", answer(node(association="MEMBER"), node(association="NONE")),
              [THREAD, {**THREAD, "text": None}]),
             ("no comment: no text", answer(node(comments={"nodes": []})),
              [{**THREAD, "author": None, "url": None, "text": None}]),
         ]
+        rows += [(a, answer(node(association=a)), [THREAD]) for a in ("OWNER", "MEMBER")]
+        rows += [(f"{a}: no text", answer(node(association=a)), hidden)
+                 for a in ("CONTRIBUTOR", "NONE", None, "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN")]
         for name, data, want in rows:
             with self.subTest(name):
                 self.assertEqual(ci.open_threads(data), want)
@@ -234,30 +237,48 @@ def out(value) -> dict:
     return {"out": value if isinstance(value, str) else json.dumps(value)}
 
 
+def actions(*runs: dict) -> dict:
+    return out({"workflow_runs": list(runs)})
+
+
+def action(number: int, status: str = "completed", conclusion: str | None = "success", workflow: int = 1) -> dict:
+    return {"id": number, "workflow_id": workflow, "name": "CI", "status": status, "conclusion": conclusion,
+            "html_url": f"https://github.com/o/r/actions/runs/{number}"}
+
+
+def job(conclusion: str | None, name: str, number: int, status: str = "COMPLETED") -> dict:
+    return run(conclusion, status, name, f"https://github.com/o/r/actions/runs/{number}/job/5")
+
+
 def graphql(*nodes: dict) -> dict:
     return out({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": list(nodes)}}}}})
 
 
+PR_URL = "https://github.com/o/r/pull/7"
 LOG = "Setup\tinstalling\nRun\tERROR: test_widget failed\n" + "".join(f"Run\tdetail {i}\n" for i in range(40))
 THREAD_NODE = {"isResolved": False, "path": "skill/x.py", "line": 12,
                "comments": {"nodes": [{"author": {"login": "bot"}, "body": "Line one\nLine two",
-                                       "url": "https://github.com/o/r/pull/7#r1", "authorAssociation": "MEMBER"}]}}
-SCANNER_NODE = {**THREAD_NODE, "line": None,
-                "comments": {"nodes": [{**THREAD_NODE["comments"]["nodes"][0], "authorAssociation": "NONE",
-                                        "author": {"login": "github-advanced-security"}}]}}
-FAIL_LINK = "https://github.com/o/r/actions/runs/99/job/5"
+                                       "url": PR_URL + "#r1", "authorAssociation": "MEMBER"}]}}
+SHOWN = {"path": "skill/x.py", "line": 12, "author": "bot", "url": PR_URL + "#r1", "text": "Line one"}
+
+
+def commented(**comment) -> dict:
+    return {**THREAD_NODE, "comments": {"nodes": [{**THREAD_NODE["comments"]["nodes"][0], **comment}]}}
+
+
+SCANNER_NODE = {**commented(authorAssociation="NONE", author={"login": "github-advanced-security"}), "line": None}
 BUSY = {"err": "HTTP 502", "code": 1}
-PR_RECORD = {"number": 7, "url": "https://github.com/o/r/pull/7", "branch": "feat/x"}
+NO_PR = {"err": 'no pull requests found for branch "feat/x"', "code": 1}
+PR_RECORD = {"number": 7, "url": PR_URL, "branch": "feat/x"}
 
 
 class CiWaitTests(StubGh):
     def pr(self, **fields) -> dict:
-        return out(view(**{"number": 7, "url": "https://github.com/o/r/pull/7", "headRefOid": self.head,
+        return out(view(**{"number": 7, "url": PR_URL, "headRefOid": self.head,
                            "baseRefName": "main", **fields}))
 
     def wait(self, script: dict, *args: str, cwd: Path | None = None, **extra: str) -> tuple[int, dict]:
-        script = {"graphql": [graphql()], "compare": [out("0")], "rules": [out([[]])],
-                  "runs": [out([{"workflow_runs": []}])], **script}
+        script = {"graphql": [graphql()], "compare": [out("0")], "rules": [out([])], "runs": [actions()], **script}
         result = subprocess.run([sys.executable, str(DEVLOOP), "ci", "wait", "--timeout", "1", *args],
                                 cwd=cwd or self.repo, env=self.env(script, **extra), capture_output=True, text=True,
                                 timeout=60)
@@ -267,55 +288,52 @@ class CiWaitTests(StubGh):
         return ["compare" if c[:1] == ["api"] and "/compare/" in c[1] else " ".join(c[:2]) for c in self.calls()]
 
     def test_verdicts(self) -> None:
-        failed = run("FAILURE", name="acceptance", link=FAIL_LINK)
-        outsider = {**THREAD_NODE, "comments": {"nodes": [{**THREAD_NODE["comments"]["nodes"][0],
-                                                           "authorAssociation": "NONE"}]}}
+        outsider = commented(authorAssociation="NONE")
+        red, busy = self.pr(statusCheckRollup=[FAILED]), self.pr(statusCheckRollup=[PENDING])
         rows = [
             ("green", {"view": [self.pr()]}, (),
              {"state": "pass", "reason": None, "head": self.head, "threads": [], "stale_base": None,
-              "failed_job": None, "pending": [], "url": "https://github.com/o/r/pull/7"}, {"pr view": 1, "compare": 0}),
+              "failed_job": None, "pending": [], "url": PR_URL}, {"pr view": 1, "compare": 0}),
             ("conflict at once", {"view": [self.pr(mergeable="CONFLICTING", statusCheckRollup=[PENDING])]}, (),
              {"state": "conflicts", "stale_base": None}, {"pr view": 1}),
             ("open thread", {"view": [self.pr()], "graphql": [graphql(THREAD_NODE)]}, (),
-             {"state": "threads", "threads": [{"path": "skill/x.py", "line": 12, "author": "bot",
-                                               "url": "https://github.com/o/r/pull/7#r1", "text": "Line one"}]}, {}),
+             {"state": "threads", "threads": [SHOWN]}, {}),
             ("outsider thread beats a failed check",
-             {"view": [self.pr(statusCheckRollup=[failed])], "graphql": [graphql(outsider)]}, (),
-             {"state": "threads", "threads": [{"path": "skill/x.py", "line": 12, "author": "bot",
-                                               "url": "https://github.com/o/r/pull/7#r1", "text": None}]}, {}),
-            ("failed check at once", {"view": [self.pr(statusCheckRollup=[failed, PENDING])], "run": [out(LOG)],
+             {"view": [red], "graphql": [graphql(outsider)]}, (),
+             {"state": "threads", "threads": [{**SHOWN, "text": None}]}, {}),
+            ("failed check at once", {"view": [self.pr(statusCheckRollup=[FAILED, PENDING])], "run": [out(LOG)],
                                       "compare": [out("0")]}, (),
              {"state": "fail", "failed_job": "acceptance", "url": FAIL_LINK, "stale_base": False},
              {"pr view": 1, "run view": 1, "compare": 1}),
             ("status context", {"view": [self.pr(statusCheckRollup=[context("ERROR")])]}, (),
              {"state": "fail", "failed_job": "ci/x", "url": "https://ci.example/1", "first_error": None},
              {"run view": 0}),
-            ("stale base", {"view": [self.pr(statusCheckRollup=[failed])], "compare": [out("2")]}, (),
+            ("stale base", {"view": [red], "compare": [out("2")]}, (),
              {"state": "fail", "stale_base": True}, {}),
-            ("compare fails", {"view": [self.pr(statusCheckRollup=[failed])], "compare": [BUSY]}, (),
+            ("compare fails", {"view": [red], "compare": [BUSY]}, (),
              {"state": "fail", "stale_base": None}, {}),
             ("review required", {"view": [self.pr(mergeStateStatus="BLOCKED", reviewDecision="REVIEW_REQUIRED")]}, (),
              {"state": "blocked", "reason": "review-required", "stale_base": False}, {"compare": 1}),
             ("behind", {"view": [self.pr(mergeStateStatus="BEHIND")], "compare": [out("3")]}, (),
              {"state": "blocked", "reason": "behind", "stale_base": True}, {}),
-            ("change request", {"view": [self.pr(latestReviews=[{"state": "CHANGES_REQUESTED"}],
+            ("change request", {"view": [self.pr(latestReviews=CHANGES,
                                                  statusCheckRollup=[PENDING])]}, (),
              {"state": "blocked", "reason": "changes-requested"}, {"pr view": 1}),
-            ("pending, then green", {"view": [self.pr(statusCheckRollup=[PENDING]), self.pr()]}, (),
+            ("pending, then green", {"view": [busy, self.pr()]}, (),
              {"state": "pass"}, {"pr view": 2}),
             ("no check yet, then green", {"view": [self.pr(statusCheckRollup=[]), self.pr()]}, (),
              {"state": "pass"}, {"pr view": 2}),
             ("unknown, then green", {"view": [self.pr(mergeable="UNKNOWN", mergeStateStatus="UNKNOWN"), self.pr()]},
              (), {"state": "pass"}, {"pr view": 2}),
             ("outdated scanner thread, pending, then green",
-             {"view": [self.pr(statusCheckRollup=[PENDING]), self.pr()], "graphql": [graphql(SCANNER_NODE), graphql()]},
+             {"view": [busy, self.pr()], "graphql": [graphql(SCANNER_NODE), graphql()]},
              (), {"state": "pass"}, {"pr view": 2}),
             ("old head, then green", {"view": [self.pr(headRefOid="b" * 40), self.pr()]}, (),
              {"state": "pass", "head": self.head}, {"pr view": 2, "api graphql": 1}),
-            ("no pr", {"view": [{"err": 'no pull requests found for branch "feat/x"', "code": 1}]}, (),
+            ("no pr", {"view": [NO_PR]}, (),
              {"state": "no-pr"}, {}),
             ("pr view fails", {"view": [BUSY]}, (), {"state": "error", "message": "HTTP 502"}, {}),
-            ("pr view fails on a later pass", {"view": [self.pr(statusCheckRollup=[PENDING]), BUSY]}, (),
+            ("pr view fails on a later pass", {"view": [busy, BUSY]}, (),
              {"state": "error"}, {"pr view": 2}),
             ("graphql fails", {"view": [self.pr()], "graphql": [BUSY]}, (), {"state": "error"}, {}),
             ("pr view is not json", {"view": [out("not json")]}, (), {"state": "error", "message": "pr view"}, {}),
@@ -340,7 +358,7 @@ class CiWaitTests(StubGh):
                     self.assertFalse({"--watch", "rerun"} & set(call), call)
 
     def test_first_error_and_compare_call(self) -> None:
-        script = {"view": [self.pr(statusCheckRollup=[run("FAILURE", name="acceptance", link=FAIL_LINK)])],
+        script = {"view": [self.pr(statusCheckRollup=[FAILED])],
                   "run": [out(LOG)]}
         _, got = self.wait(script)
         lines = got["first_error"].splitlines()
@@ -350,21 +368,19 @@ class CiWaitTests(StubGh):
         self.assertEqual(compare[0][1], f"repos/o/r/compare/main...{self.head}")
 
     def test_first_error_falls_back_to_the_job_log(self) -> None:
-        failed = self.pr(statusCheckRollup=[run("FAILURE", name="acceptance", link=FAIL_LINK)])
+        failed = self.pr(statusCheckRollup=[FAILED])
         stamp = "2026-11-15T20:53:31.8872856Z "
         colored = f"{stamp}##[group]Run tests\n{stamp}\x1b[31;1mFAIL: test_x (mod.Class.test_x)\x1b[0m\n{stamp}##[error]exit 1\n"
         passing_first = (f"{stamp}##[group]Run lint\n{stamp}checked 0 errors\n{stamp}##[group]Run tests\n"
                          f"{stamp}FAIL: test_x (mod.Class.test_x)\n{stamp}##[error]Process completed with exit code 1.\n")
         no_marker = f"{stamp}##[group]Run lint\n{stamp}checked 0 errors\n{stamp}ok\n"
-        rows = [("run log empty", {"run": [out("")], "job": [out(LOG)]}, "Run\tERROR: test_widget failed", 1),
-                ("run log without an error line", {"run": [out("ok\n")], "job": [out(LOG)]},
-                 "Run\tERROR: test_widget failed", 1),
+        found, stamped = "Run\tERROR: test_widget failed", f"{stamp}FAIL: test_x (mod.Class.test_x)"
+        rows = [("run log empty", {"run": [out("")], "job": [out(LOG)]}, found, 1),
+                ("run log without an error line", {"run": [out("ok\n")], "job": [out(LOG)]}, found, 1),
                 ("job log fails too", {"run": [out("")], "job": [BUSY]}, None, 1),
-                ("run log has the error", {"run": [out(LOG)], "job": [out("")]}, "Run\tERROR: test_widget failed", 0),
-                ("escape sequences stripped", {"run": [out("")], "job": [out(colored)]},
-                 f"{stamp}FAIL: test_x (mod.Class.test_x)", 1),
-                ("cut to the failed step", {"run": [out("")], "job": [out(passing_first)]},
-                 f"{stamp}FAIL: test_x (mod.Class.test_x)", 1),
+                ("run log has the error", {"run": [out(LOG)], "job": [out("")]}, found, 0),
+                ("escape sequences stripped", {"run": [out("")], "job": [out(colored)]}, stamped, 1),
+                ("cut to the failed step", {"run": [out("")], "job": [out(passing_first)]}, stamped, 1),
                 ("no error marker keeps the whole log", {"run": [out("")], "job": [out(no_marker)]},
                  f"{stamp}checked 0 errors", 1)]
         for name, logs, first, job_calls in rows:
@@ -383,43 +399,99 @@ class CiWaitTests(StubGh):
                 self.assertEqual((code, got["state"], got["pending"]), (1, "timeout", pending))
 
     def test_required_checks_and_reopened_runs(self) -> None:
-        rules = out([[{"type": "required_status_checks", "parameters": {
-            "required_status_checks": [{"context": "test"}, {"context": "acceptance"}]}}]])
+        rules = out([{"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "test"}, {"context": "acceptance"}]}}])
+        seen: list[tuple[str, ...]] = []
 
-        def poll(views, runs, timeout=1, **overrides):
-            script = {"view": views, "graphql": [graphql()], "rules": [rules], "runs": runs, **overrides}
-            with mock.patch.dict(os.environ, self.env(script)), contextlib.chdir(self.repo):
+        def poll(views, runs, timeout=1, rules=rules):
+            script = {"pr view": views, "api graphql": [graphql()], "/rules/": [rules], "/runs?": runs}
+            seen.clear()
+
+            def gh(*args, **_):
+                kind = next((k for k in script if k in " ".join(args[:2])), None)
+                if kind is None:
+                    return subprocess.CompletedProcess(args, 1, "", "")
+                seen.append(args)
+                answer = script[kind].pop(0) if len(script[kind]) > 1 else script[kind][0]
+                return subprocess.CompletedProcess(args, answer.get("code", 0), answer.get("out", ""),
+                                                   answer.get("err", ""))
+
+            with mock.patch.dict(os.environ, {"DEVLOOP_TEST_CI_POLL": "0"}), mock.patch.object(ci, "gh", gh), \
+                    contextlib.chdir(self.repo):
                 return ci.wait(None, timeout)
 
-        missing = self.pr(mergeStateStatus="BLOCKED", statusCheckRollup=[run(name="scan")])
-        active = out([{"workflow_runs": [{"name": "CI", "status": "in_progress", "head_sha": self.head}]}])
-        completed = out([{"workflow_runs": [{"name": "CI", "status": "completed", "head_sha": self.head},
-                                            {"name": "CI", "status": "queued", "head_sha": "b" * 40}]}])
+        def checks(*items, **fields):
+            return self.pr(statusCheckRollup=list(items), **fields)
+
+        missing = checks(run(name="scan"), mergeStateStatus="BLOCKED")
+        running = actions(action(2, "in_progress", None))
+        completed = actions(action(1))
+        second = actions(action(2), action(1, conclusion="cancelled"))
+        reopened = actions(action(2, "in_progress", None), action(1))
+        old = [job("CANCELLED", "test", 1), job("FAILURE", "acceptance", 1)]
+        new = [job("SUCCESS", "test", 2), job("SUCCESS", "acceptance", 2)]
+        both = ["test", "acceptance"]
         rows = [
-            ("missed open", missing, [completed], "no-run", ["test", "acceptance"]),
-            ("missing despite clean state", self.pr(statusCheckRollup=[run()]), [completed], "no-run", ["acceptance"]),
-            ("reopened", self.pr(), [active], "timeout", ["CI"]),
-            ("active with missing jobs", missing, [active], "timeout", ["CI", "test", "acceptance"]),
+            ("missed open", missing, completed, "no-run", both),
+            ("missing, clean", checks(run()), completed, "no-run", ["acceptance"]),
+            ("another app pending", checks(run(None, "QUEUED", "app")), completed, "no-run", ["app", *both]),
+            ("reopened", self.pr(), running, "timeout", ["CI"]),
+            ("active, jobs missing", missing, running, "timeout", ["CI", *both]),
+            ("first failed, second runs", checks(*old), reopened, "timeout", ["CI", *both]),
+            ("second run ends after view", checks(*old), second, "no-run", both),
         ]
         for name, answer, runs, state, pending in rows:
             with self.subTest(name):
-                code, got = poll([answer], runs, 0)
+                code, got = poll([answer], [runs], 0)
                 self.assertEqual((code, got["state"], got["pending"]), (1, state, pending))
                 if state == "no-run":
                     self.assertIn("close and reopen", got["message"])
-        for name, views, runs in [("late checks", [missing, self.pr()], [completed]),
-                                  ("repeat completes", [self.pr()], [active, completed])]:
+        green = checks(run(name="test"), run(name="acceptance"))
+        link = "https://github.com/o/r/actions/runs/"
+        startup = actions(action(3, conclusion="startup_failure"))
+        passed = (0, "pass", None, PR_URL)
+        finals = [
+            ("late checks", [missing, self.pr()], [completed], passed),
+            ("repeat completes", [self.pr()], [running, completed], passed),
+            ("first failed, second green", [checks(*old, *new)], [second], passed),
+            ("replaced startup failure", [checks(run(name="test"), run(name="acceptance"))],
+             [actions(action(4), action(3, conclusion="startup_failure"))], passed),
+            ("startup failure", [checks(run(name="scan"))], [startup], (1, "fail", "CI", link + "3")),
+            ("new run fails, a job pending",
+             [checks(job("FAILURE", "test", 2), job(None, "lint", 2, "QUEUED"))], [reopened],
+             (1, "fail", "test", link + "2/job/5")),
+            ("other workflow", [checks(job("FAILURE", "test", 1))],
+             [actions(action(2, workflow=2), action(1))], (1, "fail", "test", link + "1/job/5")),
+            ("run id not in the answer", [checks(job("FAILURE", "test", 7))], [second],
+             (1, "fail", "test", link + "7/job/5")),
+            ("no run id", [checks(context("FAILURE"))], [second], (1, "fail", "ci/x", "https://ci.example/1")),
+        ]
+        for name, views, runs, want in finals:
             with self.subTest(name):
                 code, got = poll(views, runs)
-                self.assertEqual((code, got["state"], self.kinds().count("pr view")), (0, "pass", 2))
-        no_plan = {"err": "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)",
-                   "code": 1}
-        code, got = poll([self.pr()], [completed], rules=[no_plan])
+                self.assertEqual((code, got["state"], got["failed_job"], got["url"]), want)
+        no_plan = {"err": "Upgrade to GitHub Team or make this repository public to enable this feature.", "code": 1}
+        code, got = poll([self.pr()], [completed], rules=no_plan)
         self.assertEqual((code, got["state"]), (0, "pass"))
-        for result in (poll([self.pr()], [completed], rules=[BUSY]), poll([self.pr()], [BUSY])):
-            code, got = result
+        self.assertEqual([c for c in seen if "/rules/" in c[1] or "/runs?" in c[1]],
+                         [("api", f"repos/o/r/actions/runs?event=pull_request&head_sha={self.head}&per_page=100"),
+                          ("api", "repos/o/r/rules/branches/main?per_page=100")])
+        hidden = [("green", self.pr(), "error", None),
+                  ("pending", checks(PENDING), "error", None),
+                  ("blocked by a rule", self.pr(mergeStateStatus="BLOCKED"), "error", None),
+                  ("conflicts", self.pr(mergeable="CONFLICTING"), "conflicts", None),
+                  ("failed check", checks(FAILED), "fail", None),
+                  ("behind", self.pr(mergeStateStatus="BEHIND"), "blocked", "behind")]
+        for lookup, runs, answer_rules in (("rules", completed, BUSY), ("runs", BUSY, rules)):
+            for name, answer, state, reason in hidden:
+                with self.subTest(name, lookup=lookup):
+                    code, got = poll([answer], [runs], 0, answer_rules)
+                    self.assertEqual((code, got["state"], got["reason"]), (1, state, reason))
+                    if state == "error":
+                        self.assertIn("HTTP 502", got["message"])
+        with self.subTest("rules fail after the drop"):
+            code, got = poll([checks(*old, *new)], [second], 0, BUSY)
             self.assertEqual((code, got["state"]), (1, "error"))
-            self.assertIn("HTTP 502", got["message"])
 
     def test_pr_number_goes_to_pr_view(self) -> None:
         for args, third in ((("--pr", "7"), "7"), ((), "--json")):
@@ -471,13 +543,15 @@ class CiWaitTests(StubGh):
         return Path(git_dir) / "dev-loop" / "pr.json"
 
     def test_pr_record_on_every_final_state(self) -> None:
-        rows = [("pass", {"view": [self.pr(headRefName="feat/x")]}, ()),
-                ("fail", {"view": [self.pr(headRefName="feat/x", statusCheckRollup=[FAILED])], "run": [out(LOG)]}, ()),
-                ("conflicts", {"view": [self.pr(headRefName="feat/x", mergeable="CONFLICTING")]}, ()),
-                ("threads", {"view": [self.pr(headRefName="feat/x")], "graphql": [graphql(THREAD_NODE)]}, ()),
-                ("blocked", {"view": [self.pr(headRefName="feat/x", mergeStateStatus="BEHIND")]}, ()),
-                ("timeout", {"view": [self.pr(headRefName="feat/x", isDraft=True, statusCheckRollup=[PENDING])]},
-                 ("--timeout", "0.001"))]
+        def answer(**fields):
+            return {"view": [self.pr(headRefName="feat/x", **fields)]}
+
+        rows = [("pass", answer(), ()),
+                ("fail", {**answer(statusCheckRollup=[FAILED]), "run": [out(LOG)]}, ()),
+                ("conflicts", answer(mergeable="CONFLICTING"), ()),
+                ("threads", {**answer(), "graphql": [graphql(THREAD_NODE)]}, ()),
+                ("blocked", answer(mergeStateStatus="BEHIND"), ()),
+                ("timeout", answer(isDraft=True, statusCheckRollup=[PENDING]), ("--timeout", "0.001"))]
         for state, script, args in rows:
             with self.subTest(state):
                 self.record().unlink(missing_ok=True)
@@ -494,9 +568,9 @@ class CiWaitTests(StubGh):
         self.assertFalse((self.repo / ".git" / "dev-loop" / "pr.json").exists())
 
     def test_no_pr_record_without_a_pr_number(self) -> None:
-        rows = [("no pr", {"err": 'no pull requests found for branch "feat/x"', "code": 1}), ("pr view fails", BUSY),
-                ("not json", out("not json")), ("number text", self.pr(number="7")), ("number 0", self.pr(number=0)),
-                ("number true", self.pr(number=True))]
+        rows = [("no pr", NO_PR), ("pr view fails", BUSY),
+                ("not json", out("not json")),
+                *((f"number {n!r}", self.pr(number=n)) for n in ("7", 0, True))]
         for name, answer in rows:
             for before in (None, "keep\n"):
                 with self.subTest(name, before=before):
@@ -575,27 +649,22 @@ class CiGithubTests(StubGh):
             self.git("checkout", "-q", "-b", "feat/x")
             commit_config('{"delete_branch_on_merge": false}\n')
 
-        def no_main_ref() -> None:
+        def no_main_ref(data: bytes) -> None:
             self.git("branch", "-m", "main", "trunk")
-            (self.repo / "dev-loop.json").write_text('{"delete_branch_on_merge": false}\n')
+            (self.repo / "dev-loop.json").write_bytes(data)
 
         non_utf8 = b'{"delete_branch_on_merge": false, "x": "\xff"}'
-
-        def no_main_ref_non_utf8() -> None:
-            self.git("branch", "-m", "main", "trunk")
-            (self.repo / "dev-loop.json").write_bytes(non_utf8)
 
         rows = (
             ("no config", lambda: None, [self.DELETE]),
             ("waived on main", lambda: commit_config('{"delete_branch_on_merge": false}\n'), []),
-            ("true on main", lambda: commit_config('{"delete_branch_on_merge": true}\n'), [self.DELETE]),
-            ("zero on main", lambda: commit_config('{"delete_branch_on_merge": 0}\n'), [self.DELETE]),
-            ("string on main", lambda: commit_config('{"delete_branch_on_merge": "false"}\n'), [self.DELETE]),
+            *((f"{value} on main", lambda value=value: commit_config(f'{{"delete_branch_on_merge": {value}}}\n'),
+               [self.DELETE]) for value in ("true", "0", '"false"')),
             ("waived on a branch only", on_branch, [self.DELETE]),
             ("invalid JSON on main", lambda: commit_config("{not json\n"), [self.DELETE]),
-            ("no main ref, working tree file", no_main_ref, []),
+            ("no main ref, working tree file", lambda: no_main_ref(b'{"delete_branch_on_merge": false}\n'), []),
             ("non-UTF-8 on main", lambda: commit_config(non_utf8), [self.DELETE]),
-            ("no main ref, non-UTF-8 working tree file", no_main_ref_non_utf8, [self.DELETE]),
+            ("no main ref, non-UTF-8 working tree file", lambda: no_main_ref(non_utf8), [self.DELETE]),
         )
         for name, setup, want in rows:
             with self.subTest(state=name):

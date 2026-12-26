@@ -27,7 +27,7 @@ THREADS_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { reposi
 TEXT_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 SCAN_AUTHORS = {"github-advanced-security", "github-advanced-security[bot]"}
 FAILED_CHECK_STATES = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"}
-NO_RULES_PLAN = "Upgrade to GitHub Pro"
+NO_RULES_PLAN = "to enable this feature"
 BLOCKED_REASONS = {"REVIEW_REQUIRED": "review-required", "CHANGES_REQUESTED": "changes-requested"}
 
 
@@ -50,6 +50,11 @@ def check_name(item: dict) -> str | None:
 
 def check_link(item: dict) -> str | None:
     return item.get("detailsUrl") if item.get("__typename") == "CheckRun" else item.get("targetUrl")
+
+
+def run_id(link: str | None) -> str | None:
+    found = re.search(r"/runs/(\d+)", link or "")
+    return found.group(1) if found else None
 
 
 def pending_checks(view: dict) -> list[str | None]:
@@ -78,29 +83,31 @@ def outdated_scan(thread: dict) -> bool:
     return thread.get("line") is None and thread.get("author") in SCAN_AUTHORS
 
 
-def verdict(view: dict, threads: list[dict], outstanding: list[str] | None = None) -> dict | None:
+def verdict(view: dict, threads: list[dict], active: list[str], missing: list[str]) -> dict | None:
     checks = view.get("statusCheckRollup") or []
     failed = next((c for c in checks if check_state(c) == "fail"), None)
-    pending = pending_checks(view) + (outstanding or [])
-    waiting = bool(pending) or not checks or "UNKNOWN" in (view.get("mergeable"), view.get("mergeStateStatus"))
+    unsettled = bool(pending_checks(view) or active) or not checks or "UNKNOWN" in (view.get("mergeable"),
+                                                                                   view.get("mergeStateStatus"))
 
     def result(state: str, reason: str | None = None) -> dict:
-        return {"state": state, "reason": reason, "failed": failed if state == "fail" else None, "pending": pending}
+        return {"state": state, "reason": reason, "failed": failed if state == "fail" else None}
 
     if view.get("mergeable") == "CONFLICTING" or view.get("mergeStateStatus") == "DIRTY":
         return result("conflicts")
-    if threads and not (waiting and all(outdated_scan(t) for t in threads)):
+    if threads and not ((unsettled or missing) and all(outdated_scan(t) for t in threads)):
         return result("threads")
     if any(r.get("state") == "CHANGES_REQUESTED" for r in view.get("latestReviews") or []):
         return result("blocked", "changes-requested")
     if failed:
         return result("fail")
-    if waiting:
+    if unsettled:
         return None
     if view.get("isDraft"):
         return result("blocked", "draft")
     if view.get("mergeStateStatus") == "BEHIND":
         return result("blocked", "behind")
+    if missing:
+        return None
     if view.get("mergeStateStatus") == "BLOCKED":
         return result("blocked", BLOCKED_REASONS.get(view.get("reviewDecision") or "", "rule"))
     return result("pass")
@@ -130,36 +137,35 @@ def gh(*args: str, timeout: float | None = None) -> subprocess.CompletedProcess[
         return subprocess.CompletedProcess(["gh", *args], 1, "", f"gh failed: {exc}")
 
 
-def pages(endpoint: str) -> list:
-    response = gh("api", endpoint, "--paginate", "--slurp")
+def api_json(endpoint: str):
+    response = gh("api", endpoint)
     if response.returncode:
         raise ValueError(response.stderr.strip() or f"gh api {endpoint} failed")
-    data = json.loads(response.stdout)
-    if not isinstance(data, list) or not data:
-        raise ValueError(f"unexpected gh api {endpoint} answer")
-    return data
+    return json.loads(response.stdout)
 
 
 def required_contexts(slug: str, base: str) -> list[str]:
-    required = {}
+    endpoint = f"repos/{slug}/rules/branches/{quote(base, safe='')}?per_page=100"
     try:
-        answer = pages(f"repos/{slug}/rules/branches/{quote(base, safe='')}")
+        rules = api_json(endpoint)
     except ValueError as exc:
         if NO_RULES_PLAN in str(exc):
             return []
         raise
-    for page in answer:
-        for rule in page:
-            if rule["type"] == "required_status_checks":
-                for check in rule["parameters"]["required_status_checks"]:
-                    required[check["context"]] = None
-    return list(required)
+    if not isinstance(rules, list):
+        raise ValueError(f"unexpected gh api {endpoint} answer")
+    return list(dict.fromkeys(check["context"] for rule in rules if rule["type"] == "required_status_checks"
+                              for check in rule["parameters"]["required_status_checks"]))
 
 
-def active_runs(slug: str, head: str) -> list[str]:
-    endpoint = f"repos/{slug}/actions/runs?event=pull_request&head_sha={head}&per_page=100"
-    return [run["name"] for page in pages(endpoint) for run in page["workflow_runs"]
-            if run["head_sha"] == head and run["status"] != "completed"]
+def head_checks(slug: str, head: str, rollup: list[dict]) -> tuple[list[dict], list[str]]:
+    runs = api_json(f"repos/{slug}/actions/runs?event=pull_request&head_sha={head}&per_page=100")["workflow_runs"]
+    newest = {run["workflow_id"]: run for run in sorted(runs, key=lambda run: run["id"])}.values()
+    replaced = {str(run["id"]) for run in runs} - {str(run["id"]) for run in newest}
+    checks = [check for check in rollup if run_id(check.get("detailsUrl")) not in replaced]
+    checks += [{"__typename": "CheckRun", "name": run["name"], "status": "COMPLETED", "conclusion": "STARTUP_FAILURE",
+                "detailsUrl": run["html_url"]} for run in newest if run["conclusion"] == "startup_failure"]
+    return checks, [run["name"] for run in runs if run["status"] != "completed"]
 
 
 def stale_base(slug: str, base: str, head: str) -> bool | None:
@@ -208,7 +214,7 @@ def wait(pr: int | None, timeout_minutes: float) -> tuple[int, dict]:
     poll = float(os.environ.get("DEVLOOP_TEST_CI_POLL") or POLL_SECONDS)
     deadline = time.monotonic() + timeout_minutes * 60
     first = True
-    rules: dict[tuple[str, str], list[str]] = {}
+    contexts: dict[str, list[str]] = {}
     while True:
         shown = gh("pr", "view", *([str(pr)] if pr else []), "--json", VIEW_FIELDS)
         if shown.returncode != 0:
@@ -225,8 +231,7 @@ def wait(pr: int | None, timeout_minutes: float) -> tuple[int, dict]:
         match = re.search(r"/([^/]+)/([^/]+)/pull/\d+", view.get("url") or "")
         owner, name = match.groups() if match else ("", "")
         result = threads = None
-        pending = []
-        missing = []
+        active, missing, pending = [], [], []
         if view.get("headRefOid") == head:
             found = gh("api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F",
                        f"number={view.get('number')}", "-f", f"query={THREADS_QUERY}")
@@ -237,24 +242,27 @@ def wait(pr: int | None, timeout_minutes: float) -> tuple[int, dict]:
             except ValueError as exc:
                 return 1, {**payload, "message": f"gh api graphql: {exc}"}
             slug = f"{owner}/{name}"
-            key = (slug, view["baseRefName"])
+            base = view["baseRefName"]
+            failure = None
             try:
-                if key not in rules:
-                    rules[key] = required_contexts(*key)
-                active = active_runs(slug, head)
+                checks, active = head_checks(slug, head, view.get("statusCheckRollup") or [])
+                view = {**view, "statusCheckRollup": checks}
+                if base not in contexts:
+                    contexts[base] = required_contexts(slug, base)
+                seen = {check_name(check) for check in checks}
+                missing = [context for context in contexts[base] if context not in seen]
             except (KeyError, TypeError, ValueError) as exc:
-                return 1, {**payload, "message": f"gh api CI checks: {exc}"}
-            seen = {check_name(check) for check in view.get("statusCheckRollup") or []}
-            missing = [context for context in rules[key] if context not in seen]
-            pending = pending_checks(view) + active
-            result = verdict(view, threads, active + missing)
+                failure, active = exc, []
+            pending = pending_checks(view) + active + missing
+            result = verdict(view, threads, active, missing)
+            if failure and (result is None or result["state"] == "pass" or result["reason"] == "rule"):
+                return 1, {**payload, "message": f"gh api CI checks: {failure}"}
         if result is None:
             now = time.monotonic()
             if now >= deadline:
-                if missing and not pending:
-                    return 1, {**payload, "state": "no-run", "pending": missing,
+                if missing and not active:
+                    return 1, {**payload, "state": "no-run", "pending": pending,
                                "message": "Required checks are missing. If CI never started, close and reopen the PR."}
-                pending.extend(missing)
                 return 1, {**payload, "state": "timeout", "pending": pending}
             time.sleep(min(poll, deadline - now))
             continue
@@ -264,9 +272,9 @@ def wait(pr: int | None, timeout_minutes: float) -> tuple[int, dict]:
             failed = result["failed"]
             link = check_link(failed) or ""
             payload.update(failed_job=check_name(failed), url=link or payload["url"])
-            run = re.search(r"/runs/(\d+)", link)
+            run = run_id(link)
             if run:
-                payload["first_error"] = first_error(gh("run", "view", run.group(1), "--log-failed").stdout)
+                payload["first_error"] = first_error(gh("run", "view", run, "--log-failed").stdout)
             job = re.search(r"/job/(\d+)", link)
             if job and payload["first_error"] is None:
                 logs = gh("api", f"repos/{owner}/{name}/actions/jobs/{job.group(1)}/logs", "--allow-escape-sequences")
