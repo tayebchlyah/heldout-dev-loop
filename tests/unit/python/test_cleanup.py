@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import py_compile
 import shutil
 import sys
 import unittest
@@ -68,6 +69,59 @@ class CleanupTests(Sandbox):
             "main": "current", "reasons": [],
         }))
 
+    def test_rebase_drops_empty_trailer_commit(self) -> None:
+        path = self.worktree("feat/widget")
+        self.commit(path, "widget.txt", "done\n")
+        git(path, "commit", "--allow-empty", "-m", "Waiver", "-m", "Test-Time: growth")
+        self.advance_origin()
+        git(self.repo, "fetch", "origin")
+        git(self.repo, "rebase", "origin/main")
+        git(self.repo, "cherry-pick", "feat/widget^")
+        git(self.repo, "push", "origin", "main")
+
+        code, payload = self.cleanup("feat/widget")
+        self.assertEqual((code, payload["worktree"], payload["branch"]), (0, "removed", "deleted"), payload)
+        self.assertFalse(path.exists())
+        self.assertFalse(self.has_ref("refs/heads/feat/widget"))
+
+    def test_same_session_automatic_pause_allows_cleanup(self) -> None:
+        path = self.merged("feat/widget")
+        note = Path(git(path, "rev-parse", "--absolute-git-dir").strip()) / "dev-loop" / "pause.json"
+        env = {**self.env, "CLAUDE_CODE_SESSION_ID": "current"}
+        for reason, session in (("manual", "current"), ("rate_limit", "other")):
+            put(note, json.dumps({"reason": reason, "session": session}))
+            code, payload = self.cleanup("feat/widget", env=env)
+            self.assertEqual((code, payload["reasons"]), (1, ["worktree: paused", "branch: worktree-kept"]))
+            self.assertTrue(note.exists())
+        put(note, json.dumps({"reason": "rate_limit", "session": "current"}))
+        code, payload = self.cleanup("feat/widget", env=env)
+        self.assertEqual((code, payload["worktree"], payload["branch"]), (0, "removed", "deleted"), payload)
+
+    def test_only_kit_bytecode_allows_cleanup(self) -> None:
+        path = self.merged("feat/widget")
+        scripts = ".agents/skills/dev-loop/scripts"
+        for module in ("devloop.py", "seal/check.py"):
+            self.commit(path, f"{scripts}/{module}", "pass\n")
+        for source in (path / scripts).rglob("*.py"):
+            py_compile.compile(str(source), doraise=True)
+        git(path, "push", "origin", "HEAD:main")
+        for extra in (path / scripts / "__pycache__/notes.txt", path / "app/__pycache__/app.cpython-312.pyc"):
+            put(extra, "keep\n")
+            code, payload = self.cleanup("feat/widget")
+            self.assertEqual((code, payload["reasons"]), (1, ["worktree: dirty", "branch: worktree-kept"]))
+            self.assertEqual(extra.read_text(), "keep\n")
+            extra.unlink()
+        link = path / scripts / "__pycache__/other.cpython-312.pyc"
+        link.symlink_to(path / "GLOSSARY.md")
+        self.assertEqual(self.cleanup("feat/widget")[1]["reasons"], ["worktree: dirty", "branch: worktree-kept"])
+        link.unlink()
+        excludes = self.root / "excludes"
+        put(excludes, "*.scratch\n")
+        git(self.repo, "config", "core.excludesFile", str(excludes))
+        put(path / "notes.scratch", "ignored by the user\n")
+        code, payload = self.cleanup("feat/widget")
+        self.assertEqual((code, payload["worktree"], payload["branch"]), (0, "removed", "deleted"), payload)
+
     def test_repo_may_name_any_checkout_folder(self) -> None:
         keep = self.worktree("feat/keep", "keeper")
         self.commit(self.repo, "sub/a.txt", "a\n")
@@ -83,6 +137,7 @@ class CleanupTests(Sandbox):
     def test_kept_worktree_states(self) -> None:
         def unmerged(path: Path) -> None:
             self.commit(path, "local.txt", "local\n")
+            git(path, "commit", "--allow-empty", "-m", "Empty tip")
 
         def modified(path: Path) -> None:
             put(path / "GLOSSARY.md", "# Changed\n")
