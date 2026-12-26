@@ -462,10 +462,12 @@ class GateTempLeakTests(unittest.TestCase):
 
 
 class GateFailureReportTests(unittest.TestCase):
-    def run_gate(self, repo: Path, reports: Path | None) -> subprocess.CompletedProcess:
+    def run_gate(self, repo: Path, reports: Path | None, tmpdir: str | None = None) -> subprocess.CompletedProcess:
         env = {k: v for k, v in os.environ.items() if k not in ("DEVLOOP_REPORT_DIR", "GATE_SCOPE")}
         if reports:
             env["DEVLOOP_REPORT_DIR"] = str(reports)
+        if tmpdir is not None:
+            env["TMPDIR"] = tmpdir
         return subprocess.run(["bash", "scripts/gate.sh"], cwd=repo, capture_output=True, text=True,
                               env=env, timeout=60)
 
@@ -516,6 +518,35 @@ class GateFailureReportTests(unittest.TestCase):
             self.assertEqual(run.returncode, 1)
             self.assertEqual(run.stdout.strip(), "FAILED setup: run npm ci && npx playwright install chromium")
 
+    def test_the_suites_run_in_a_folder_under_tmpdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(Path(tmp).resolve(),
+                                  "import os\nprint('SUITE-TMP', os.path.dirname(os.environ['TMPDIR']))\n")
+            tmpdir = repo / "sandbox tmp"
+            tmpdir.mkdir()
+            for value in (f"{tmpdir}/", "sandbox tmp"):
+                with self.subTest(tmpdir=value):
+                    run = self.run_gate(repo, None, value)
+                    self.assertIn(f"SUITE-TMP {tmpdir}\n", run.stdout, run.stdout + run.stderr)
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    self.assertEqual(list(tmpdir.glob("dev-loop.*")), [])
+
+    def test_a_failed_mktemp_stops_before_the_suites(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = self.make_repo(root, "print('SKILL-RAN')\n")
+            run = self.run_gate(repo, None, str(root / "missing"))
+            self.assertIn("FAILED setup: mktemp", run.stdout, run.stdout + run.stderr)
+            self.assertNotIn("SKILL-RAN", run.stdout)
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+
+    def test_a_suite_with_no_exit_code_fails_the_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(Path(tmp).resolve(), "import os, signal\nos.kill(os.getppid(), signal.SIGKILL)\n")
+            run = self.run_gate(repo, None)
+            self.assertIn("FAILED py: the suite left no exit code", run.stdout, run.stdout + run.stderr)
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+
 
 class TempLeakRuleTests(unittest.TestCase):
     def test_temp_leak_lists_leftovers_one_per_line(self) -> None:
@@ -546,7 +577,8 @@ class TempLeakRuleTests(unittest.TestCase):
 class AcceptanceTempLeakTests(unittest.TestCase):
     LEAK = "temp leak, the tests left in TMPDIR:\n"
 
-    def run_acceptance(self, root: Path, py: str, node: str, report: bool = True) -> subprocess.CompletedProcess:
+    def run_acceptance(self, root: Path, py: str, node: str, report: bool = True,
+                       tmpdir: str | None = None) -> subprocess.CompletedProcess:
         caller, suite = root / "caller tmp", root / "suite"
         caller.mkdir()
         put(suite / "test_fix.py", "import os, json, tempfile, unittest\n\n\nclass Fix(unittest.TestCase):\n"
@@ -556,7 +588,7 @@ class AcceptanceTempLeakTests(unittest.TestCase):
             "import { tmpdir } from 'node:os';\nimport { join } from 'node:path';\n"
             f"test('it', () => {{ {node} }});\n")
         env = {k: v for k, v in os.environ.items() if k not in ("DEVLOOP_REPORT_DIR", "GATE_SCOPE")}
-        env.update(TMPDIR=str(caller), SEEN=str(root / "seen.json"), DEVLOOP_SUITE_LOCK_HELD="1")
+        env.update(TMPDIR=tmpdir or str(caller), SEEN=str(root / "seen.json"), DEVLOOP_SUITE_LOCK_HELD="1")
         if report:
             (root / "reports").mkdir()
             env["DEVLOOP_REPORT_DIR"] = str(root / "reports")
@@ -577,15 +609,27 @@ class AcceptanceTempLeakTests(unittest.TestCase):
         return run.stdout.partition(self.LEAK)[2].splitlines()
 
     def test_tests_run_in_an_empty_scratch_that_goes(self) -> None:
+        for relative in (False, True):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                run = self.run_acceptance(
+                    root, "json.dump({'dir': os.environ['TMPDIR'], "
+                    "'entries': os.listdir(tempfile.gettempdir())}, open(os.environ['SEEN'], 'w'))", "",
+                    tmpdir=os.path.relpath(root / "caller tmp", ROOT) if relative else None)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                seen = json.loads((root / "seen.json").read_text())
+                self.assertEqual(seen["entries"], [])
+                self.assertTrue(os.path.isabs(seen["dir"]), seen["dir"])
+                self.assertEqual(os.path.realpath(os.path.dirname(seen["dir"])), str(root / "caller tmp"))
+                self.assertFalse(os.path.exists(seen["dir"]))
+
+    def test_a_failed_mktemp_stops_before_the_suites(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            run = self.run_acceptance(root, "json.dump({'dir': tempfile.gettempdir(), "
-                                      "'entries': os.listdir(tempfile.gettempdir())}, open(os.environ['SEEN'], 'w'))", "")
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            seen = json.loads((root / "seen.json").read_text())
-            self.assertEqual(seen["entries"], [])
-            self.assertNotEqual(os.path.realpath(seen["dir"]), os.path.realpath(root / "caller tmp"))
-            self.assertFalse(os.path.exists(seen["dir"]))
+            run = self.run_acceptance(root, "open(os.environ['SEEN'], 'w')", "", tmpdir=str(root / "missing"))
+            self.assertIn("FAILED setup: mktemp", run.stdout, run.stdout + run.stderr)
+            self.assertFalse((root / "seen.json").exists())
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
 
     def test_python_leak_fails_with_one_failing_case(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

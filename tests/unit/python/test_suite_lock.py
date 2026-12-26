@@ -291,46 +291,17 @@ class SuiteLockTests(unittest.TestCase):
                              env=env(), timeout=20)
         self.assertEqual((run.stdout, run.stderr, run.returncode), ("got\n", "", 0))
 
-    def run_script(self, name: str, skill: str, **extra: str) -> subprocess.CompletedProcess:
-        repo = self.main
-        for script in (name, "temp_leak.sh"):
-            put(repo / "scripts" / script, (ROOT / "scripts" / script).read_text())
-        put(repo / "tests" / "unit" / "python" / "test_dev_loop.py", skill)
-        put(repo / "tests" / "unit" / "node" / "a.test.mjs", "")
-        (repo / "node_modules" / "playwright").mkdir(parents=True, exist_ok=True)
-        clean = {k: v for k, v in env().items() if k not in ("DEVLOOP_REPORT_DIR", "GATE_SCOPE")}
-        return subprocess.run(["bash", f"scripts/{name}", "tests/unit/node"], cwd=repo, capture_output=True, text=True,
-                              timeout=60, env={**clean, **extra})
-
     def test_gate_copied_alone_runs_with_no_lock(self) -> None:
-        run = self.run_script("gate.sh", "print('SKILL-RAN')\n")
+        repo = self.main
+        put(repo / "scripts" / "gate.sh", (ROOT / "scripts" / "gate.sh").read_text())
+        put(repo / "tests" / "unit" / "python" / "test_dev_loop.py", "print('SKILL-RAN')\n")
+        put(repo / "tests" / "unit" / "node" / "a.test.mjs", "")
+        (repo / "node_modules" / "playwright").mkdir(parents=True)
+        run = subprocess.run(["bash", "scripts/gate.sh"], cwd=repo, capture_output=True, text=True, timeout=60,
+                             env={k: v for k, v in env().items() if k not in ("DEVLOOP_REPORT_DIR", "GATE_SCOPE")})
         self.assertIn("SKILL-RAN", run.stdout, run.stdout + run.stderr)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertFalse((self.main / ".git" / "dev-loop" / "suite.lock").exists())
-
-    def test_the_suites_run_in_a_folder_under_tmpdir(self) -> None:
-        tmpdir = self.main.parent / "sandbox tmp"
-        tmpdir.mkdir()
-        for name in ("gate.sh", "acceptance.sh"):
-            with self.subTest(script=name):
-                run = self.run_script(name, "import os\nprint('SUITE-TMP', os.path.dirname(os.environ['TMPDIR']))\n",
-                                      TMPDIR=f"{tmpdir}/")
-                self.assertIn(f"SUITE-TMP {tmpdir}\n", run.stdout, run.stdout + run.stderr)
-                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-                self.assertEqual(list(tmpdir.glob("dev-loop.*")), [])
-
-    def test_a_failed_mktemp_stops_before_the_suites(self) -> None:
-        for name in ("gate.sh", "acceptance.sh"):
-            with self.subTest(script=name):
-                run = self.run_script(name, "print('SKILL-RAN')\n", TMPDIR=str(self.main.parent / "missing"))
-                self.assertIn("FAILED setup: mktemp", run.stdout, run.stdout + run.stderr)
-                self.assertNotIn("SKILL-RAN", run.stdout)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-
-    def test_a_suite_with_no_exit_code_fails_the_gate(self) -> None:
-        run = self.run_script("gate.sh", "import os, signal\nos.kill(os.getppid(), signal.SIGKILL)\n")
-        self.assertIn("FAILED py: the suite left no exit code", run.stdout, run.stdout + run.stderr)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertFalse((repo / ".git" / "dev-loop" / "suite.lock").exists())
 
     def test_a_nested_run_takes_no_lock(self) -> None:
         self.hold(self.main)

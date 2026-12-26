@@ -55,6 +55,7 @@ if [ $node$py != 00 ] && [ -f scripts/suite_lock.sh ]; then
 fi
 
 tmp=${TMPDIR:-/tmp} out="" scratch=""
+case "$tmp" in /*) ;; *) tmp=$PWD/$tmp ;; esac
 trap 'rm -rf "$out" "$scratch"' EXIT
 if ! { out=$(mktemp -d "${tmp%/}/dev-loop.XXXXXX") && scratch=$(mktemp -d "${tmp%/}/dev-loop.XXXXXX"); }; then
   echo "FAILED setup: mktemp cannot make a folder in $tmp"

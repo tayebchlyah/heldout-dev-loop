@@ -19,6 +19,7 @@ folder=${1:-tests/acceptance}
 shard=${DEVLOOP_TEST_SHARD:-}
 unset DEVLOOP_TEST_SHARD
 tmp=${TMPDIR:-/tmp} scratch="" out=""
+case "$tmp" in /*) ;; *) tmp=$PWD/$tmp ;; esac
 trap 'rm -rf "$scratch" "$out"' EXIT
 if ! { scratch=$(mktemp -d "${tmp%/}/dev-loop.XXXXXX") && out=$(mktemp -d "${tmp%/}/dev-loop.XXXXXX"); }; then
   echo "FAILED setup: mktemp cannot make a folder in $tmp"
