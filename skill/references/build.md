@@ -48,4 +48,6 @@ A prompt with a `Build run:` line is a build child. It opens no issue, makes no 
 
 A build child must never end a turn while a subagent or background run is live (one it started): a headless child ends with its turn. Claude: every `Agent` call with `run_in_background: false`; a command that can pass the 10 min foreground limit runs with `run_in_background`, then a `Monitor` until-loop waits for it in the same turn. Codex: wait for each agent and each background shell before the turn ends. The `references/claude.md` Waits rule (end the turn, the notification counts as watched) does not apply in a build child.
 
+After its merge, a build child never runs `cleanup` and never tells the user to run it (Stage 7 post-merge step 5): the supervisor runs it when the child ends. Report line: `cleanup: by the build supervisor`.
+
 The kit comes from `main`: a child loads the kit installed on `main`, never a user-level or caller copy.
