@@ -72,15 +72,15 @@
 # skill-wall of the kit (#274): the walled_skills list of dev-loop.json at the main ref must hold it. No kit
 # CLI, a CLI error or output that is not a JSON object: a deny. Checked in Claude Code 2.1.310: a shell line
 # of a skill runs outside the Bash wall, and Skill loads the main checkout copy in an EnterWorktree session,
-# the worktree copy in a session that starts there. So every checkout Skill can load from must equal the main
-# ref: the worktree of cwd, the session start folder ($CLAUDE_PROJECT_DIR) and the main checkout. The scan
-# denies context: fork, a shell line, a hooks key, an @ mention (an @ not inside a word, or right after an args placeholder) and an odd frontmatter shape. An @ in Skill args
+# the worktree copy in a session that starts there. So the full skill folder, not only SKILL.md, must equal
+# the main ref in every checkout Skill can load from: the worktree of cwd, the session start folder
+# ($CLAUDE_PROJECT_DIR) and the main checkout. The scan reads only SKILL.md and denies context: fork, a shell line, a hooks key, an @ mention (an @ not inside a word, or right after an args placeholder) and an odd frontmatter shape. An @ in Skill args
 # expands to a file attachment past every hook and the audit, through a symlink too, so any @ in the args
 # of an implementer Skill call is denied before the name test; other subagents get the name rule on args. spec-tester: every Skill call is denied. A skill denial
 # is no stop. The main session and every other subagent keep these tools. Not walled: a general-purpose
 # subagent can still start a spec-tester fork; a Bash edit of the plugin cache copy of an allowed skill; a
 # project skill folder whose name imitates an allowed name; a personal skill with a listed name; a change of
-# the file between the check and the load; a local move of the main ref; a branch edit of the kit devloop.py; a cached skill body, until the skill watcher reloads it, passes the check
+# a skill folder file between the check and the load or a later Read; a local move of the main ref; a branch edit of the kit devloop.py; a cached skill body, until the skill watcher reloads it, passes the check
 # after the file is restored; a skills: field of an agent file preloads text with no Skill call; a session
 # started in a subfolder loads no root settings, so it has no wall.
 # No wall on a nested harness started from the shell (claude -p, codex exec, another agent CLI): the
