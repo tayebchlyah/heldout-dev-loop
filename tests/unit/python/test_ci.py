@@ -106,7 +106,8 @@ def view(**fields) -> dict:
 
 
 PENDING = run(None, "IN_PROGRESS", "test")
-FAIL_LINK = "https://github.com/o/r/actions/runs/99/job/5"
+RUNS = "https://github.com/o/r/actions/runs/"
+FAIL_LINK = RUNS + "99/job/5"
 FAILED = run("FAILURE", name="acceptance", link=FAIL_LINK)
 THREAD = {"path": "skill/x.py", "line": 12, "author": "bot", "url": "u", "text": "Line one"}
 CHANGES = [{"state": "CHANGES_REQUESTED"}]
@@ -243,11 +244,11 @@ def actions(*runs: dict) -> dict:
 
 def action(number: int, status: str = "completed", conclusion: str | None = "success", workflow: int = 1) -> dict:
     return {"id": number, "workflow_id": workflow, "name": "CI", "status": status, "conclusion": conclusion,
-            "html_url": f"https://github.com/o/r/actions/runs/{number}"}
+            "html_url": f"{RUNS}{number}"}
 
 
 def job(conclusion: str | None, name: str, number: int, status: str = "COMPLETED") -> dict:
-    return run(conclusion, status, name, f"https://github.com/o/r/actions/runs/{number}/job/5")
+    return run(conclusion, status, name, f"{RUNS}{number}/job/5")
 
 
 def graphql(*nodes: dict) -> dict:
@@ -330,8 +331,7 @@ class CiWaitTests(StubGh):
              (), {"state": "pass"}, {"pr view": 2}),
             ("old head, then green", {"view": [self.pr(headRefOid="b" * 40), self.pr()]}, (),
              {"state": "pass", "head": self.head}, {"pr view": 2, "api graphql": 1}),
-            ("no pr", {"view": [NO_PR]}, (),
-             {"state": "no-pr"}, {}),
+            ("no pr", {"view": [NO_PR]}, (), {"state": "no-pr"}, {}),
             ("pr view fails", {"view": [BUSY]}, (), {"state": "error", "message": "HTTP 502"}, {}),
             ("pr view fails on a later pass", {"view": [busy, BUSY]}, (),
              {"state": "error"}, {"pr view": 2}),
@@ -358,9 +358,7 @@ class CiWaitTests(StubGh):
                     self.assertFalse({"--watch", "rerun"} & set(call), call)
 
     def test_first_error_and_compare_call(self) -> None:
-        script = {"view": [self.pr(statusCheckRollup=[FAILED])],
-                  "run": [out(LOG)]}
-        _, got = self.wait(script)
+        _, got = self.wait({"view": [self.pr(statusCheckRollup=[FAILED])], "run": [out(LOG)]})
         lines = got["first_error"].splitlines()
         self.assertEqual((lines[0], len(lines)), ("Run\tERROR: test_widget failed", 30))
         self.assertIn(["run", "view", "99", "--log-failed"], self.calls())
@@ -446,52 +444,52 @@ class CiWaitTests(StubGh):
                 self.assertEqual((code, got["state"], got["pending"]), (1, state, pending))
                 if state == "no-run":
                     self.assertIn("close and reopen", got["message"])
-        green = checks(run(name="test"), run(name="acceptance"))
-        link = "https://github.com/o/r/actions/runs/"
         startup = actions(action(3, conclusion="startup_failure"))
         passed = (0, "pass", None, PR_URL)
         finals = [
             ("late checks", [missing, self.pr()], [completed], passed),
             ("repeat completes", [self.pr()], [running, completed], passed),
             ("first failed, second green", [checks(*old, *new)], [second], passed),
-            ("replaced startup failure", [checks(run(name="test"), run(name="acceptance"))],
+            ("replaced startup failure", [self.pr()],
              [actions(action(4), action(3, conclusion="startup_failure"))], passed),
-            ("startup failure", [checks(run(name="scan"))], [startup], (1, "fail", "CI", link + "3")),
+            ("startup failure", [checks(run(name="scan"))], [startup], (1, "fail", "CI", RUNS + "3")),
             ("new run fails, a job pending",
              [checks(job("FAILURE", "test", 2), job(None, "lint", 2, "QUEUED"))], [reopened],
-             (1, "fail", "test", link + "2/job/5")),
+             (1, "fail", "test", RUNS + "2/job/5")),
             ("other workflow", [checks(job("FAILURE", "test", 1))],
-             [actions(action(2, workflow=2), action(1))], (1, "fail", "test", link + "1/job/5")),
+             [actions(action(2, workflow=2), action(1))], (1, "fail", "test", RUNS + "1/job/5")),
             ("run id not in the answer", [checks(job("FAILURE", "test", 7))], [second],
-             (1, "fail", "test", link + "7/job/5")),
+             (1, "fail", "test", RUNS + "7/job/5")),
             ("no run id", [checks(context("FAILURE"))], [second], (1, "fail", "ci/x", "https://ci.example/1")),
         ]
         for name, views, runs, want in finals:
             with self.subTest(name):
                 code, got = poll(views, runs)
                 self.assertEqual((code, got["state"], got["failed_job"], got["url"]), want)
-        no_plan = {"err": "Upgrade to GitHub Team or make this repository public to enable this feature.", "code": 1}
-        code, got = poll([self.pr()], [completed], rules=no_plan)
-        self.assertEqual((code, got["state"]), (0, "pass"))
+        poll([self.pr()], [completed])
         self.assertEqual([c for c in seen if "/rules/" in c[1] or "/runs?" in c[1]],
                          [("api", f"repos/o/r/actions/runs?event=pull_request&head_sha={self.head}&per_page=100"),
                           ("api", "repos/o/r/rules/branches/main?per_page=100")])
-        hidden = [("green", self.pr(), "error", None),
-                  ("pending", checks(PENDING), "error", None),
-                  ("blocked by a rule", self.pr(mergeStateStatus="BLOCKED"), "error", None),
+        failing = [("green", self.pr(), "pass", None),
+                  ("pending", checks(PENDING), "timeout", None),
+                  ("blocked by a rule", self.pr(mergeStateStatus="BLOCKED"), "blocked", "rule"),
                   ("conflicts", self.pr(mergeable="CONFLICTING"), "conflicts", None),
                   ("failed check", checks(FAILED), "fail", None),
                   ("behind", self.pr(mergeStateStatus="BEHIND"), "blocked", "behind")]
         for lookup, runs, answer_rules in (("rules", completed, BUSY), ("runs", BUSY, rules)):
-            for name, answer, state, reason in hidden:
+            for name, answer, state, reason in failing:
                 with self.subTest(name, lookup=lookup):
                     code, got = poll([answer], [runs], 0, answer_rules)
-                    self.assertEqual((code, got["state"], got["reason"]), (1, state, reason))
-                    if state == "error":
-                        self.assertIn("HTTP 502", got["message"])
-        with self.subTest("rules fail after the drop"):
-            code, got = poll([checks(*old, *new)], [second], 0, BUSY)
-            self.assertEqual((code, got["state"]), (1, "error"))
+                    self.assertEqual((code, got["state"], got["reason"]), (int(state != "pass"), state, reason))
+                    self.assertEqual(got["message"], f"{lookup} not read: HTTP 502")
+        for name, answer, runs, answer_rules, state in (
+                ("rules fail after the drop", checks(*old, *new), second, BUSY, "pass"),
+                ("rules fail, a run active", self.pr(), running, BUSY, "timeout"),
+                ("runs fail, a context missing", missing, BUSY, rules, "timeout")):
+            with self.subTest(name):
+                self.assertEqual(poll([answer], [runs], 0, answer_rules)[1]["state"], state)
+        with self.subTest("a later poll reads the runs"):
+            self.assertNotIn("message", poll([self.pr(mergeable="UNKNOWN"), self.pr()], [BUSY, completed])[1])
 
     def test_pr_number_goes_to_pr_view(self) -> None:
         for args, third in ((("--pr", "7"), "7"), ((), "--json")):

@@ -27,7 +27,6 @@ THREADS_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { reposi
 TEXT_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 SCAN_AUTHORS = {"github-advanced-security", "github-advanced-security[bot]"}
 FAILED_CHECK_STATES = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"}
-NO_RULES_PLAN = "to enable this feature"
 BLOCKED_REASONS = {"REVIEW_REQUIRED": "review-required", "CHANGES_REQUESTED": "changes-requested"}
 
 
@@ -146,12 +145,7 @@ def api_json(endpoint: str):
 
 def required_contexts(slug: str, base: str) -> list[str]:
     endpoint = f"repos/{slug}/rules/branches/{quote(base, safe='')}?per_page=100"
-    try:
-        rules = api_json(endpoint)
-    except ValueError as exc:
-        if NO_RULES_PLAN in str(exc):
-            return []
-        raise
+    rules = api_json(endpoint)
     if not isinstance(rules, list):
         raise ValueError(f"unexpected gh api {endpoint} answer")
     return list(dict.fromkeys(check["context"] for rule in rules if rule["type"] == "required_status_checks"
@@ -231,7 +225,7 @@ def wait(pr: int | None, timeout_minutes: float) -> tuple[int, dict]:
         match = re.search(r"/([^/]+)/([^/]+)/pull/\d+", view.get("url") or "")
         owner, name = match.groups() if match else ("", "")
         result = threads = None
-        active, missing, pending = [], [], []
+        active, missing, pending, unread = [], [], [], []
         if view.get("headRefOid") == head:
             found = gh("api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F",
                        f"number={view.get('number')}", "-f", f"query={THREADS_QUERY}")
@@ -243,24 +237,28 @@ def wait(pr: int | None, timeout_minutes: float) -> tuple[int, dict]:
                 return 1, {**payload, "message": f"gh api graphql: {exc}"}
             slug = f"{owner}/{name}"
             base = view["baseRefName"]
-            failure = None
+            checks = view.get("statusCheckRollup") or []
             try:
-                checks, active = head_checks(slug, head, view.get("statusCheckRollup") or [])
+                checks, active = head_checks(slug, head, checks)
                 view = {**view, "statusCheckRollup": checks}
+            except (KeyError, TypeError, ValueError) as exc:
+                unread.append(f"runs not read: {exc}")
+            try:
                 if base not in contexts:
                     contexts[base] = required_contexts(slug, base)
                 seen = {check_name(check) for check in checks}
                 missing = [context for context in contexts[base] if context not in seen]
             except (KeyError, TypeError, ValueError) as exc:
-                failure, active = exc, []
+                unread.append(f"rules not read: {exc}")
             pending = pending_checks(view) + active + missing
             result = verdict(view, threads, active, missing)
-            if failure and (result is None or result["state"] == "pass" or result["reason"] == "rule"):
-                return 1, {**payload, "message": f"gh api CI checks: {failure}"}
+        payload.pop("message", None)
+        if unread:
+            payload["message"] = "; ".join(unread)
         if result is None:
             now = time.monotonic()
             if now >= deadline:
-                if missing and not active:
+                if missing and not active and not unread:
                     return 1, {**payload, "state": "no-run", "pending": pending,
                                "message": "Required checks are missing. If CI never started, close and reopen the PR."}
                 return 1, {**payload, "state": "timeout", "pending": pending}
