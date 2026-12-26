@@ -274,24 +274,27 @@ def compose_config(top: Path, env: Mapping[str, str], *files: str) -> dict:
         return json.loads(docker(top, env, *words, "--format", "json"))
     except RuntimeError as missing:
         try:
-            return json.loads(docker(top, env, *words, "--no-interpolate", "--format", "json"))
+            config = json.loads(docker(top, env, *words, "--no-interpolate", "--format", "json"))
         except RuntimeError:
             raise missing from None
+    config["services"] = {name: service for name, service in config["services"].items()
+                          if "test" in (service.get("profiles") or ["test"])}
+    return config
 
 
-def service_ids(top: Path, env: Mapping[str, str], services: list[str]) -> dict[str, list[str]]:
-    return {svc: docker(top, env, "compose", "--profile", "test", "ps", "-a", "-q", svc).split() for svc in services}
+def service_ids(top: Path, env: Mapping[str, str], services: list[str], name: str) -> dict[str, list[str]]:
+    def under(env: Mapping[str, str]) -> dict[str, list[str]]:
+        return {svc: docker(top, env, "compose", "--profile", "test", "ps", "-a", "-q", svc).split()
+                for svc in services}
 
-
-def named_service_ids(top: Path, env: Mapping[str, str], services: list[str], name: str | None) -> dict[str, list[str]]:
     try:
-        return service_ids(top, env, services)
-    except RuntimeError:
-        raw = json.loads(docker(top, env, "compose", "--profile", "test", "config", "--no-interpolate",
-                                "--no-normalize", "--format", "json"))
-        if not name or "$" in (raw.get("name") or ""):
-            raise
-        return service_ids(top, {**env, "COMPOSE_PROJECT_NAME": name}, services)
+        return under(env)
+    except RuntimeError as first:
+        ids = under({**env, "COMPOSE_PROJECT_NAME": name})
+        if any(ids.values()):
+            return ids
+        raise RuntimeError(f"{first}; no container under compose project {name}: "
+                           "map commands.compose_project in dev-loop.json") from None
 
 
 def service_check(top: Path, env: Mapping[str, str]) -> dict:
@@ -302,7 +305,7 @@ def service_check(top: Path, env: Mapping[str, str]) -> dict:
     build = sorted(name for name, service in config["services"].items() if "build" in service)
     if not build:
         return {"state": "skipped", "reason": "no-build-service"}
-    ids = named_service_ids(top, env, build, config.get("name"))
+    ids = service_ids(top, env, build, config.get("name", ""))
     if not any(ids.values()):
         return {"state": "skipped", "reason": "no-container"}
     inspected = json.loads(docker(top, env, "inspect", *(i for found in ids.values() for i in found)))

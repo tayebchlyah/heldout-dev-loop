@@ -24,8 +24,9 @@ if spec.get("required") and "--no-interpolate" not in args and (key == "config" 
 if key == "ps" and spec.get("required") and os.environ["COMPOSE_PROJECT_NAME"] != "acme":
     sys.exit()
 if key == "config":
-    name = spec.get("raw_name", "acme") if "--no-normalize" in args else "acme"
-    print(json.dumps({"name": name, "services": spec["services"]}))
+    services = {name: s for name, s in spec["services"].items()
+                if "--no-interpolate" in args or "test" in (s.get("profiles") or ["test"])}
+    print(json.dumps({"name": "acme", "services": services}))
 elif key == "ps":
     print("\\n".join(spec["ps"].get(args[-1], [])))
 else:
@@ -140,19 +141,19 @@ class StaleCheckTests(RepoCase):
 
     def test_required_variable_missing(self) -> None:
         fresh, stale = "2026-10-02T11:00:00Z", "2026-10-02T09:00:00Z"
-        rows = [("new api", fresh, {}, "fresh"), ("old api", stale, {}, "stale"),
-                ("no container", None, {}, "skipped"), ("no name key", fresh, {"raw_name": None}, "fresh"),
-                ("variable in the name", stale, {"raw_name": "${BRAND}-x"}, "error")]
-        for name, api, extra, state in rows:
+        services = {"api": {"build": {"context": "."}}, "tool": {"build": {"context": "."}, "profiles": ["dev"]}}
+        beside = {"services": services, "ps": {"api": [API_ID[:12]], "tool": [DB_ID[:12]]},
+                  "inspect": [{"Id": API_ID, "Created": fresh}, {"Id": DB_ID, "Created": stale}]}
+        rows = [("new api", fresh, {}, "fresh", ["api"], []), ("old api", stale, {}, "stale", ["api"], []),
+                ("no container", None, {}, "error", None, ["BRAND", "project acme", "compose_project"]),
+                ("old dev profile api", fresh, beside, "fresh", ["api"], [])]
+        for name, api, extra, state, checked, needles in rows:
             with self.subTest(name):
                 self.docker(api=api, required=True, **extra)
                 out = stale_check(self.repo, self.env, None)
-                self.assertEqual(out["state"], state, out)
-                self.assertEqual("BRAND" in out.get("message", ""), state == "error")
-        self.docker(api=fresh, required=True)
-        (self.repo / "fixture.xml").write_text(junit([]))
-        code, out, _ = self.devloop("acceptance", cwd=self.repo, env=self.env)
-        self.assertEqual((code, out["counted"], out["stale"]["state"]), (0, True, "fresh"))
+                self.assertEqual((out["state"], out.get("checked")), (state, checked), out)
+                for needle in needles:
+                    self.assertIn(needle, out["message"])
 
     def test_bad_time_error(self) -> None:
         self.docker(api="yesterday")
@@ -184,7 +185,9 @@ if key == "config" and spec.get("required") and "--no-interpolate" not in args:
     sys.exit("required variable BRAND is missing a value")
 labels = [(c["Id"], c["Config"]["Labels"]) for c in spec["containers"]]
 if key == "config":
-    print(json.dumps({"services": spec["services"]}))
+    services = {name: s for name, s in spec["services"].items()
+                if "--no-interpolate" in args or "test" in (s.get("profiles") or ["test"])}
+    print(json.dumps({"services": services}))
 elif key == "ps" and "--filter" in args:
     name = args[-1].removeprefix("label=com.docker.compose.project=")
     print("\\n".join(i for i, label in labels if label.get("com.docker.compose.project") == name))
@@ -275,10 +278,16 @@ class ProjectStaleCheckTests(RepoCase):
         self.assertEqual(self.calls()[-1][:3], ["compose", "-p", "acme wt"])
 
     def test_required_variable_missing(self) -> None:
-        for created, state in ((AFTER, "fresh"), (BEFORE, "stale")):
-            with self.subTest(state):
-                self.spec([self.box(1, "api", created)], required=True)
-                self.assertEqual(stale_check(self.repo, self.env, KEY)["state"], state)
+        services = {"api": {"build": {"context": "."}}, "tool": {"build": {"context": "."}, "profiles": ["dev"]}}
+        rows = [("new api", [self.box(1, "api", AFTER)], "fresh", ["api"]),
+                ("old api", [self.box(1, "api", BEFORE)], "stale", ["api"]),
+                ("no container", [], "skipped", None),
+                ("old dev profile api", [self.box(1, "api", AFTER), self.box(2, "tool", BEFORE)], "fresh", ["api"])]
+        for name, containers, state, checked in rows:
+            with self.subTest(name):
+                self.spec(containers, services, required=True)
+                out = stale_check(self.repo, self.env, KEY)
+                self.assertEqual((out["state"], out.get("checked")), (state, checked), out)
 
     def test_errors(self) -> None:
         top = str(self.repo)
