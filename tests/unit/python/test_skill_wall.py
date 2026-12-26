@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from test_devloop import DEVLOOP, git, put
 from test_search_wall import search_repo
@@ -17,7 +19,8 @@ from seal import skills  # noqa: E402
 
 ALLOW = {"deny": False, "reason": None}
 PLAIN = "---\nname: pg-guide\ndescription: x\n---\nUse the index.\n"
-SKILL = ".claude/skills/pg-guide/SKILL.md"
+FOLDER = ".claude/skills/pg-guide"
+SKILL = f"{FOLDER}/SKILL.md"
 CONFIG = '{"version": "3.0.0", "walled_skills": ["pg-guide"]}\n'
 
 
@@ -56,6 +59,9 @@ def denied(reason: str) -> dict:
     return {"deny": True, "reason": reason}
 
 
+DENY = denied("differs from the main ref")
+
+
 class SkillWallTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -74,6 +80,25 @@ class SkillWallTests(unittest.TestCase):
         (top / ".claude" / "skills" / "pg-guide").symlink_to(target)
         commit(top)
         return top
+
+    def folder_repo(self, folder: str = FOLDER, held: tuple[tuple[str, str], ...] = ()) -> Path:
+        top = self.repo(text=None)
+        files = (("SKILL.md", PLAIN), ("references/x.md", "one\n"), ("scripts/run.py", "print(1)\n"), *held)
+        for path, text in files:
+            write(top / folder / path, text)
+        if folder != FOLDER:
+            (top / FOLDER).parent.mkdir(parents=True, exist_ok=True)
+            (top / FOLDER).symlink_to(f"../../{folder}")
+        commit(top)
+        return top
+
+    def check_rows(self, base: Path, rows: list) -> None:
+        for number, (label, change, expected) in enumerate(rows):
+            with self.subTest(label):
+                top = self.tmp / f"{base.name}-row{number}"
+                shutil.copytree(base, top, symlinks=True)
+                change(top, top / FOLDER)
+                self.assertEqual(verdict(top.resolve()), expected)
 
     def test_allows_an_equal_plain_skill(self) -> None:
         self.assertEqual(verdict(self.repo()), ALLOW)
@@ -185,6 +210,87 @@ class SkillWallTests(unittest.TestCase):
         link.unlink()
         write(link / "SKILL.md", PLAIN)
         self.assertEqual(verdict(top), denied("differs from the main ref"), "a plain folder")
+
+    def test_folder_differences(self) -> None:
+        def cache_link(top: Path, folder: Path) -> None:
+            write(top / "docs" / "a.pyc", "x")
+            (folder / "scripts" / "__pycache__").symlink_to(top / "docs")
+
+        def link_in_cache(top: Path, folder: Path) -> None:
+            (folder / "__pycache__").mkdir()
+            (folder / "__pycache__" / "a.pyc").symlink_to("../SKILL.md")
+
+        def closed_folder(top: Path, folder: Path) -> None:
+            (folder / "assets").mkdir()
+            (folder / "assets").chmod(0)
+            self.addCleanup((folder / "assets").chmod, 0o755)
+
+        self.check_rows(self.folder_repo(), [
+            ("same length", lambda top, folder: write(folder / "references" / "x.md", "two\n"), DENY),
+            ("case", lambda top, folder: (folder / "references" / "x.md").rename(folder / "references" / "X.md"), DENY),
+            ("empty folder", lambda top, folder: (folder / "assets").mkdir(), ALLOW),
+            ("executable bit", lambda top, folder: (folder / "scripts" / "run.py").chmod(0o755), ALLOW),
+            ("cache is a link", cache_link, DENY),
+            ("cache is a file", lambda top, folder: write(folder / "__pycache__", "x"), DENY),
+            ("link in a cache", link_in_cache, DENY),
+            (".DS_Store link", lambda top, folder: (folder / ".DS_Store").symlink_to("SKILL.md"), DENY),
+            (".DS_Store FIFO", lambda top, folder: os.mkfifo(folder / ".DS_Store"), DENY),
+            (".DS_Store folder", lambda top, folder: write(folder / ".DS_Store" / "x.md", "x"), DENY),
+            ("unreadable file", lambda top, folder: (folder / "references" / "x.md").chmod(0), DENY),
+            ("unreadable folder", closed_folder, DENY)])
+
+    def test_excepted_and_odd_names_at_the_main_ref(self) -> None:
+        cache, odd = Path("scripts", "__pycache__"), Path("references", 'a "b"\n\u00e9.md')
+        base = self.folder_repo(held=((str(cache / "keep.pyc"), "kept"), (".DS_Store", "kept"), (str(odd), "odd\n")))
+        self.check_rows(base, [
+            ("equal, one more cache file", lambda top, folder: write(folder / cache / "new.pyc", "x"), ALLOW),
+            ("held cache file changed", lambda top, folder: write(folder / cache / "keep.pyc", "KEPT"), DENY),
+            ("held .DS_Store missing", lambda top, folder: (folder / ".DS_Store").unlink(), DENY),
+            ("odd name changed", lambda top, folder: write(folder / odd, "ODD\n"), DENY)])
+
+    def test_a_link_above_the_folder(self) -> None:
+        guide = Path(".agents", "guides", "pg-guide")
+
+        def skills_moved(top: Path, folder: Path) -> None:
+            folder.parent.rename(top / "moved")
+            folder.parent.symlink_to("../moved")
+
+        def skills_away(top: Path, folder: Path) -> None:
+            away = top / "away"
+            shutil.copytree(top / guide, away / guide)
+            write(away / guide / "references" / "x.md", "two\n")
+            (away / ".claude").mkdir()
+            folder.parent.rename(away / ".claude" / "skills")
+            folder.parent.symlink_to("../away/.claude/skills")
+
+        def target_moved(top: Path, folder: Path) -> None:
+            (top / guide).rename(top / "moved")
+            (top / guide).symlink_to("../../moved")
+
+        self.check_rows(self.folder_repo(), [("skills folder", skills_moved, DENY)])
+        self.check_rows(self.folder_repo(str(guide)), [
+            ("skills folder of a linked skill", skills_away, DENY), ("target folder", target_moved, DENY)])
+
+    def test_a_submodule_at_the_main_ref(self) -> None:
+        top = self.folder_repo()
+        head = git(top, "rev-parse", "HEAD").strip()
+        git(top, "update-index", "--add", "--cacheinfo", f"160000,{head},{FOLDER}/vendor")
+        git(top, "commit", "-qm", "x")
+        (top / FOLDER / "vendor").mkdir()
+        self.assertEqual(verdict(top), DENY)
+
+    def test_object_ids_need_no_git_call_per_file(self) -> None:
+        counts = []
+        for algorithm, files in (("sha1", 1), ("sha256", 20)):
+            with mock.patch.dict(os.environ, {"GIT_DEFAULT_HASH": algorithm}):
+                top = self.folder_repo(held=tuple((f"assets/{number}.md", "x") for number in range(files)))
+            self.assertEqual(git(top, "rev-parse", "--show-object-format").strip(), algorithm)
+            with mock.patch.object(subprocess, "run", wraps=subprocess.run) as run:
+                self.assertEqual(verdict(top), ALLOW)
+            counts.append(run.call_count)
+            write(top / FOLDER / "references" / "x.md", "two\n")
+            self.assertEqual(verdict(top), DENY)
+        self.assertEqual(*counts)
 
     def test_two_checkouts(self) -> None:
         top = self.repo()
