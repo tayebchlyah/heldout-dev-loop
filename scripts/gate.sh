@@ -7,7 +7,8 @@
 # lock (scripts/suite_lock.sh, when beside this file): one suite run at a time across the worktrees.
 # DEVLOOP_REPORT_DIR (devloop.py gate): JUnit XML of each suite there.
 # Both suites run with an empty TMPDIR: anything the rule of scripts/temp_leak.sh does not allow fails the gate
-# (a temp leak).
+# (a temp leak). That folder is made under the caller's TMPDIR. No folder there, or a selected suite that leaves no
+# exit code, fails the gate.
 set -u
 cd "$(dirname "$0")/.."
 . scripts/temp_leak.sh
@@ -53,8 +54,12 @@ if [ $node$py != 00 ] && [ -f scripts/suite_lock.sh ]; then
   suite_lock || exit 1
 fi
 
-out=$(mktemp -d) scratch=$(mktemp -d)
+tmp=${TMPDIR:-/tmp} out="" scratch=""
 trap 'rm -rf "$out" "$scratch"' EXIT
+if ! { out=$(mktemp -d "${tmp%/}/dev-loop.XXXXXX") && scratch=$(mktemp -d "${tmp%/}/dev-loop.XXXXXX"); }; then
+  echo "FAILED setup: mktemp cannot make a folder in $tmp"
+  exit 1
+fi
 report=()
 [ -n "${DEVLOOP_REPORT_DIR:-}" ] && report=(--test-reporter=spec --test-reporter-destination=stdout
   --test-reporter=junit --test-reporter-destination="$DEVLOOP_REPORT_DIR/node.xml")
@@ -65,9 +70,14 @@ wait
 
 status=0
 for suite in node py; do
-  [ -f "$out/$suite.exit" ] || continue
+  [ "${!suite}" = 1 ] || continue
   cat "$out/$suite"
-  [ "$(cat "$out/$suite.exit")" = 0 ] || status=1
+  if [ ! -s "$out/$suite.exit" ]; then
+    echo "FAILED $suite: the suite left no exit code"
+    status=1
+  elif [ "$(cat "$out/$suite.exit")" != 0 ]; then
+    status=1
+  fi
 done
 left=$(temp_leak "$scratch")
 if [ -n "$left" ]; then
