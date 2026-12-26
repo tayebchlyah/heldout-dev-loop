@@ -202,7 +202,7 @@ class _Supervisor:
         session = (runs.read(self.folder) or {}).get("session")
         if harness == "claude" or data.get("account") == child.account(harness, os.environ):
             return self.same(harness, message, data, worktree, session)
-        return self.fresh(harness, child.continue_prompt(harness, message), data, worktree)
+        return self.fresh(harness, child.continue_prompt(data["kind"], data["target"], harness, message), data, worktree)
 
     def record(self, out: IO[str], line: bytes, known: list[str | None]) -> None:
         text = line.decode(errors="replace")

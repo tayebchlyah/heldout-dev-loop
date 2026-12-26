@@ -73,9 +73,13 @@ def prompt(kind: str, target: str, harness: str, run: str, issue: int | None, wo
     return "\n".join(lines)
 
 
-def continue_prompt(harness: str, message: str | None) -> str:
-    base = _command(harness, "continue")
-    return f"{base}\n\n{message}" if message else base
+def continue_prompt(kind: str, target: str, harness: str, message: str | None) -> str:
+    parts = [_command(harness, "continue"), *([message] if message else [])]
+    if kind == "slice":
+        parts.append(f"Garden slice {target} (garden skill, section Slice session). Stage 7: the PR body has one "
+                     "`Garden-Item: <id>` line per delivered item; after the PR opens, run "
+                     f'`garden-plan slice {target} --status "in progress <PR URL>"`.')
+    return "\n\n".join(parts)
 
 
 def claude_argv(prompt: str, model: str | None, effort: str | None, session: str | None = None) -> list[str]:
@@ -111,7 +115,7 @@ def codex_argv(prompt: str, worktree: Path, run_folder: Path, effort: str | None
 def codex_resume_argv(session: str, prompt: str, run_folder: Path, effort: str | None, model: str | None, grants: list[Path]) -> list[str]:
     argv = ["codex", "exec", "--json", *_codex_config(run_folder, effort, model)]
     for grant in grants:
-        argv += ["-c", f'permissions.dev-workspace.filesystem."{grant}"="write"']
+        argv += ["--add-dir", str(grant)]
     return argv + ["resume", session, prompt]
 
 

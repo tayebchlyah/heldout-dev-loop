@@ -24,6 +24,7 @@ BUILD_PHRASES = [
     "never end a turn while a subagent or background run is live",
     "`Agent` call with `run_in_background: false`",
     "a `Monitor` until-loop",
+    "never runs `cleanup` and never tells the user to run it",
     "The kit comes from `main`",
     "loads the kit installed on `main`, never a user-level or caller copy",
 ]

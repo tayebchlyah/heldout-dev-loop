@@ -146,9 +146,16 @@ class ChildTests(unittest.TestCase):
             self.assertEqual(lines[3], f"Worktree: {wt}")
             self.assertEqual(lines[4], line)
         self.assertEqual(child.TURN_RULE, line)
-        self.assertNotIn("Build child:", child.continue_prompt("claude", "x"))
-        self.assertEqual(child.continue_prompt("codex", "fix it"), "$continue\n\nfix it")
-        self.assertEqual(child.continue_prompt("claude", None), "/continue")
+
+    def test_continue_prompt(self) -> None:
+        self.assertEqual(child.continue_prompt("spec", "widget", "codex", "fix it"), "$continue\n\nfix it")
+        self.assertEqual(child.continue_prompt("spec", "widget", "claude", None), "/continue")
+        for harness, message, head in (("claude", None, "/continue\n\n"), ("codex", "fix it", "$continue\n\nfix it\n\n")):
+            with self.subTest(harness=harness):
+                text = child.continue_prompt("slice", "G1", harness, message)
+                self.assertTrue(text.startswith(head + "Garden slice G1"), text)
+                self.assertIn("`Garden-Item: <id>`", text)
+                self.assertIn('`garden-plan slice G1 --status "in progress <PR URL>"`', text)
 
     def test_claude_argv(self) -> None:
         base = ["claude", "-p", "go", "--permission-mode", "auto", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose", "--model", "opus", "--effort", "high"]
@@ -186,10 +193,9 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(argv[-3:], ["resume", "sess", "again"])
         self.assertIn('default_permissions="dev-workspace"', argv)
         self.assertIn("gpt-x", argv)
-        values = [a for a in argv if a.startswith("permissions.dev-workspace.filesystem.")]
-        self.assertEqual(values, [f'permissions.dev-workspace.filesystem."{g}"="write"' for g in grants])
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"], [str(g) for g in grants])
+        self.assertFalse(any("filesystem" in a for a in argv))
         self.assertNotIn("-C", argv)
-        self.assertNotIn("--add-dir", argv)
 
     def test_setup_failures(self) -> None:
         main = Path(tempfile.mkdtemp())

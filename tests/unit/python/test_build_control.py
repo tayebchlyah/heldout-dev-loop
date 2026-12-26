@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401
+import models
 from build_fixtures import HANG_SECONDS, BuildSandbox, record
 from build_run import control, prepare, runs, supervise, targets
 from test_devloop import run_cli
@@ -101,12 +102,13 @@ class ControlTests(BuildSandbox):
         self.assertEqual(len(self.invocations()), 2)
 
     def test_resume_same_harness_slow(self) -> None:
-        run = self.ended_run()
+        run = self.ended_run(model="own-model")
         code, out = self.build("resume", run)
         self.assertEqual((code, out["run"], out["state"]), (0, run, "running"))
         record = self.wait_invocations(1)[0]
         argv = record["argv"]
         self.assertEqual(record["name"], "claude")
+        self.assertEqual(argv[argv.index("--model") + 1], "own-model")
         self.assertIn("-p", argv)
         self.assertEqual(argv[argv.index("-p") + 1], "continue")
         self.assertEqual(argv[argv.index("--resume") + 1], "s-0")
@@ -114,7 +116,7 @@ class ControlTests(BuildSandbox):
         self.wait_ended(run)
 
     def test_resume_other_harness_slow(self) -> None:
-        run = self.ended_run()
+        run = self.ended_run(model="first-model", effort="first-effort")
         tree = self.run_json(run)["worktree"]
         note = self.pause_note(run)
         note.parent.mkdir(parents=True, exist_ok=True)
@@ -128,6 +130,10 @@ class ControlTests(BuildSandbox):
         self.assertEqual(argv.count("--add-dir"), 5)
         self.assertEqual(argv[-1], "$continue")
         self.assertNotIn("resume", argv)
+        self.assertNotIn("first-model", argv)
+        role = models.resolve(self.main, "codex")["build"]
+        data = self.run_json(run)
+        self.assertEqual((data["model"], data["effort"]), (role["model"], role["effort"]))
         self.assertTrue(note.exists())
         self.wait_ended(run)
 
@@ -188,6 +194,14 @@ class ControlTests(BuildSandbox):
             with self.subTest(error):
                 code, out = self.build("resume", run, *args, env=env)
                 self.assertEqual((code, out["error"]), (1, error))
+
+    def test_resume_on_another_harness_with_a_bad_models_value_changes_nothing(self) -> None:
+        self.synthetic("m-bad", worktree=self.worktree_dir("m-bad"))
+        (self.main / "dev-loop.local.json").write_text('{"models": 1}')
+        before = self.run_json("m-bad")
+        code, out = self.build("resume", "m-bad", "--harness", "codex")
+        self.assertEqual((code, out["error"], out["file"]), (1, "bad-config", "dev-loop.local.json"))
+        self.assertEqual(self.run_json("m-bad"), before)
 
     def test_resume_of_a_bad_record_is_unknown_and_starts_nothing(self) -> None:
         run = self.synthetic("bad-run", harness="bash")
