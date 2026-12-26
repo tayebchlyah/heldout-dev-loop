@@ -11,6 +11,7 @@ import stat
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from board import store
 from devloop import emit
@@ -26,6 +27,7 @@ THREADS_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { reposi
 TEXT_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 SCAN_AUTHORS = {"github-advanced-security", "github-advanced-security[bot]"}
 FAILED_CHECK_STATES = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"}
+NO_RULES_PLAN = "Upgrade to GitHub Pro"
 BLOCKED_REASONS = {"REVIEW_REQUIRED": "review-required", "CHANGES_REQUESTED": "changes-requested"}
 
 
@@ -76,10 +78,10 @@ def outdated_scan(thread: dict) -> bool:
     return thread.get("line") is None and thread.get("author") in SCAN_AUTHORS
 
 
-def verdict(view: dict, threads: list[dict]) -> dict | None:
+def verdict(view: dict, threads: list[dict], outstanding: list[str] | None = None) -> dict | None:
     checks = view.get("statusCheckRollup") or []
     failed = next((c for c in checks if check_state(c) == "fail"), None)
-    pending = pending_checks(view)
+    pending = pending_checks(view) + (outstanding or [])
     waiting = bool(pending) or not checks or "UNKNOWN" in (view.get("mergeable"), view.get("mergeStateStatus"))
 
     def result(state: str, reason: str | None = None) -> dict:
@@ -128,6 +130,38 @@ def gh(*args: str, timeout: float | None = None) -> subprocess.CompletedProcess[
         return subprocess.CompletedProcess(["gh", *args], 1, "", f"gh failed: {exc}")
 
 
+def pages(endpoint: str) -> list:
+    response = gh("api", endpoint, "--paginate", "--slurp")
+    if response.returncode:
+        raise ValueError(response.stderr.strip() or f"gh api {endpoint} failed")
+    data = json.loads(response.stdout)
+    if not isinstance(data, list) or not data:
+        raise ValueError(f"unexpected gh api {endpoint} answer")
+    return data
+
+
+def required_contexts(slug: str, base: str) -> list[str]:
+    required = {}
+    try:
+        answer = pages(f"repos/{slug}/rules/branches/{quote(base, safe='')}")
+    except ValueError as exc:
+        if NO_RULES_PLAN in str(exc):
+            return []
+        raise
+    for page in answer:
+        for rule in page:
+            if rule["type"] == "required_status_checks":
+                for check in rule["parameters"]["required_status_checks"]:
+                    required[check["context"]] = None
+    return list(required)
+
+
+def active_runs(slug: str, head: str) -> list[str]:
+    endpoint = f"repos/{slug}/actions/runs?event=pull_request&head_sha={head}&per_page=100"
+    return [run["name"] for page in pages(endpoint) for run in page["workflow_runs"]
+            if run["head_sha"] == head and run["status"] != "completed"]
+
+
 def stale_base(slug: str, base: str, head: str) -> bool | None:
     behind = gh("api", f"repos/{slug}/compare/{base}...{head}", "--jq", ".behind_by")
     try:
@@ -174,6 +208,7 @@ def wait(pr: int | None, timeout_minutes: float) -> tuple[int, dict]:
     poll = float(os.environ.get("DEVLOOP_TEST_CI_POLL") or POLL_SECONDS)
     deadline = time.monotonic() + timeout_minutes * 60
     first = True
+    rules: dict[tuple[str, str], list[str]] = {}
     while True:
         shown = gh("pr", "view", *([str(pr)] if pr else []), "--json", VIEW_FIELDS)
         if shown.returncode != 0:
@@ -190,6 +225,8 @@ def wait(pr: int | None, timeout_minutes: float) -> tuple[int, dict]:
         match = re.search(r"/([^/]+)/([^/]+)/pull/\d+", view.get("url") or "")
         owner, name = match.groups() if match else ("", "")
         result = threads = None
+        pending = []
+        missing = []
         if view.get("headRefOid") == head:
             found = gh("api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F",
                        f"number={view.get('number')}", "-f", f"query={THREADS_QUERY}")
@@ -199,11 +236,25 @@ def wait(pr: int | None, timeout_minutes: float) -> tuple[int, dict]:
                 threads = open_threads(json.loads(found.stdout))
             except ValueError as exc:
                 return 1, {**payload, "message": f"gh api graphql: {exc}"}
-            result = verdict(view, threads)
+            slug = f"{owner}/{name}"
+            key = (slug, view["baseRefName"])
+            try:
+                if key not in rules:
+                    rules[key] = required_contexts(*key)
+                active = active_runs(slug, head)
+            except (KeyError, TypeError, ValueError) as exc:
+                return 1, {**payload, "message": f"gh api CI checks: {exc}"}
+            seen = {check_name(check) for check in view.get("statusCheckRollup") or []}
+            missing = [context for context in rules[key] if context not in seen]
+            pending = pending_checks(view) + active
+            result = verdict(view, threads, active + missing)
         if result is None:
             now = time.monotonic()
             if now >= deadline:
-                pending = pending_checks(view) if view.get("headRefOid") == head else []
+                if missing and not pending:
+                    return 1, {**payload, "state": "no-run", "pending": missing,
+                               "message": "Required checks are missing. If CI never started, close and reopen the PR."}
+                pending.extend(missing)
                 return 1, {**payload, "state": "timeout", "pending": pending}
             time.sleep(min(poll, deadline - now))
             continue
