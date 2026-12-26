@@ -1,7 +1,7 @@
 """Child session of `devloop build`: environment, prompts and argv of a headless Claude Code or Codex run, kit setup check.
 
 Public API: `STRIP`, `STRIP_PREFIXES`, `TURN_RULE`, `caller_harness`, `child_env`, `session_env`, `temp_folder`, `account`, `prompt`, `continue_prompt`,
-`claude_argv`, `codex_grants`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
+`resume_brief`, `claude_argv`, `codex_grants`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
 """
 
 from __future__ import annotations
@@ -65,21 +65,39 @@ def _command(harness: str, name: str) -> str:
     return ("/" if harness == "claude" else "$") + name
 
 
+def _issue(issue: int | None) -> str:
+    return f"Issue: #{issue}" if issue is not None else "Issue: none"
+
+
 def prompt(kind: str, target: str, harness: str, run: str, issue: int | None, worktree: Path) -> str:
     first = f"{_command(harness, 'garden')} {target}" if kind == "slice" else f"Start Delivery of {target}"
-    lines = [first, f"Build run: {run}", f"Issue: #{issue}" if issue is not None else "Issue: none", f"Worktree: {worktree}", TURN_RULE]
+    lines = [first, f"Build run: {run}", _issue(issue), f"Worktree: {worktree}", TURN_RULE]
     if kind == "slice":
         lines.append("Track S accepted by the build caller.")
     return "\n".join(lines)
 
 
-def continue_prompt(kind: str, target: str, harness: str, message: str | None) -> str:
-    parts = [_command(harness, "continue"), *([message] if message else [])]
+def continue_prompt(harness: str, message: str | None) -> str:
+    base = _command(harness, "continue")
+    return f"{base}\n\n{message}" if message else base
+
+
+def resume_brief(kind: str, target: str, run: str, issue: int | None) -> str:
+    """One line for the `open` field of a run's pause note: what a new session that continues the run must know."""
+    parts = [
+        "The session that continues this run is a build child: follow references/build.md section Child of the dev-loop skill.",
+        f"Build run: {run}.",
+        f"{_issue(issue)}.",
+        TURN_RULE,
+    ]
     if kind == "slice":
-        parts.append(f"Garden slice {target} (garden skill, section Slice session). Stage 7: the PR body has one "
-                     "`Garden-Item: <id>` line per delivered item; after the PR opens, run "
-                     f'`garden-plan slice {target} --status "in progress <PR URL>"`.')
-    return "\n\n".join(parts)
+        parts += [
+            f"Garden slice {target}, Track S accepted, the claim exists: garden skill, section Slice session, steps 4 to 6.",
+            "The PR body has one line per delivered item: `Garden-Item: <id>`, for an `encode` item "
+            "`Garden-Item: <id> Check: <check> Proof: red at <sha>` (rung 4: `Proof: seen at <sha>`).",
+            f'After the PR opens: `garden-plan slice {target} --status "in progress <PR URL>"`.',
+        ]
+    return " ".join(parts)
 
 
 def claude_argv(prompt: str, model: str | None, effort: str | None, session: str | None = None) -> list[str]:

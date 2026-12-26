@@ -202,7 +202,7 @@ class _Supervisor:
         session = (runs.read(self.folder) or {}).get("session")
         if harness == "claude" or data.get("account") == child.account(harness, os.environ):
             return self.same(harness, message, data, worktree, session)
-        return self.fresh(harness, child.continue_prompt(data["kind"], data["target"], harness, message), data, worktree)
+        return self.fresh(harness, child.continue_prompt(harness, message), data, worktree)
 
     def record(self, out: IO[str], line: bytes, known: list[str | None]) -> None:
         text = line.decode(errors="replace")
@@ -366,7 +366,10 @@ class _Supervisor:
 
     def pause_note(self, worktree: Path, branch: str, harness: str, result: str, session: str | None,
                    transcript: str | None) -> None:
+        data = runs.read(self.folder) or {}
         extra = [*(["--session", session] if session else []), *(["--transcript", transcript] if transcript else [])]
+        if data:
+            extra += ["--open", child.resume_brief(data["kind"], data["target"], self.run, data.get("issue"))]
         _devloop("pause", "--repo", str(worktree), "--feature", feature_slug(self.main, branch.rsplit("/", 1)[-1]),
                  "--harness", harness, *extra, "--intent", f"build run {self.run} ended: {result}",
                  "--next", f"devloop build resume {self.run}", cwd=worktree, common=self.common)

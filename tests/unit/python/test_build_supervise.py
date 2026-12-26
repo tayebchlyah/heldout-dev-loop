@@ -101,6 +101,7 @@ class SuperviseTests(BuildSandbox):
         self.assertEqual((note["harness"], note["session"], note["feature"]), ("claude", "s-0", "101-first-slice"))
         self.assertEqual(note["next"], f"devloop build resume {run}")
         self.assertEqual(note["intent"], f"build run {run} ended: {result}")
+        self.assertEqual(note["open"], child.resume_brief("slice", "G1", run, 101))
 
     def test_no_pr_and_exit_0_gives_stopped_and_a_pause_note(self) -> None:
         self.check_pause(0, "stopped")
