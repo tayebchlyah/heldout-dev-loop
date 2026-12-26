@@ -20,6 +20,7 @@ BUILD_PHRASES = [
     "never a hand-run `claude -p` or `codex exec`",
     "require_escalated",
     "## Child",
+    "A prompt with a `Build run:` line, or a pause note whose `open` has one, is a build child.",
     "opens no issue, makes no worktree and claims nothing",
     "never end a turn while a subagent or background run is live",
     "`Agent` call with `run_in_background: false`",

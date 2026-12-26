@@ -185,23 +185,20 @@ class ControlTests(BuildSandbox):
         self.synthetic("r-nowt", worktree=str(self.main / ".claude" / "worktrees" / "r-nowt"))
         self.synthetic("r-setup", worktree=self.worktree_dir("r-setup"))
         self.synthetic("r-alive", worktree=self.worktree_dir("r-alive"), supervisor_pid=self.leader("r-alive").pid)
+        self.synthetic("r-models", worktree=self.worktree_dir("r-models"))
+        (self.main / "dev-loop.local.json").write_text('{"models": 1}')
         for run, args, env, error in (
             ("r-running", [], self.env, "not-ended"),
             ("r-alive", [], self.env, "not-ended"),
             ("r-nowt", [], self.env, "no-worktree"),
             ("r-setup", ["--harness", "codex"], {**self.env, "FAKE_SETUP_FAIL": "codex"}, "check-setup-failed"),
+            ("r-models", ["--harness", "codex"], self.env, "bad-config"),
         ):
             with self.subTest(error):
+                before = self.run_json(run)
                 code, out = self.build("resume", run, *args, env=env)
                 self.assertEqual((code, out["error"]), (1, error))
-
-    def test_resume_on_another_harness_with_a_bad_models_value_changes_nothing(self) -> None:
-        self.synthetic("m-bad", worktree=self.worktree_dir("m-bad"))
-        (self.main / "dev-loop.local.json").write_text('{"models": 1}')
-        before = self.run_json("m-bad")
-        code, out = self.build("resume", "m-bad", "--harness", "codex")
-        self.assertEqual((code, out["error"], out["file"]), (1, "bad-config", "dev-loop.local.json"))
-        self.assertEqual(self.run_json("m-bad"), before)
+                self.assertEqual(self.run_json(run), before)
 
     def test_resume_of_a_bad_record_is_unknown_and_starts_nothing(self) -> None:
         run = self.synthetic("bad-run", harness="bash")

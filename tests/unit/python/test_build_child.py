@@ -148,14 +148,25 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(child.TURN_RULE, line)
 
     def test_continue_prompt(self) -> None:
-        self.assertEqual(child.continue_prompt("spec", "widget", "codex", "fix it"), "$continue\n\nfix it")
-        self.assertEqual(child.continue_prompt("spec", "widget", "claude", None), "/continue")
-        for harness, message, head in (("claude", None, "/continue\n\n"), ("codex", "fix it", "$continue\n\nfix it\n\n")):
-            with self.subTest(harness=harness):
-                text = child.continue_prompt("slice", "G1", harness, message)
-                self.assertTrue(text.startswith(head + "Garden slice G1"), text)
-                self.assertIn("`Garden-Item: <id>`", text)
-                self.assertIn('`garden-plan slice G1 --status "in progress <PR URL>"`', text)
+        self.assertEqual(child.continue_prompt("codex", "fix it"), "$continue\n\nfix it")
+        self.assertEqual(child.continue_prompt("claude", None), "/continue")
+
+    def test_resume_brief(self) -> None:
+        mark = "The session that continues this run is a build child: follow references/build.md section Child of the dev-loop skill."
+        slice_parts = (
+            "Garden slice G1, Track S accepted, the claim exists: garden skill, section Slice session, steps 4 to 6.",
+            "`Garden-Item: <id>`",
+            "for an `encode` item `Garden-Item: <id> Check: <check> Proof: red at <sha>` (rung 4: `Proof: seen at <sha>`).",
+            'After the PR opens: `garden-plan slice G1 --status "in progress <PR URL>"`.',
+        )
+        for kind, target, issue, issue_text in (("slice", "G1", 101, "Issue: #101."), ("spec", "widget", None, "Issue: none.")):
+            with self.subTest(kind=kind):
+                text = child.resume_brief(kind, target, "101-run", issue)
+                self.assertNotIn("\n", text)
+                self.assertTrue(text.startswith(f"{mark} Build run: 101-run. {issue_text} {child.TURN_RULE}"), text)
+                for part in slice_parts:
+                    self.assertEqual(part in text, kind == "slice", part)
+                self.assertEqual("Garden" in text, kind == "slice")
 
     def test_claude_argv(self) -> None:
         base = ["claude", "-p", "go", "--permission-mode", "auto", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose", "--model", "opus", "--effort", "high"]

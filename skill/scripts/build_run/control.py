@@ -87,10 +87,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
         return emit({"error": "check-setup-failed", "harness": harness, "lines": lines}, 1)
     account = child.account(harness, os.environ)
     mode = _mode(data, harness, account)
-    if mode == "resume":
-        prompt = args.message or "continue"
-    else:
-        prompt = child.continue_prompt(data["kind"], data.get("target"), harness, args.message)
+    prompt = (args.message or "continue") if mode == "resume" else child.continue_prompt(harness, args.message)
     role = {}
     if harness != data["harness"]:
         try:
