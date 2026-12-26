@@ -5,7 +5,7 @@
 # run and is listed (rule in scripts/temp_leak.sh). DEVLOOP_REPORT_DIR set: JUnit XML there, acceptance-python.xml,
 # acceptance-node.xml and acceptance-temp-leak.xml (one case temp-leak TMPDIR, failing on a leak).
 # DEVLOOP_TEST_SHARD goes to the Python part only (not to the Node part or the tests).
-# Exit 1 when one part fails, the tests leave a temp leak, or (reports on) no held-out test ran.
+# Exit 1 when the caller's TMPDIR takes no folder, one part fails, the tests leave a temp leak, or (reports on) no held-out test ran.
 # It waits for the suite lock (scripts/suite_lock.sh, when beside this file): one suite run at a time across the
 # worktrees.
 set -u
@@ -18,8 +18,12 @@ fi
 folder=${1:-tests/acceptance}
 shard=${DEVLOOP_TEST_SHARD:-}
 unset DEVLOOP_TEST_SHARD
-scratch=$(mktemp -d) out=$(mktemp -d)
+tmp=${TMPDIR:-/tmp} scratch="" out=""
 trap 'rm -rf "$scratch" "$out"' EXIT
+if ! { scratch=$(mktemp -d "${tmp%/}/dev-loop.XXXXXX") && out=$(mktemp -d "${tmp%/}/dev-loop.XXXXXX"); }; then
+  echo "FAILED setup: mktemp cannot make a folder in $tmp"
+  exit 1
+fi
 
 py_report=() node_report=()
 if [ -n "${DEVLOOP_REPORT_DIR:-}" ]; then
