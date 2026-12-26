@@ -268,15 +268,41 @@ def stale_verdict(top: Path, created: dict[str, list[int]]) -> dict:
     return {"state": "stale" if stale else "fresh", "checked": sorted(created), "services": stale, "reference": sha}
 
 
+def compose_config(top: Path, env: Mapping[str, str], *files: str) -> dict:
+    words = ("compose", *files, "--profile", "test", "config")
+    try:
+        return json.loads(docker(top, env, *words, "--format", "json"))
+    except RuntimeError as missing:
+        try:
+            return json.loads(docker(top, env, *words, "--no-interpolate", "--format", "json"))
+        except RuntimeError:
+            raise missing from None
+
+
+def service_ids(top: Path, env: Mapping[str, str], services: list[str]) -> dict[str, list[str]]:
+    return {svc: docker(top, env, "compose", "--profile", "test", "ps", "-a", "-q", svc).split() for svc in services}
+
+
+def named_service_ids(top: Path, env: Mapping[str, str], services: list[str], name: str | None) -> dict[str, list[str]]:
+    try:
+        return service_ids(top, env, services)
+    except RuntimeError:
+        raw = json.loads(docker(top, env, "compose", "--profile", "test", "config", "--no-interpolate",
+                                "--no-normalize", "--format", "json"))
+        if not name or "$" in (raw.get("name") or ""):
+            raise
+        return service_ids(top, {**env, "COMPOSE_PROJECT_NAME": name}, services)
+
+
 def service_check(top: Path, env: Mapping[str, str]) -> dict:
     names = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
     if not any((top / name).exists() for name in names) and not env.get("COMPOSE_FILE"):
         return {"state": "skipped", "reason": "no-compose"}
-    config = json.loads(docker(top, env, "compose", "--profile", "test", "config", "--format", "json"))
+    config = compose_config(top, env)
     build = sorted(name for name, service in config["services"].items() if "build" in service)
     if not build:
         return {"state": "skipped", "reason": "no-build-service"}
-    ids = {svc: docker(top, env, "compose", "--profile", "test", "ps", "-a", "-q", svc).split() for svc in build}
+    ids = named_service_ids(top, env, build, config.get("name"))
     if not any(ids.values()):
         return {"state": "skipped", "reason": "no-container"}
     inspected = json.loads(docker(top, env, "inspect", *(i for found in ids.values() for i in found)))
@@ -309,9 +335,8 @@ def project_check(top: Path, env: Mapping[str, str], command: str) -> tuple[str,
                            "reset the stack")
     (folder,), (config_files,) = dirs, files
     try:
-        config = json.loads(docker(top, env, "compose", "-p", name, "--project-directory", folder,
-                                   *(word for file in config_files.split(",") for word in ("-f", file)),
-                                   "--profile", "test", "config", "--format", "json"))
+        config = compose_config(top, env, "-p", name, "--project-directory", folder,
+                                *(word for file in config_files.split(",") for word in ("-f", file)))
     except RuntimeError as exc:
         raise RuntimeError(f"docker compose config of project {name} failed ({exc}): reset the stack") from exc
     build = {svc for svc, service in config["services"].items() if "build" in service}
