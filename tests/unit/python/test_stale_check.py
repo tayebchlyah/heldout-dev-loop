@@ -18,8 +18,14 @@ args = sys.argv[1:]
 key = "config" if "config" in args else "ps" if "ps" in args else "inspect"
 if spec.get("fail") == key:
     sys.exit(1)
+if spec.get("required") and "--no-interpolate" not in args and (key == "config" or (
+        key == "ps" and not os.environ.get("COMPOSE_PROJECT_NAME"))):
+    sys.exit("required variable BRAND is missing a value")
+if key == "ps" and spec.get("required") and os.environ["COMPOSE_PROJECT_NAME"] != "acme":
+    sys.exit()
 if key == "config":
-    print(json.dumps({"services": spec["services"]}))
+    name = spec.get("raw_name", "acme") if "--no-normalize" in args else "acme"
+    print(json.dumps({"name": name, "services": spec["services"]}))
 elif key == "ps":
     print("\\n".join(spec["ps"].get(args[-1], [])))
 else:
@@ -132,6 +138,22 @@ class StaleCheckTests(RepoCase):
         _, out, _ = self.devloop("acceptance", cwd=self.repo, env=self.env)
         self.assertEqual((out["stale"]["state"], out["counted"]), ("error", False))
 
+    def test_required_variable_missing(self) -> None:
+        fresh, stale = "2026-10-02T11:00:00Z", "2026-10-02T09:00:00Z"
+        rows = [("new api", fresh, {}, "fresh"), ("old api", stale, {}, "stale"),
+                ("no container", None, {}, "skipped"), ("no name key", fresh, {"raw_name": None}, "fresh"),
+                ("variable in the name", stale, {"raw_name": "${BRAND}-x"}, "error")]
+        for name, api, extra, state in rows:
+            with self.subTest(name):
+                self.docker(api=api, required=True, **extra)
+                out = stale_check(self.repo, self.env, None)
+                self.assertEqual(out["state"], state, out)
+                self.assertEqual("BRAND" in out.get("message", ""), state == "error")
+        self.docker(api=fresh, required=True)
+        (self.repo / "fixture.xml").write_text(junit([]))
+        code, out, _ = self.devloop("acceptance", cwd=self.repo, env=self.env)
+        self.assertEqual((code, out["counted"], out["stale"]["state"]), (0, True, "fresh"))
+
     def test_bad_time_error(self) -> None:
         self.docker(api="yesterday")
         self.assertEqual(stale_check(self.repo, self.env, None)["state"], "error")
@@ -158,6 +180,8 @@ with open(spec["log"], "a") as log:
 key = "config" if "config" in args else "ps" if "ps" in args else "inspect"
 if spec.get("fail") == key:
     sys.exit(1)
+if key == "config" and spec.get("required") and "--no-interpolate" not in args:
+    sys.exit("required variable BRAND is missing a value")
 labels = [(c["Id"], c["Config"]["Labels"]) for c in spec["containers"]]
 if key == "config":
     print(json.dumps({"services": spec["services"]}))
@@ -249,6 +273,12 @@ class ProjectStaleCheckTests(RepoCase):
         self.assertEqual(stale_check(self.repo, self.env, "printf 'acme wt'")["project"], "acme wt")
         self.assertIn("label=com.docker.compose.project=acme wt", self.calls()[0])
         self.assertEqual(self.calls()[-1][:3], ["compose", "-p", "acme wt"])
+
+    def test_required_variable_missing(self) -> None:
+        for created, state in ((AFTER, "fresh"), (BEFORE, "stale")):
+            with self.subTest(state):
+                self.spec([self.box(1, "api", created)], required=True)
+                self.assertEqual(stale_check(self.repo, self.env, KEY)["state"], state)
 
     def test_errors(self) -> None:
         top = str(self.repo)
