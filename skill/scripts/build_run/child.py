@@ -25,6 +25,7 @@ STRIP = (
     "CLAUDE_CODE_SSE_PORT",
     "CLAUDE_AGENT_SDK_VERSION",
     "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
+    "DEVLOOP_GATE_ROUTE",
 )
 STRIP_PREFIXES = ("CLAUDE_CODE_MESSAGING_", "CODEX_COMPANION_")
 TURN_RULE = "Build child: never end a turn while a subagent or background run is live (references/build.md section Child)."
