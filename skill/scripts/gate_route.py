@@ -58,7 +58,13 @@ def report_base() -> Path:
 
 
 def _ask(route: dict, request: dict, out: IO[bytes]) -> int:
-    with socket.create_connection(("127.0.0.1", route["port"]), timeout=CONNECT_SECONDS) as conn:
+    try:
+        connection = socket.create_connection(("127.0.0.1", route["port"]), timeout=CONNECT_SECONDS)
+    except PermissionError as exc:
+        raise _RouteError(f"{exc}: the sandbox of the child refuses the loopback connection, "
+                          "`permissions.dev-workspace.network.allow_local_binding` in `.codex/config.toml` "
+                          "must be true") from exc
+    with connection as conn:
         conn.settimeout(None)
         conn.sendall(json.dumps(request).encode() + b"\n")
         with conn.makefile("rb") as lines:

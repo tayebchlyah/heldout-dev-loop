@@ -183,8 +183,9 @@ def cmd_gate(args: argparse.Namespace) -> int:
     parsed = [(p, junit_cases(p)) for p in sorted(reports.glob("*.xml"))]
     ids = sorted({case_id(c, top) for _, found in parsed for c in found or [] if case_failed(c)})
     broken = [p.name for p, found in parsed if found is None]
+    not_run = payload["route"] == "supervisor" and payload["exit"] == gate_route.FAILED_EXIT
     missing = []
-    if payload["exit"] != 0 and scope == "full":
+    if payload["exit"] != 0 and scope == "full" and not not_run:
         missing = sorted(previous_reports(reports) - {p.name for p, _ in parsed})
     failures = [f"FAILED {i}" for i in ids]
     failures += [f"FAILED {n}: report does not parse" for n in broken]
@@ -193,7 +194,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
         failures += [f for f in parse_failures(log.read_text(errors="replace")) if f not in failures]
     payload["failures"] = failures
     payload["slowest"] = slowest(reports, top)
-    if not parsed:
+    if not parsed and not not_run:
         payload["hint"] = JUNIT_HINT
     import ratchet
     import retime
@@ -206,6 +207,8 @@ def cmd_gate(args: argparse.Namespace) -> int:
     payload["weakened"] = weakened(top)
     payload["size"] = size.check(top, "uncommitted")
     payload["ratchet"], retimed = retime.gate_ratchet(top, reports, main_ref(top), log, env)
+    if payload["ratchet"]["retime"]["state"] == "route-failed":
+        payload["exit"] = gate_route.FAILED_EXIT
     executed = {case_id(c, top) for _, found in parsed for c in found or [] if c.find("skipped") is None}
     payload["flaky"] = flaky.check(reports, tree, ids + [r["id"] for r in payload["ratchet"]["red"]], executed)
     ok = payload["exit"] == 0 and payload["seal"]["ok"] and payload["size"]["ok"] and payload["ratchet"]["ok"]

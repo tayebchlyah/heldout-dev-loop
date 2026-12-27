@@ -68,6 +68,26 @@ class GateRouteTests(Sandbox):
                 self.assertTrue(log.read_text().startswith(start))
                 self.assertFalse(self.mark.exists())
 
+    def test_a_failed_route_lists_no_missing_report_and_no_hint(self) -> None:
+        self.add_gate()
+        run_cli("gate", "--summary", cwd=self.repo, env=self.env)
+        closed = json.dumps({"port": closed_port(), "token": "t" * 64, "worktree": str(self.repo)})
+        _, out = run_cli("gate", "--summary", cwd=self.repo, env={**self.env, gate_route.KEY: closed})
+        self.assertEqual((out["exit"], out["failures"], "hint" in out), (125, [], False))
+
+    def test_only_a_refused_connection_names_the_sandbox_setting(self) -> None:
+        value = json.dumps({"port": 1, "token": "t", "worktree": str(self.repo)})
+        log = self.root / "route.log"
+        for target, named in ((socket, True), (tempfile, False)):
+            name = "create_connection" if named else "mkdtemp"
+            refused = PermissionError(1, "Operation not permitted")
+            with self.subTest(name), mock.patch.object(target, name, side_effect=refused):
+                got = gate_route.run(["true"], log, self.repo,
+                                     {**self.env, gate_route.KEY: value, "DEVLOOP_REPORT_DIR": str(self.root)})
+                self.assertEqual(got["exit"], 125)
+                self.assertIn("Operation not permitted", log.read_text())
+                self.assertEqual("allow_local_binding" in log.read_text(), named)
+
     def test_applies(self) -> None:
         link = self.root / "link"
         link.symlink_to(self.repo)
