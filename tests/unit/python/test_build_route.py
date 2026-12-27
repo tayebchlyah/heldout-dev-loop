@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import select
@@ -97,8 +98,7 @@ class RouteTests(Sandbox):
         hooks = self.repo / ".codex" / "hooks.json"
         hooks.parent.mkdir(exist_ok=True)
         named = "f=$CODEX_HOME/dev-loop/kit/{}/x.sh\n"
-        rows = [("copy", named.format(here) * 2, copy), ("copy missing", named.format(gone), None),
-                ("two hashes", named.format(here) + named.format(gone), None), ("unreadable", None, None),
+        rows = [("copy", named.format(here) * 2, copy), ("two hashes", named.format(here) + named.format(gone), None), ("unreadable", None, None),
                 ("no kit copy", "{}", main)]
         for name, text, ran in rows:
             with self.subTest(name):
@@ -118,6 +118,43 @@ class RouteTests(Sandbox):
                     self.assertEqual(launched[0]["argv"], [str(self.repo), str(self.tree), "--", "true"])
                 if text is None:
                     hooks.rmdir()
+
+    def test_a_missing_copy_runs_only_a_main_kit_that_matches(self) -> None:
+        _, value = self.open(CODEX_HOME=str(self.root / "codex"))
+        launcher = self.repo / route.LAUNCHER
+        folder, manifest = launcher.parent, self.repo / ".dev-loop" / "MANIFEST.json"
+        kit = {launcher: "import os, sys\nsys.path.insert(0, os.path.dirname(__file__))\nimport helper\n" + LAUNCHER,
+               folder / "helper.py": ""}
+        for path, text in kit.items():
+            put(path, text)
+        put(manifest, json.dumps({"files": {
+            str(path.relative_to(self.repo)): "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in kit}}))
+        listed = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        rows = [("copy missing", listed, None, None),
+                ("changed launcher", listed, launcher, launcher),
+                ("unlisted file", listed, folder / "json.py", folder / "json.py"),
+                ("other manifest", "b" * 64, None, manifest)]
+        for name, named, written, refused in rows:
+            with self.subTest(name):
+                put(self.repo / ".codex" / "hooks.json", f"f=$CODEX_HOME/dev-loop/kit/{named}/x.sh\n")
+                before = written.read_text() if written and written.exists() else None
+                if written:
+                    put(written, (before or "") + "\n")
+                replies = [self.ask(value, self.request(value, "true")) for _ in range(2)]
+                launched = [json.loads(path.read_text())["script"] for path in self.launches.iterdir()]
+                for path in self.launches.iterdir():
+                    path.unlink()
+                if refused is None:
+                    self.assertEqual((replies, launched), ([[{"exit": 0}]] * 2, [str(launcher)] * 2))
+                else:
+                    error = (f"the kit of the main checkout does not match .codex/hooks.json: "
+                             f"{refused.relative_to(self.repo)}: restore it, or start codex once in the main checkout")
+                    self.assertEqual((replies, launched), ([[{"error": error}]] * 2, []))
+                if before is not None:
+                    put(written, before)
+                elif written:
+                    written.unlink()
 
     def test_a_connection_above_the_limit_gets_an_error(self) -> None:
         with mock.patch.object(route, "MAX_CONNECTIONS", 2):
