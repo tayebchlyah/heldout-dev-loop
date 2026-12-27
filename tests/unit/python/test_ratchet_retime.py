@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from ratchet_fixtures import BASE, RatchetRepo
+from route_fixtures import StubRoute
 from test_devloop import git, put
 
 import retime
@@ -83,6 +84,13 @@ class RetimeTests(RatchetRepo):
         git(self.repo, "commit", "-q", "-am", "branch key")
         payload, seen = self.run_retime({**BASE, "n_new": 3.0}, "n_new=1.5\n")
         self.assertEqual((payload["retime"]["state"], seen, payload["red"]), ("unmapped", [], [red("n_new", 3.0)]))
+
+    def test_retime_uses_the_route(self) -> None:
+        self.mapped()
+        stub = StubRoute(self, self.repo, self.env)
+        payload, _ = self.run_retime({**BASE, "n_new": 3.0}, "n_new=1.5\n", DEVLOOP_GATE_ROUTE=stub.value)
+        self.assertEqual(payload["red"], [])
+        self.assertEqual(stub.requests[0]["env"]["DEVLOOP_TEST_IDS"], "n_new")
 
     def test_retime_through_the_gate(self) -> None:
         self.mapped()
