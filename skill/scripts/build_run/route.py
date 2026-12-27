@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import hmac
 import json
 import os
@@ -19,6 +20,7 @@ import select
 import signal
 import socket
 import socketserver
+import stat
 import subprocess
 import sys
 import threading
@@ -37,6 +39,8 @@ KILL_SECONDS = 30
 DRAIN_SECONDS = 2
 TICK_SECONDS = 0.1
 MAX_CONNECTIONS = 16
+MANIFEST = ".dev-loop/MANIFEST.json"
+LAUNCHER_FOLDER = os.path.dirname(LAUNCHER) + "/"
 KIT_HASH = re.compile(r"/dev-loop/kit/([0-9a-f]{64})/")
 
 
@@ -170,7 +174,7 @@ class Route:
             with self.guard:
                 del self.live[thread]
 
-    def _launcher(self) -> Path:
+    def _launcher(self) -> tuple[Path, list[str]]:
         try:
             text = (self.main / ".codex" / "hooks.json").read_text(errors="replace")
         except FileNotFoundError:
@@ -184,21 +188,40 @@ class Route:
             launcher = self.main / LAUNCHER
             if not launcher.is_file():
                 raise _BadRequest(f"no launcher {LAUNCHER} in the main checkout")
-            return launcher
+            return launcher, ["-I"]
         [name] = hashes
         home = Path(self.env["HOME"]) if self.env.get("HOME") else Path.home()
         launcher = devloop.codex_home(self.env, home) / "dev-loop" / "kit" / name / LAUNCHER
-        if not launcher.is_file():
-            raise _BadRequest(f"no checked kit copy {name} of the launcher: start codex once in the main checkout")
-        return launcher
+        if launcher.is_file():
+            return launcher, ["-I"]
+        self._check_main_kit(name)
+        return self.main / LAUNCHER, ["-I", "-B"]
+
+    def _check_main_kit(self, name: str) -> None:
+        rel = MANIFEST
+        try:
+            data = (self.main / rel).read_bytes()
+            if hashlib.sha256(data).hexdigest() != name:
+                raise ValueError
+            listed = {k: v for k, v in json.loads(data)["files"].items() if k.startswith(LAUNCHER_FOLDER)}
+            rel = LAUNCHER_FOLDER
+            found = {LAUNCHER_FOLDER + entry for entry in os.listdir(self.main / rel)}
+            for rel in sorted(found | set(listed) | {LAUNCHER}):
+                path = self.main / rel
+                if (rel not in found or not stat.S_ISREG(path.lstat().st_mode)
+                        or listed.get(rel) != "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()):
+                    raise ValueError
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            raise _BadRequest(f"the kit of the main checkout does not match .codex/hooks.json: {rel}: "
+                              "restore it, or start codex once in the main checkout") from None
 
     def _launch(self, conn: socket.socket, command: list[str], env: dict[str, str]) -> None:
         if self._gone(conn):
             return
-        launcher = self._launcher()
+        launcher, flags = self._launcher()
         try:
             process = subprocess.Popen(
-                [sys.executable, "-I", str(launcher), str(self.main), str(self.worktree), "--", *command],
+                [sys.executable, *flags, str(launcher), str(self.main), str(self.worktree), "--", *command],
                 cwd=self.worktree, env={**self.env, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, start_new_session=True)
         except (OSError, ValueError) as exc:
