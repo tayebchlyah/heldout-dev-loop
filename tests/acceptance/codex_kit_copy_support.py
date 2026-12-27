@@ -67,6 +67,10 @@ WALK_PREFIX = (
     r""" [ "$d" = / ] && break; d=${d%/*}; d=${d:-/}; done; printf %s "$m")""")
 EARLIER_FORMS = ("toplevel", "rc.4", "#222")
 
+outside_launcher = unittest.skipIf(
+    "DEVLOOP_MACOS_BROKER" in os.environ,
+    "the suite runs in the confined launcher (DEVLOOP_MACOS_BROKER is set): macOS refuses a sandbox in a sandbox")
+
 
 def earlier_head(form: str, script: str, args: str) -> str:
     tail = f" {args}" if args else ""

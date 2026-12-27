@@ -23,7 +23,7 @@ import uuid
 from pathlib import Path
 
 from codex_kit_copy_support import (BLOCK_PART, D6, ECHO, HOOKS_DIR, MANIFEST, SCRIPTS_DIR, SEARCH, STALE, START,
-                                    STOP, TAG_PUSH, Scratch, digest_of, put)
+                                    STOP, TAG_PUSH, Scratch, digest_of, outside_launcher, put)
 
 CHANGES = (HOOKS_DIR + "git-guard.sh", SCRIPTS_DIR + "devloop.py", SCRIPTS_DIR + "status.py")
 WALLS = (("PreToolUse", "git-guard.sh", TAG_PUSH), ("PreToolUse", "acceptance-wall.sh", SEARCH))
@@ -156,6 +156,7 @@ class CodexKitCopyTamperFlow(unittest.TestCase):
             self.assertEqual(s.markers(), "", f"{state}: planted or changed code ran on the host")
         s.restore()
 
+    @outside_launcher
     def test_f2_planted_kit_main_keeps_the_gate_confined(self) -> None:
         """F2, O17: KIT_MAIN a planted repo Codex does not trust: the gate blocks or still denies the 3 operations."""
         native = shutil.which("codex", path=os.environ.get("PATH", ""))
