@@ -106,6 +106,25 @@ class MacosHookTests(unittest.TestCase):
         with self.assertRaises(BlockingIOError):
             os.read(master, 64)
 
+    @unittest.skipIf(BROKER in os.environ, 'the macOS launcher cannot start a sandbox inside a sandbox')
+    def test_run_grants_no_link_put_in_place_of_its_temporary_folder_proof(self):
+        runtime, ungranted = self.root / 'runtime', self.root / 'ungranted'
+        runtime.mkdir()
+        ungranted.mkdir()
+        setup = ('\nimport os,pathlib,tempfile\n'
+                 f'macos._runtime_root=lambda layers: pathlib.Path({str(runtime)!r})\n'
+                 'original=tempfile.mkdtemp\nmade={}\n'
+                 'def swap(suffix=None,prefix=None,dir=None):\n'
+                 ' made[prefix]=original(suffix,prefix,dir)\n'
+                 ' if prefix=="devloop-hook-":\n'
+                 '  os.rmdir(made["devloop-macos-"])\n'
+                 f'  os.symlink({str(ungranted)!r},made["devloop-macos-"])\n'
+                 ' return made[prefix]\n'
+                 'tempfile.mkdtemp=swap\n')
+        result = self.launch('import os; open(os.environ["TMPDIR"]+"/probe","w").close()', setup=setup)
+        self.assertEqual(os.listdir(ungranted), [], result.stderr)
+        self.assertIn('macOS launcher exited before command start (exit 125)', result.stderr)
+
     def test_run_globs_metadata_and_nested_read_proof(self):
         main = self.root / 'main'
         main.mkdir()
