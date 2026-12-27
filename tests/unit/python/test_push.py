@@ -65,6 +65,18 @@ class PushTests(Sandbox):
         self.assertEqual(self.remote_sha("refs/heads/fix/b", fork), self.head())
         self.assertEqual(self.remote_sha("refs/heads/fix/b"), "")
 
+    def test_option_like_remote_is_refused_before_push(self) -> None:
+        self.branch("fix/a")
+        git(self.repo, "config", "branch.fix/a.merge", "refs/heads/fix/a")
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        git(self.repo, "config", f"url.{self.origin}.insteadOf", "HEAD:refs/heads/fix/a")
+        self.hook("touch push-started\n")
+        for remote, args in (("-n", ()), ("--dry-run", ("--lease",))):
+            with self.subTest(remote=remote, args=args):
+                git(self.repo, "config", "--", "branch.fix/a.remote", remote)
+                self.assert_refused(args, "invalid-remote", "fix/a")
+                self.assertFalse((self.repo / "push-started").exists())
+
     def test_follow_tags_pushes_no_tag(self) -> None:
         self.branch("fix/a")
         git(self.repo, "config", "push.followTags", "true")
