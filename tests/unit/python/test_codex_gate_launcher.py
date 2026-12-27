@@ -102,6 +102,8 @@ class CodexHookSandboxTests(unittest.TestCase):
         self.assertNotIn('canary', reason)
         self.assertIn('gate-out', reason)
 
+    @unittest.skipIf(os.environ.get('DEVLOOP_MACOS_BROKER'),
+                     'the macOS launcher broker refuses a nested launch whose child keeps its output open for 3 s')
     def test_a_gate_child_left_running_neither_holds_the_hook_nor_sets_its_status(self):
         write(self.feature / 'linger.py', 'import os, sys, time\n'
               'if os.fork() == 0:\n os.setsid(); time.sleep(4); print("exit 0", flush=True); os._exit(0)\n'
@@ -430,7 +432,12 @@ class CodexHookSandboxTests(unittest.TestCase):
                     (self.root / 'requirements.toml').chmod(0o600)
                 self.assertEqual(result.returncode, 125, result.stderr)
                 self.assertIn('Sandbox startup failed', result.stderr)
-                self.assertFalse(self.log.exists())
+                if os.environ.get('DEVLOOP_MACOS_BROKER'):
+                    args = json.loads(self.log.read_text())
+                    self.assertIn('app-server', args)
+                    self.assertNotIn('sandbox', args)
+                else:
+                    self.assertFalse(self.log.exists())
                 self.assertFalse((self.feature / 'host-marker').exists())
 
 
