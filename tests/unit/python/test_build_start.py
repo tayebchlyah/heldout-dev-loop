@@ -53,6 +53,25 @@ class StartTests(BuildSandbox):
     def after(argv: list[str], option: str) -> str:
         return argv[argv.index(option) + 1]
 
+    def test_issue_text_for_security_slices(self) -> None:
+        neutral = "Garden slice G7: security hardening"
+        ordinary = "Improve checks"
+        for tier, text, title in (
+            ("P0", "- 2026-12-27: Private details", neutral),
+            ("P1", "- 2026-12-27 (security, confirmed, audit): Private details", neutral),
+            ("P4", "- 2026-12-27 (security, low): Private details", neutral),
+            ("P1", "- 2026-12-27: Explain security checks", ordinary),
+        ):
+            with self.subTest(tier=tier, text=text):
+                view = {"id": "G7", "title": ordinary, "tier": tier, "files": ["a.py", "b.py"],
+                        "items": [{"id": "g-1", "text": "- Public task"}, {"id": "g-2", "text": text}]}
+                with mock.patch.object(prepare.subprocess, "run") as gh:
+                    gh.return_value = subprocess.CompletedProcess([], 0, "https://example.org/issues/7\n")
+                    self.assertEqual(prepare.create_issue(self.repo, view), 7)
+                body = neutral if title == neutral else f"Garden slice G7: {ordinary}\n\nItems:\n- g-1: - Public task\n- g-2: {text}"
+                self.assertEqual(gh.call_args.args[0], ["gh", "issue", "create", "--title", title,
+                                                       "--body", body + "\n\nFiles: a.py, b.py"])
+
     def test_two_slices_start_with_issues_branches_and_worktrees_slow(self) -> None:
         out = self.start("G1", "G2")
         got = [(r["run"], r["target"], r["state"], r["issue"], r["branch"], r["worktree"]) for r in out["runs"]]
