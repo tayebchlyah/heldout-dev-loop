@@ -224,7 +224,8 @@ class SuiteLockTests(unittest.TestCase):
         self.hold(self.main)
         proc = self.waiter("A", self.main.parent / "order.txt")
         wait_line(proc.stderr, "waiting")
-        helper = int(subprocess.run(["pgrep", "-P", str(proc.pid)], capture_output=True, text=True).stdout.split()[0])
+        table = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout.splitlines()
+        helper = next(int(pid) for pid, parent in map(str.split, table) if parent == str(proc.pid))
         os.kill(proc.pid, signal.SIGKILL)
         proc.wait(timeout=20)
         deadline = time.monotonic() + 10
@@ -265,6 +266,32 @@ class SuiteLockTests(unittest.TestCase):
         holder.communicate("\n", timeout=20)
         out, _ = taker.communicate(timeout=20)
         self.assertEqual((out, taker.returncode), ("got\n", 0))
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores file modes")
+    def test_a_read_only_nested_run_of_the_same_worktree_takes_no_lock(self) -> None:
+        head = 'cd "$(dirname "$0")/.."\n. "$LOCK"\nsuite_lock || exit 9\n'
+        for top in (self.main, self.other):
+            put(top / "scripts" / "gate.sh", head + 'echo outer\nenv -u DEVLOOP_SUITE_LOCK_HELD bash "$NEXT"\n')
+            put(top / "scripts" / "acceptance.sh", head + "echo inner\n")
+        folder = self.queue_dir().parent
+        folder.mkdir(exist_ok=True)
+        lock = folder / "suite.lock"
+        put(lock)
+        lock.chmod(0o444)
+        folder.chmod(0o555)
+        self.addCleanup(lambda: (folder.chmod(0o755), lock.chmod(0o644)))
+        outer = "export LOCK=\"$0\" NEXT=\"$1\"; sh -c 'bash scripts/gate.sh; :'"
+        out, err = self.spawn(outer, "scripts/acceptance.sh").communicate(timeout=20)
+        self.assertEqual((out, err), ("outer\ninner\n", ""))
+        holder = self.hold(self.main)
+        waiting = self.spawn(outer, "scripts/acceptance.sh")
+        self.assertIn("waiting", wait_line(waiting.stderr, "waiting"))
+        self.assertIsNone(waiting.poll())
+        holder.communicate("\n", timeout=20)
+        self.assertEqual(waiting.communicate(timeout=20)[0], "outer\ninner\n")
+        foreign = self.spawn(outer, str(self.main / "scripts" / "acceptance.sh"))
+        self.assertIn("waiting", wait_line(foreign.stderr, "waiting"))
+        self.assertIsNone(foreign.poll())
 
     @unittest.skipIf(os.geteuid() == 0, "root ignores file modes")
     def test_a_missing_lock_in_a_read_only_common_dir_takes_no_lock(self) -> None:
