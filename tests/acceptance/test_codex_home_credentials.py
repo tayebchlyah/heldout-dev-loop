@@ -22,7 +22,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from codex_kit_copy_support import put, ROOT, Scratch, STOP, tree
+from codex_kit_copy_support import outside_launcher, put, ROOT, Scratch, STOP, tree
 
 CHECKER = ROOT / "skill" / "scripts" / "check_setup.py"
 CODEX_REF = ROOT / "skill" / "references" / "codex.md"
@@ -194,6 +194,7 @@ class UpgradeTests(HomeCredentialsCase):
             self.assertEqual(self.setup_rules(project), [])
 
 
+@outside_launcher
 @unittest.skipUnless(sys.platform == "darwin", "the confined gate flow runs on macOS")
 class ConfinedGateTests(HomeCredentialsCase):
     def native_project(self) -> Scratch:

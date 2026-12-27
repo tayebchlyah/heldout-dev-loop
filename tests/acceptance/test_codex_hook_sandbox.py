@@ -24,6 +24,7 @@ import unittest
 import uuid
 from pathlib import Path
 
+from codex_kit_copy_support import outside_launcher
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "bin/install.mjs"
@@ -146,6 +147,7 @@ class CodexHookSandboxFlows(unittest.TestCase):
         self.assertEqual(value.get("decision"), "block", value)
         return value.get("reason", "")
 
+    @outside_launcher
     def test_feature_changes_are_automatically_checked(self) -> None:
         """F1, O1/O2/O8: both Stop events test dirty feature files through both gate routes."""
         self.use_native_launcher()
@@ -165,6 +167,7 @@ class CodexHookSandboxFlows(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout), (0, ""), done.stderr)
         self.assertTrue((self.feature / "normal-feature-test-ran").exists())
 
+    @outside_launcher
     def test_native_gate_confines_host_access_and_preserves_local_tests(self) -> None:
         """F2, O3/O4: real native enforcement covers gate descendants and ignores feature policy."""
         native = shutil.which("codex", path=os.environ.get("PATH", ""))
@@ -234,6 +237,7 @@ if sys.argv[2] == "parent":
                         "loopback": "allowed", "docker": "denied", "scope": "changed"})
                 self.assertFalse(outside.exists(), "gate wrote outside workspace")
 
+    @outside_launcher
     def test_macos_browser_and_process_checks_run_inside_confined_gate(self) -> None:
         """F4, O13: browser and signed ps work while gate and child retain host denials."""
         if sys.platform != "darwin":
