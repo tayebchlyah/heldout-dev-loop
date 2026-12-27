@@ -151,7 +151,12 @@ class CanaryBuildTests(unittest.TestCase):
         self.assertIn("trusted_hash = ", config.read_text())
 
     def test_build_gate_line(self):
-        self.assertRegex((ROOT / "scripts" / "canary_build.sh").read_text(), r"build_canary\(\) \{\n[^}]*\n  build_gate_canary\n")
+        wiring = (
+            '. scripts/canary_build.sh\nbuild_gate_canary() { echo called; }\nprobe_dir() { echo "$1"; }\n'
+            'build_repo() { return 1; }\nbuild_canary\n'
+        )
+        done = subprocess.run(["bash", "-c", wiring], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.stdout, "called\n", done.stderr)
         bins = self.tmp / "bin"
         bins.mkdir()
         codex = bins / "codex"

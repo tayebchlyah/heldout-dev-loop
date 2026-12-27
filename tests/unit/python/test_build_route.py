@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import select
 import signal
 import socket
 import sys
@@ -19,7 +20,7 @@ from test_devloop import Sandbox, git, put
 LAUNCHER = """import json, os, signal, subprocess, sys, tempfile
 fd, path = tempfile.mkstemp(suffix=".json", dir=os.environ["FAKE_LAUNCH"])
 with os.fdopen(fd, "w") as handle:
-    json.dump({"argv": sys.argv[1:], "env": dict(os.environ), "stdin": sys.stdin.read(), "pid": os.getpid()}, handle)
+    json.dump({"script": __file__, "argv": sys.argv[1:],"env": dict(os.environ), "stdin": sys.stdin.read(), "pid": os.getpid()}, handle)
 if os.environ.get("FAKE_DEAF"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child = subprocess.Popen(sys.argv[4:], start_new_session=True)
@@ -85,6 +86,46 @@ class RouteTests(Sandbox):
         self.assertEqual(seen["argv"], [str(self.repo.resolve()), str(self.tree.resolve()), "--", *command])
         self.assertEqual((seen["env"].get("GATE_SCOPE"), seen["env"].get("DEVLOOP_GATE_ROUTE"),
                           seen["env"]["DEVLOOP_TEST_IDS"], seen["stdin"]), (None, None, "a b::c [x]", ""))
+
+    def test_the_hooks_file_picks_the_launcher(self) -> None:
+        codex_home = self.root / "codex"
+        _, value = self.open(CODEX_HOME=str(codex_home))
+        here, gone = "a" * 64, "b" * 64
+        copy = codex_home / "dev-loop" / "kit" / here / route.LAUNCHER
+        put(copy, LAUNCHER)
+        main = self.repo / route.LAUNCHER
+        hooks = self.repo / ".codex" / "hooks.json"
+        hooks.parent.mkdir(exist_ok=True)
+        named = "f=$CODEX_HOME/dev-loop/kit/{}/x.sh\n"
+        rows = [("copy", named.format(here) * 2, copy), ("copy missing", named.format(gone), None),
+                ("two hashes", named.format(here) + named.format(gone), None), ("unreadable", None, None),
+                ("no kit copy", "{}", main)]
+        for name, text, ran in rows:
+            with self.subTest(name):
+                if text is None:
+                    hooks.unlink()
+                    hooks.mkdir()
+                else:
+                    put(hooks, text)
+                replies = self.ask(value, self.request(value, "true"))
+                launched = [json.loads(path.read_text()) for path in self.launches.iterdir()]
+                for path in self.launches.iterdir():
+                    path.unlink()
+                if ran is None:
+                    self.assertEqual(([list(reply) for reply in replies], launched), ([["error"]], []))
+                else:
+                    self.assertEqual((replies, [seen["script"] for seen in launched]), ([{"exit": 0}], [str(ran)]))
+                    self.assertEqual(launched[0]["argv"], [str(self.repo), str(self.tree), "--", "true"])
+                if text is None:
+                    hooks.rmdir()
+
+    def test_a_connection_above_the_limit_gets_an_error(self) -> None:
+        with mock.patch.object(route, "MAX_CONNECTIONS", 2):
+            _, value = self.open()
+            conns = [self.connect(value) for _ in range(3)]
+            [refused], _, _ = select.select(conns, [], [], 5)
+            with refused.makefile("rb") as replies:
+                self.assertEqual(json.loads(replies.readline()), {"error": "too many open connections"})
 
     def test_a_bad_request_starts_nothing(self) -> None:
         _, value = self.open()

@@ -426,11 +426,12 @@ def acceptance(cwd: Path, failed: bool, env: Mapping[str, str]) -> tuple[dict, i
     payload.update(mode=this["mode"], head=head, failing=failing, ids=ids, cases=cases, tests=tests, floor=floor,
                    short=this["short"], stale=stale, counted=counted, guard=verdict, record=str(record),
                    ratchet=times)
+    not_run = payload["route"] == "supervisor" and payload["exit"] == gate_route.FAILED_EXIT
     if this["short"]:
         payload["hint"] = SHORT_HINT.format(tests=tests, floor=floor, head=floor_head[:12])
-    elif failing is None:
+    elif failing is None and not not_run:
         payload["hint"] = ACCEPTANCE_HINT.format(folder=reports)
-    elif cases == 0:
+    elif cases == 0 and not not_run:
         payload["hint"] = CASES_HINT.format(folder=reports)
     return payload, 0 if payload["exit"] == 0 and counted and cases and not this["short"] and times["ok"] else 1
 

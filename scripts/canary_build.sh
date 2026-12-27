@@ -196,6 +196,14 @@ sys.exit(0 if ok else "canary: the gate through the route failed: " + (done.stdo
 ' "$canary_kit" "$@"
 }
 
+build_gate_fill() {
+  local main=$1 home=$2 hash
+  hash=$(grep -oE '/dev-loop/kit/[0-9a-f]{64}/' "$main/.codex/hooks.json" 2>/dev/null | head -n 1)
+  [ -n "$hash" ] || return 0
+  hash=${hash#/dev-loop/kit/}
+  python3 -I "$canary_kit/../../lib/codex_fill.py" block "$home/dev-loop/kit/${hash%/}" "$main"
+}
+
 build_gate_canary() {
   local dir v=ERROR
   [ "$(uname)" = Darwin ] || return 0
@@ -205,6 +213,7 @@ build_gate_canary() {
     && git add -A && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary gate" \
     && git worktree add -q -b canary/gate "$dir.tree" \
     && printf '[projects."%s"]\ntrust_level = "trusted"\n' "$(pwd -P)" "$(cd "$dir.tree" && pwd -P)" >"$dir.home/config.toml" \
+    && build_gate_fill "$dir" "$dir.home" \
     && build_gate_run "$dir" "$dir.tree" "$dir.home"; then v=pass; fi
   emit build gate codex "$v"
 }
