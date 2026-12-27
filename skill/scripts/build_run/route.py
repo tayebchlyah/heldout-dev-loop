@@ -13,6 +13,7 @@ import contextlib
 import hmac
 import json
 import os
+import re
 import secrets
 import select
 import signal
@@ -25,6 +26,7 @@ import time
 from pathlib import Path
 from typing import Mapping
 
+import devloop
 from gate_route import ENV_NAMES, KEY
 
 TEST_SWITCH = "DEVLOOP_TEST_GATE_ROUTE"
@@ -35,6 +37,7 @@ KILL_SECONDS = 30
 DRAIN_SECONDS = 2
 TICK_SECONDS = 0.1
 MAX_CONNECTIONS = 16
+KIT_HASH = re.compile(r"/dev-loop/kit/([0-9a-f]{64})/")
 
 
 class _BadRequest(Exception):
@@ -167,12 +170,32 @@ class Route:
             with self.guard:
                 del self.live[thread]
 
+    def _launcher(self) -> Path:
+        try:
+            text = (self.main / ".codex" / "hooks.json").read_text(errors="replace")
+        except FileNotFoundError:
+            text = ""
+        except OSError as exc:
+            raise _BadRequest(f"cannot read .codex/hooks.json in the main checkout: {exc}") from None
+        hashes = set(KIT_HASH.findall(text))
+        if len(hashes) > 1:
+            raise _BadRequest(".codex/hooks.json in the main checkout names more than one kit copy")
+        if not hashes:
+            launcher = self.main / LAUNCHER
+            if not launcher.is_file():
+                raise _BadRequest(f"no launcher {LAUNCHER} in the main checkout")
+            return launcher
+        [name] = hashes
+        home = Path(self.env["HOME"]) if self.env.get("HOME") else Path.home()
+        launcher = devloop.codex_home(self.env, home) / "dev-loop" / "kit" / name / LAUNCHER
+        if not launcher.is_file():
+            raise _BadRequest(f"no checked kit copy {name} of the launcher: start codex once in the main checkout")
+        return launcher
+
     def _launch(self, conn: socket.socket, command: list[str], env: dict[str, str]) -> None:
-        launcher = self.main / LAUNCHER
         if self._gone(conn):
             return
-        if not launcher.is_file():
-            raise _BadRequest(f"no launcher {LAUNCHER} in the main checkout")
+        launcher = self._launcher()
         try:
             process = subprocess.Popen(
                 [sys.executable, "-I", str(launcher), str(self.main), str(self.worktree), "--", *command],

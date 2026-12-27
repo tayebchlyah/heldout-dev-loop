@@ -326,6 +326,9 @@ class AcceptanceCommandTests(RepoCase):
         code, out, _ = self.devloop("acceptance", cwd=repo, env={**os.environ, "DEVLOOP_GATE_ROUTE": stub.value})
         self.assertEqual((code, out["route"], out["ids"], out["cases"]), (1, "supervisor", ["t::a"], 2))
         self.assertEqual(stub.requests[0]["command"], ["sh", "-c", "./run.sh"])
+        broken = StubRoute(self, repo, dict(os.environ), [b'{"error": "wrong token"}\n'])
+        _, out, _ = self.devloop("acceptance", cwd=repo, env={**os.environ, "DEVLOOP_GATE_ROUTE": broken.value})
+        self.assertEqual((out["exit"], "hint" in out), (125, False))
 
     def test_error_child_counts_and_no_classname(self) -> None:
         repo = self.make_repo({"acceptance": "./run.sh"})
