@@ -175,9 +175,10 @@ def cmd_gate(args: argparse.Namespace) -> int:
     if scope == "changed":
         (reports / SCOPED_MARK).touch()
     import flaky
+    import gate_route
 
     tree = flaky.tree_hash(top)
-    payload = run_logged(cmd, log, top, env)
+    payload = gate_route.run(cmd, log, top, env)
     payload["scope"] = scope
     parsed = [(p, junit_cases(p)) for p in sorted(reports.glob("*.xml"))]
     ids = sorted({case_id(c, top) for _, found in parsed for c in found or [] if case_failed(c)})

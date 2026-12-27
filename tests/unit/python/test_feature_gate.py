@@ -16,6 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from route_fixtures import StubRoute  # noqa: E402
 from support import ROOT  # noqa: E402
 
 from feature_gate import TableError, guard, merge, parse_table  # noqa: E402
@@ -304,7 +305,7 @@ class AcceptanceCommandTests(RepoCase):
         code, out, err = self.devloop("acceptance", cwd=repo)
         self.assertEqual(code, 1)
         self.assertEqual((out["failing"], out["ids"], out["counted"], out["mode"]), (2, ["t::a", "t::b"], True, "full"))
-        self.assertEqual(out["cases"], 3)
+        self.assertEqual((out["cases"], out["route"]), (3, "direct"))
         self.assertEqual(out["stale"]["state"], "skipped")
         self.assertIn(f"acceptance log: {out['log']}", err)
         self.assertTrue(Path(out["log"]).is_file())
@@ -316,6 +317,15 @@ class AcceptanceCommandTests(RepoCase):
         self.assertEqual(runs[0]["stale"], "skipped")
         self.assertRegex(runs[0]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(out["guard"]["verdict"], "continue")
+
+    def test_the_route_runs_the_acceptance_command(self) -> None:
+        repo = self.make_repo({"acceptance": "./run.sh"})
+        (repo / "fixture.xml").write_text(junit([("t", "a")]))
+        (repo / "exit.txt").write_text("1")
+        stub = StubRoute(self, repo, dict(os.environ))
+        code, out, _ = self.devloop("acceptance", cwd=repo, env={**os.environ, "DEVLOOP_GATE_ROUTE": stub.value})
+        self.assertEqual((code, out["route"], out["ids"], out["cases"]), (1, "supervisor", ["t::a"], 2))
+        self.assertEqual(stub.requests[0]["command"], ["sh", "-c", "./run.sh"])
 
     def test_error_child_counts_and_no_classname(self) -> None:
         repo = self.make_repo({"acceptance": "./run.sh"})
