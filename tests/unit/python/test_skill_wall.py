@@ -37,6 +37,7 @@ def commit(top: Path) -> None:
 def skill_repo(root: Path, *, config: str = CONFIG, text: str | bytes | None = PLAIN, cli: str | None = "link") -> Path:
     top = search_repo(root, suite=False, cli=cli)
     git(top, "config", "core.autocrlf", "false")
+    git(top, "config", "maintenance.auto", "false")
     put(top / "dev-loop.json", config)
     if text is not None:
         write(top / SKILL, text)
