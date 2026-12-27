@@ -13,6 +13,8 @@
 # other, so a nested run there needs DEVLOOP_SUITE_LOCK_HELD. A folder outside git takes no lock either. A read-only common dir (the Codex hook
 # sandbox) opens the existing lock file read-only: flock needs no write access, so the run still serializes with the
 # others, and the holder note is skipped. A missing lock file that cannot be created takes no lock.
+# With no holder note, a nested run there takes no lock when a parent process is a scripts/gate.sh or scripts/acceptance.sh
+# run of the same worktree (ps for the command, lsof or /proc for its folder).
 # allow-comment: dependency, macOS has no flock(1): python3 takes flock(2) on the fd it inherits from the shell.
 suite_lock() {
   [ -n "${DEVLOOP_SUITE_LOCK_HELD:-}" ] && return 0
@@ -28,16 +30,32 @@ import fcntl, os, re, signal, subprocess, sys, time
 from pathlib import Path
 
 
-def ancestors() -> set[int]:
-    pid, seen = os.getppid(), set()
+def ancestors() -> dict[int, str]:
+    pid, seen = os.getppid(), {}
     while pid > 1 and pid not in seen:
-        seen.add(pid)
         try:
-            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            out = subprocess.run(["ps", "-o", "ppid=,command=", "-p", str(pid)], capture_output=True, text=True).stdout
         except OSError:
-            break
-        pid = int(out) if out.isdigit() else 0
+            out = ""
+        parent, _, seen[pid] = out.strip().partition(" ")
+        pid = int(parent) if parent.isdigit() else 0
     return seen
+
+
+def folder(pid: int) -> str:
+    try:
+        if sys.platform == "linux":
+            return os.readlink(f"/proc/{pid}/cwd")
+        out = subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+    return next((line[1:] for line in out.splitlines() if line.startswith("n")), "")
+
+
+def nested(top: str) -> bool:
+    run = re.compile(r"\S*sh ([^-].*/)?scripts/(gate|acceptance)\.sh( |$)")
+    return any(run.match(command.strip()) and os.path.realpath(folder(pid)) == os.path.realpath(top)
+               for pid, command in ancestors().items() if pid != os.getppid())
 
 
 def held(path: Path) -> bool:
@@ -77,6 +95,8 @@ def stop(*_) -> None:
     sys.exit(143)
 
 
+if sys.argv[2] and nested(sys.argv[1]):
+    sys.exit(3)
 queue = None if sys.argv[2] else Path(sys.argv[3]) / "dev-loop" / "suite-queue"
 try:
     if queue:
