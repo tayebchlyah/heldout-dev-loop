@@ -134,9 +134,9 @@ class NoRouteTest(ChildGateCase):
                 self.assertEqual(len(self.probes(p, label)), 1, msg="command starts")
 
         self.other_repo(p)
-        p.scenario("elm-widget", {"do": "elsewhere"})
-        self.start_runs(p, "elm-widget:codex", env=self.open_env(p))
-        call = p.wait_calls("elm-widget", 1)[0]
+        p.scenario("sample-widget", {"do": "elsewhere"})
+        self.start_runs(p, "sample-widget:codex", env=self.open_env(p))
+        call = p.wait_calls("sample-widget", 1)[0]
         elsewhere = self.wait_note(p, "elsewhere")
         with self.subTest(oracle=17):
             self.open_route(call)
