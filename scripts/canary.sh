@@ -28,6 +28,7 @@
 # #413: then, for Codex, the build children: `build codex-caller <child> <verdict>`, `build shell <child> <verdict>`, in
 # scripts/canary_build.sh. launched passes, ERROR fails, `build codex-caller - refused` (escalation refused) and
 # `build codex-caller <child> refused` (nested Seatbelt, #416) are warnings.
+# #490: before them, on macOS: build gate codex pass|ERROR, a gate in codex sandbox through a build gate route, no model.
 # #416: before any harness work, for Codex, the user Codex config: check_setup.py --user-config lines stop the run.
 # Both build repos get both harnesses, and their runs are stopped on every exit.
 set -u
@@ -85,6 +86,7 @@ usage() {
   echo "  Then, per harness, the nested routes: claude nested implementer and codex nested spec_tester,"
   echo "  blocked|LEAK|refused|ERROR; refused (the model made no call) is a warning."
   echo "  --self-test-nested-verdict <harness> <rc> <transcript dir> (the nested line of one run)."
+  echo "  Then, for Codex, the build children; first, on macOS, a gate in codex sandbox through a build gate route: build gate codex pass|ERROR."
   echo "  Needs node, python3, and claude and/or codex logged in."
 }
 want=() keep=0 selftest= selftest_init= selftest_verdict=() selftest_main= selftest_review=() selftest_rv=() selftest_trust=()

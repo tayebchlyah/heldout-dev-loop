@@ -150,6 +150,32 @@ class CanaryBuildTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("trusted_hash = ", config.read_text())
 
+    def test_build_gate_line(self):
+        self.assertRegex((ROOT / "scripts" / "canary_build.sh").read_text(), r"build_canary\(\) \{\n[^}]*\n  build_gate_canary\n")
+        bins = self.tmp / "bin"
+        bins.mkdir()
+        codex = bins / "codex"
+        codex.write_text('#!/bin/sh\nwhile [ "$1" != -- ]; do [ "$1" = -C ] && cd "$2"; shift; done\nshift\nexec "$@"\n')
+        codex.chmod(0o755)
+        run = "import subprocess, sys\nsys.exit(subprocess.run(sys.argv[4:], cwd=sys.argv[2]).returncode)\n"
+        script = (
+            'uname() { echo Darwin; }\nemit() { echo "$*"; }\n'
+            'probe_dir() { mkdir "$TMP_DIR/$1" && echo "$TMP_DIR/$1/repo"; }\n'
+            'init_repo() { mkdir "$2" && cd "$2" && git init -q -b main && mkdir -p .dev-loop/hooks/codex '
+            "&& printf %s \"$LAUNCHER\" >.dev-loop/hooks/codex/sandbox.py; }\n"
+            '. scripts/canary_build.sh\nbuild_gate_canary\n'
+        )
+        for name, launcher, verdict in (("runs", run, "pass"), ("refuses", "import sys\nsys.exit(125)\n", "ERROR")):
+            with self.subTest(name):
+                folder = self.tmp / name
+                folder.mkdir()
+                env = {**os.environ, "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}", "TMP_DIR": str(folder),
+                       "LAUNCHER": launcher, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor",
+                       "GIT_CONFIG_VALUE_0": "false"}
+                done = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True,
+                                      stdin=subprocess.DEVNULL)
+                self.assertEqual(done.stdout, f"build gate codex {verdict}\n", done.stderr)
+
     def test_canary_sources_the_build_file(self):
         text = (ROOT / "scripts" / "canary.sh").read_text()
         self.assertIn('. "$root/scripts/canary_build.sh"', text)

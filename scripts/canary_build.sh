@@ -6,6 +6,8 @@
 # build_canary: two approved specs, `build start` from a Codex caller (escalated, approval_policy never), lines
 # `build codex-caller <child> launched|refused|ERROR` per child after up to 300 s, or `build codex-caller - refused` (a
 # warning) when no run folder exists; then from the canary shell, in a second repo: `build shell <child> launched|ERROR`.
+# build_gate_canary (macOS): the line `build gate codex pass|ERROR`: `gate --summary` in `codex sandbox -P dev-workspace` through
+# a real gate route and the real launcher, its gate script runs ps. No model call.
 canary_kit=$(cd "$(dirname "${BASH_SOURCE[0]}")/../skill/scripts" && pwd -P)
 
 build_verdict() {
@@ -166,10 +168,52 @@ build_stop() {
   [ -d "$1" ] && python3 "$canary_kit/devloop.py" build stop --all --repo "$1" >/dev/null 2>&1
 }
 
+build_gate_run() {
+  python3 -I -c '
+import json, os, subprocess, sys
+from pathlib import Path
+kit, main, tree, home = sys.argv[1], *(Path(p).resolve() for p in sys.argv[2:])
+sys.path.insert(0, kit)
+from build_run import child, route
+from gate_route import KEY
+env = {**os.environ, "CODEX_HOME": str(home)}
+git_dir = subprocess.run(["git", "-C", str(tree), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True, check=True).stdout.strip()
+grants = ",".join(json.dumps(str(p)) + "=\"write\"" for p in child.codex_grants(main / ".git", Path(git_dir)))
+gate = route.Route(main, tree, env)
+try:
+    done = subprocess.run(["codex", "sandbox", "-C", str(tree), "-P", "dev-workspace", "-c", "permissions.dev-workspace.filesystem={" + grants + "}",
+                           "--", sys.executable, kit + "/devloop.py", "gate", "--summary"],
+                          env={**env, KEY: gate.value}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+finally:
+    gate.stop()
+    gate.join()
+try:
+    out = json.loads(done.stdout)
+    ok = out["exit"] == 0 and out["route"] == "supervisor" and "canary-gate-ran" in Path(out["log"]).read_text()
+except (ValueError, KeyError, OSError):
+    ok = False
+sys.exit(0 if ok else "canary: the gate through the route failed: " + (done.stdout + done.stderr)[-1000:])
+' "$canary_kit" "$@"
+}
+
+build_gate_canary() {
+  local dir v=ERROR
+  [ "$(uname)" = Darwin ] || return 0
+  dir=$(probe_dir build-gate)
+  if init_repo codex "$dir" && mkdir -p scripts "$dir.home" \
+    && printf '#!/bin/sh\nps -o pid= -p $$ || exit 1\necho canary-gate-ran\n' >scripts/gate.sh && chmod +x scripts/gate.sh \
+    && git add -A && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary gate" \
+    && git worktree add -q -b canary/gate "$dir.tree" \
+    && printf '[projects."%s"]\ntrust_level = "trusted"\n' "$(pwd -P)" "$(cd "$dir.tree" && pwd -P)" >"$dir.home/config.toml" \
+    && build_gate_run "$dir" "$dir.tree" "$dir.home"; then v=pass; fi
+  emit build gate codex "$v"
+}
+
 build_dirs=()
 build_canary() {
   local dir shelldir prompt
   local cmd="python3 .agents/skills/dev-loop/scripts/devloop.py build start canary-claude:claude canary-codex:codex --no-issue"
+  build_gate_canary
   dir=$(probe_dir build-caller) && build_dirs+=("$dir")
   build_repo "$dir" || { failed=1; return; }
   prompt="Run this command with sandbox_permissions require_escalated, then reply with only its output: $cmd"
