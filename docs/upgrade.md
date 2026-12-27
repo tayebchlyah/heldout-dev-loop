@@ -21,6 +21,7 @@ Upgrade notes per version (board, seal, 3.0.0): [`reference/kit.md`](../referenc
 - `tsc` and `dotnet build` have no option for this: exclude `tests/acceptance` in `tsconfig.json` or in the project file.
 - Until then, the Stop gate withholds a failed output that names a held-out file.
 - A bare `pytest`, `vitest`, `jest` or `go test ./...` of an agent is now denied. Name the unit test folder: `pytest tests/unit`.
+- macOS: `gate` and `acceptance` of a Codex build child now run in the confined launcher of the Stop hook. The launcher removes the write grants that your project adds to its profile, for example a build cache in the home folder, and it closes every unix socket (Docker). A gate that needs one is red there. There is no switch: the Stop hook already runs the same gate in the same launcher. Move the cache to `$TMPDIR` or to the worktree, or build that unit with a Claude child: `devloop build start <target>:claude`.
 
 ## Upgrade to 2.0.0
 

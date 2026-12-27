@@ -50,4 +50,6 @@ A build child must never end a turn while a subagent or background run is live (
 
 After its merge, a build child never runs `cleanup` and never tells the user to run it (Stage 7 post-merge step 5): the supervisor runs it when the child ends. Report line: `cleanup: by the build supervisor`.
 
+Codex child on macOS: `gate --summary` (its re-time runs too) and `acceptance` run the project command through the build supervisor, in the confined launcher of the Stop hook: JSON `route` `supervisor`. `exit` 125 with `gate route failed` or `Sandbox startup failed` in the log is an environment failure: a stop item, never a test failure. No other command has the route: a browser, `ps` or a nested sandbox fails under a direct `scripts/gate.sh`, `logged`, `mutation` and `drive`. The launcher closes every unix socket (no Docker) and keeps the git folder read-only: a unit whose gate, acceptance or drive needs a container stack goes to a Claude child.
+
 The kit comes from `main`: a child loads the kit installed on `main`, never a user-level or caller copy.
