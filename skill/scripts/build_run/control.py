@@ -94,7 +94,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
             build = models.resolve(main, harness)["build"]
         except models.BadConfig as exc:
             return emit({"error": "bad-config", "file": exc.file, "detail": exc.detail}, 1)
-        role = {"model": build["model"], "effort": build["effort"]}
+        role = {"model": build["model"], "effort": build["effort"], "session": None}
     session, _ = autonomy.session_id(os.environ)
     with runs.locked(common):
         current = runs.read(folder) or {}

@@ -254,8 +254,8 @@ class ControlTests(BuildSandbox):
         data = self.run_json("s-dies")
         self.assertEqual((data["state"], data["result"], data["report"]), ("ended", "cancelled", "supervisor gone"))
 
-    def resume_in_process(self, run: str, *patchers: object) -> tuple[int, str]:
-        args = argparse.Namespace(repo=str(self.repo), run_id=run, all=False, harness=None, message=None)
+    def resume_in_process(self, run: str, *patchers: object, harness: str | None = None) -> tuple[int, str]:
+        args = argparse.Namespace(repo=str(self.repo), run_id=run, all=False, harness=harness, message=None)
         out = io.StringIO()
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.dict("os.environ", self.env, clear=True))
@@ -263,6 +263,14 @@ class ControlTests(BuildSandbox):
             for patcher in patchers:
                 stack.enter_context(patcher)
             return control.cmd_resume(args), out.getvalue()
+
+    def test_harness_change_clears_session_before_child_reports(self) -> None:
+        run = self.synthetic("switched", worktree=self.worktree_dir("switched"))
+        with mock.patch.object(control.queue, "spawn", return_value=None):
+            code, out = self.resume_in_process(run, harness="codex")
+        self.assertEqual(code, 0, out)
+        data = self.run_json(run)
+        self.assertEqual((data["harness"], data["session"]), ("codex", None))
 
     def test_resume_failure_restores_the_run(self) -> None:
         self.synthetic("e-run", worktree=self.worktree_dir("e-run"))
