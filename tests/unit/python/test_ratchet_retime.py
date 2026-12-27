@@ -92,6 +92,17 @@ class RetimeTests(RatchetRepo):
         self.assertEqual(payload["red"], [])
         self.assertEqual(stub.requests[0]["env"]["DEVLOOP_TEST_IDS"], "n_new")
 
+    def test_a_failed_route_in_a_retime_fails_the_gate_with_125(self) -> None:
+        self.mapped()
+        stub = StubRoute(self, self.repo, {**self.env, "RATCHET_EXIT": "0"})
+        run = stub.answer
+        stub.answer = lambda request: ([b'{"error": "wrong token"}\n'] if "DEVLOOP_TEST_IDS" in request["env"]
+                                       else run(request))
+        code, out = self.gate({**BASE, "n_a": 3.0, "n_b": 3.0}, env={"DEVLOOP_GATE_ROUTE": stub.value})
+        self.assertEqual((code, out["exit"], out["ratchet"]["retime"], len(stub.requests)),
+                         (1, 125, {"state": "route-failed", "items": []}, 2))
+        self.assertIn("gate route failed: wrong token", Path(out["log"]).read_text())
+
     def test_retime_through_the_gate(self) -> None:
         self.mapped()
         self.times.write_text("n_new=1.5\n")
