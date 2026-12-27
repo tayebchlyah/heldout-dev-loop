@@ -9,6 +9,9 @@ from test_devloop import REPO_ROOT, SKILL_ROOT
 
 
 BUILD_PHRASES = [
+    "JSON `route` `supervisor`",
+    "is an environment failure: a stop item, never a test failure",
+    "goes to a Claude child",
     "devloop build start",
     "build watch",
     "build nudge",
