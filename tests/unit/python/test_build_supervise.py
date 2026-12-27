@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from unittest import mock
 
 import support  # noqa: F401
 from build_fixtures import HANG_SECONDS, BuildSandbox, record
-from build_run import child, prepare, queue, runs, supervise, targets
+from build_run import child, prepare, queue, route, runs, supervise, targets
 from test_devloop import git
 
 URL = "https://github.com/o/r/pull/5"
@@ -487,11 +488,57 @@ class SuperviseTests(BuildSandbox):
                 expected = -signal.SIGTERM if name == "term" else -signal.SIGKILL
                 self.assertEqual(proc.returncode, expected)
 
+    def test_only_a_codex_child_gets_a_route(self) -> None:
+        self.env.update(DEVLOOP_TEST_GATE_ROUTE="1", DEVLOOP_GATE_ROUTE="stale")
+        for target, harness in (("G1", "codex"), ("G2", "claude")):
+            self.supervise(self.prepared(target, harness, no_issue=True))
+        codex, claude = self.invocations()
+        value = json.loads(codex["env"]["DEVLOOP_GATE_ROUTE"])
+        self.assertEqual(set(value), {"port", "token", "worktree"})
+        self.assertRegex(value["token"], r"^[0-9a-f]{64}$")
+        self.assertEqual(value["worktree"], str(Path(codex["cwd"]).resolve()))
+        with self.assertRaises(ConnectionRefusedError):
+            socket.create_connection(("127.0.0.1", value["port"]), timeout=5)
+        self.assertNotIn("DEVLOOP_GATE_ROUTE", claude["env"])
+
+    def test_no_route_on_another_platform_without_the_switch(self) -> None:
+        self.env.pop("DEVLOOP_TEST_GATE_ROUTE", None)
+        run = self.prepared("G1", "codex", no_issue=True)
+        with mock.patch.object(route.sys, "platform", "linux"):
+            self.supervise_here(run)
+        self.assertNotIn("DEVLOOP_GATE_ROUTE", self.invocations()[0]["env"])
+
+    def test_a_stop_or_a_timeout_closes_the_route_before_the_child_ends(self) -> None:
+        code = ("import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nprint('up', flush=True)\n"
+                "time.sleep(0.4)\n")
+        for name, cancelled, timeout in (("cancelled", True, None), ("timeout", False, 0.0)):
+            with self.subTest(name):
+                sup = supervise._Supervisor(self.main, self.common, "x")
+                sup.cancelled = cancelled
+                proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+                self.addCleanup(proc.stdout.close)
+                self.addCleanup(proc.kill)
+                proc.stdout.readline()
+                seen = []
+                sup.route = mock.Mock()
+                sup.route.stop.side_effect = lambda: seen.append(proc.poll())
+                with mock.patch.object(supervise, "POLL_SECONDS", 0.05):
+                    sup.wait(proc, timeout, 0.0, lambda: None)
+                self.assertIsNone(seen[0])
+
+    def test_a_route_that_cannot_open_fails_the_run(self) -> None:
+        self.env["DEVLOOP_TEST_GATE_ROUTE"] = "1"
+        run = self.prepared("G1", "codex", no_issue=True)
+        with mock.patch.object(route, "Route", side_effect=OSError("no port")):
+            self.supervise_here(run)
+        self.assertEqual((self.run_json(run)["result"], self.invocations()), ("failed", []))
+        self.assertFalse(self.temp_folder(run).exists())
+
     def test_a_child_start_removes_the_last_message_file_of_the_one_before(self) -> None:
         folder = runs.create(self.common, "y", record(state="running"))
         (folder / "last.md").write_text("A")
         sup = supervise._Supervisor(self.main, self.common, "y")
-        proc, reader, stop = sup.start_child([sys.executable, "-c", "pass"], self.root, [None])
+        proc, reader, stop = sup.start_child([sys.executable, "-c", "pass"], self.root, [None], "claude")
         self.assertFalse((folder / "last.md").exists())
         proc.wait()
         stop.set()
