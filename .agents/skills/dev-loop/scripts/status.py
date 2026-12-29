@@ -117,9 +117,10 @@ def feature_checkout(repo: Path, slug: str) -> tuple[Path | None, str | None]:
     return None, None
 
 
-def cherry(repo: Path, branch: str) -> list[str] | None:
-    """`git cherry origin/main <branch>` lines, or None when it fails (no origin/main, for one)."""
-    out = git(repo, "cherry", "origin/main", branch)
+def cherry(repo: Path, rev: str) -> list[str] | None:
+    """`git cherry origin/main <rev>` lines, or None when it fails (no origin/main, for one). `rev`: a full ref name
+    or a hash, a tag wins over a short branch name."""
+    out = git(repo, "cherry", ORIGIN_MAIN, rev)
     return None if out is None else out.splitlines()
 
 
@@ -157,11 +158,10 @@ def shipped_without_branch(repo: Path, slug: str) -> bool:
     """An acceptance file on the default branch, or an acceptance commit on it or on origin's. For a feature with
     no branch, local or remote."""
     prefix = "tests/acceptance/"
-    files = git(repo, "ls-tree", "-r", "--name-only", DEFAULT_BRANCH, prefix) or ""
+    files = git(repo, "ls-tree", "-r", "--name-only", LOCAL_MAIN, prefix) or ""
     if any(holds_slug(f[len(prefix):], slug) for f in files.splitlines() if f.startswith(prefix)):
         return True
-    refs = [ref for ref in (DEFAULT_BRANCH, f"origin/{DEFAULT_BRANCH}")
-            if git(repo, "rev-parse", "--verify", "-q", ref)]
+    refs = [ref for ref in (LOCAL_MAIN, ORIGIN_MAIN) if git(repo, "rev-parse", "--verify", "-q", ref)]
     return bool(refs) and acceptance_commit(repo, slug, refs)
 
 
@@ -179,7 +179,7 @@ def result(stage: int | str, check: str, next_: str, feature: str | None = None,
 
 FETCH = "git fetch origin, then run devloop status again"
 REBASE = "finish or abort the rebase, then rerun status"
-DEFAULT_BRANCH = "main"
+LOCAL_MAIN, ORIGIN_MAIN = "refs/heads/main", "refs/remotes/origin/main"
 SKIP_ACCEPTANCE = ("regression", "none")  # Spec `acceptance:` values with no Stage 3: the slice changes no flow.
 
 
@@ -192,7 +192,7 @@ def detect_feature(repo: Path, slug: str, notes: Path) -> dict:
     if not matches:
         if branch is None:
             return result(1, f"no spec and no branch for {slug}", "Stage 1 Frame", slug)
-        lines = cherry(repo, branch)
+        lines = cherry(repo, f"refs/heads/{branch}")
         if lines is None:
             return result(5, "Track S: git cherry origin/main fails", FETCH, slug, "S", worktree)
         if not lines:
@@ -219,9 +219,10 @@ def detect_feature(repo: Path, slug: str, notes: Path) -> dict:
     if fields.get("review_status") != "approved":
         return at(2, f"spec {label} review_status is not approved", f"Stage 2 Spec: finish {spec} and get it approved")
     known = branch or remote_branch(repo, slug)
+    known_ref = f"refs/heads/{branch}" if branch else f"refs/remotes/{known}"
     if known is None and shipped_without_branch(repo, slug):
-        return at("shipped", f"no branch for {slug}, its acceptance file or `Acceptance: {slug}` commit is on {DEFAULT_BRANCH}", "none")
-    lines = cherry(repo, known) if known else None
+        return at("shipped", f"no branch for {slug}, its acceptance file or `Acceptance: {slug}` commit is on main", "none")
+    lines = cherry(repo, known_ref) if known else None
     if lines and not any(line.startswith("+") for line in lines):
         return at("shipped", f"git cherry origin/main {known} lists no + commit", "none")
     if worktree is None or branch is None:  # A worktree always comes with its branch.
@@ -237,7 +238,7 @@ def detect_feature(repo: Path, slug: str, notes: Path) -> dict:
     ledger = devloop.ledger(worktree, plan)
     if ledger is None:
         next_ = f"Stage 5 Build: run {plan}"
-        if any(line.startswith("+") for line in cherry(repo, branch) or []):
+        if any(line.startswith("+") for line in cherry(repo, known_ref) or []):
             next_ += ". The branch has commits ahead of origin/main: rebuild the ledger from the plan and git log first"
         return at(5, f"no ledger under {worktree / '.superpowers' / 'sdd'}", next_)
     text = ledger.read_text()
@@ -247,7 +248,7 @@ def detect_feature(repo: Path, slug: str, notes: Path) -> dict:
         return at(5, f"ledger has no 'Task <N>: complete' line for task {', '.join(map(str, missing))}", f"Stage 5 Build: run {plan}")
     if not re.search(r"^Feature gate: green at", text, re.MULTILINE):
         return at(6, "no 'Feature gate: green at' line in the ledger", "Stage 6 Gate")
-    lines = cherry(repo, branch)
+    lines = cherry(repo, known_ref)
     if lines is None:
         return at(7, "git cherry origin/main fails", FETCH)
     if any(line.startswith("+") for line in lines):

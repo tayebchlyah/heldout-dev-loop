@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import autonomy
+import models
 from build_run import child, queue, runs, supervise
 from devloop import emit
 
@@ -87,6 +88,13 @@ def cmd_resume(args: argparse.Namespace) -> int:
     account = child.account(harness, os.environ)
     mode = _mode(data, harness, account)
     prompt = (args.message or "continue") if mode == "resume" else child.continue_prompt(harness, args.message)
+    role = {}
+    if harness != data["harness"]:
+        try:
+            build = models.resolve(main, harness)["build"]
+        except models.BadConfig as exc:
+            return emit({"error": "bad-config", "file": exc.file, "detail": exc.detail}, 1)
+        role = {"model": build["model"], "effort": build["effort"], "session": None}
     session, _ = autonomy.session_id(os.environ)
     with runs.locked(common):
         current = runs.read(folder) or {}
@@ -95,7 +103,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
         (folder / "nudge.json").unlink(missing_ok=True)
         runs.update(folder, harness=harness, account=account, caller_session=session,
                     resume={"harness": harness, "mode": mode, "prompt": prompt}, state="running", supervisor_pid=None,
-                    ended=None, exit=None, result=None, report=None, reasons=None, child_pid=None)
+                    ended=None, exit=None, result=None, report=None, reasons=None, child_pid=None, **role)
         try:
             pid = queue.spawn(main, folder, args.run_id, child.child_env(os.environ, folder, current["jobs"]))
         except Exception as exc:

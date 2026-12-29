@@ -23,7 +23,8 @@ from pathlib import Path
 from typing import IO, Callable
 
 import autonomy
-from build_run import child, events, prepare, queue, runs
+from build_run import child, events, prepare, queue, route, runs
+from gate_route import KEY
 from status import feature_slug
 
 POLL_SECONDS = 0.5
@@ -140,6 +141,7 @@ class _Supervisor:
         self.cancelled = False
         self.grants: list[Path] | None = None
         self.child: subprocess.Popen | None = None
+        self.route: route.Route | None = None
         self.result: str | None = None
         self.refusal: str | None = None
 
@@ -249,16 +251,28 @@ class _Supervisor:
             open_up(self.temp)
             shutil.rmtree(self.temp, ignore_errors=True)
 
-    def start_child(self, argv: list[str], worktree: Path, known: list[str | None]) -> tuple[subprocess.Popen, threading.Thread, threading.Event]:
+    def close_route(self) -> None:
+        if self.route is not None:
+            self.route.stop()
+            self.route.join()
+            self.route = None
+
+    def start_child(self, argv: list[str], worktree: Path, known: list[str | None],
+                    harness: str) -> tuple[subprocess.Popen, threading.Thread, threading.Event]:
         (self.folder / "last.md").unlink(missing_ok=True)
         self.drop_temp()
         self.temp.mkdir(mode=0o700, parents=True)
         os.chmod(self.temp, 0o700)
         err = os.open(self.folder / "stderr.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        env = child.session_env(os.environ, self.temp)
         try:
-            proc = subprocess.Popen(argv, cwd=worktree, env=child.session_env(os.environ, self.temp), stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=err)
+            if harness == "codex" and route.wanted(os.environ):
+                self.route = route.Route(self.main, worktree, env)
+                env = {**env, KEY: self.route.value}
+            proc = subprocess.Popen(argv, cwd=worktree, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=err)
         except OSError:
+            self.close_route()
             self.drop_temp()
             raise
         finally:
@@ -295,6 +309,8 @@ class _Supervisor:
             if due and not self.cancelled:
                 timed_out, signalled_at = True, now
                 proc.send_signal(escalation.pop(0))
+            if self.route is not None and (self.cancelled or timed_out):
+                self.route.stop()
             if now - last_pr >= PR_POLL_SECONDS:
                 last_pr = now
                 poll_pr()
@@ -317,12 +333,13 @@ class _Supervisor:
             if self.cancelled:
                 break
             try:
-                proc, reader, stop = self.start_child(argv, worktree, known)
+                proc, reader, stop = self.start_child(argv, worktree, known, harness)
             except OSError as exc:
                 print(f"child start failed: {exc}", file=sys.stderr)
                 return None, timed_out, harness
             first_start = first_start if first_start is not None else time.monotonic()
             timed_out = self.wait(proc, data.get("timeout"), first_start, lambda: self.poll_pr(branch))
+            self.close_route()
             reader.join(READER_GRACE_SECONDS)
             stop.set()
             reader.join()
@@ -366,7 +383,10 @@ class _Supervisor:
 
     def pause_note(self, worktree: Path, branch: str, harness: str, result: str, session: str | None,
                    transcript: str | None) -> None:
+        data = runs.read(self.folder) or {}
         extra = [*(["--session", session] if session else []), *(["--transcript", transcript] if transcript else [])]
+        if data:
+            extra += ["--open", child.resume_brief(data["kind"], data["target"], self.run, data.get("issue"))]
         _devloop("pause", "--repo", str(worktree), "--feature", feature_slug(self.main, branch.rsplit("/", 1)[-1]),
                  "--harness", harness, *extra, "--intent", f"build run {self.run} ended: {result}",
                  "--next", f"devloop build resume {self.run}", cwd=worktree, common=self.common)
@@ -391,6 +411,7 @@ class _Supervisor:
             if self.child is not None and self.child.poll() is None:
                 self.child.kill()
                 self.child.wait(timeout=5)
+            self.close_route()
             self.drop_temp()
             if self.result is not None:
                 return self.result

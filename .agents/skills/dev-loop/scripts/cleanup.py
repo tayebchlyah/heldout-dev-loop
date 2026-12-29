@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import stat
 import subprocess
 from pathlib import Path
 
+import autonomy
 from devloop import emit
 
 
 OPERATIONS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+MAIN_REF = "refs/remotes/origin/main"
+KIT_CACHE = re.compile(r"\.agents/skills/dev-loop/scripts/(?:\w+/)*__pycache__/[\w.-]+\.pyc")
 
 
 def run(cwd: str | Path, *args: str) -> subprocess.CompletedProcess:
@@ -38,8 +42,17 @@ def worktree_entries(repo: str) -> list[dict[str, str]]:
 
 
 def merged(main: str, branch: str) -> bool:
-    result = run(main, "cherry", "origin/main", f"refs/heads/{branch}")
-    return result.returncode == 0 and not any(line.startswith("+") for line in result.stdout.splitlines())
+    result = run(main, "cherry", MAIN_REF, f"refs/heads/{branch}")
+    if result.returncode != 0:
+        return False
+    for line in result.stdout.splitlines():
+        if line.startswith("+ "):
+            commit = line[2:]
+            trees = run(main, "rev-parse", f"{commit}^{{tree}}", f"{commit}^^{{tree}}")
+            ids = trees.stdout.splitlines()
+            if trees.returncode or len(ids) != 2 or ids[0] != ids[1]:
+                return False
+    return True
 
 
 def in_use(path: str) -> bool:
@@ -83,7 +96,24 @@ def own_git_dir(main: str, path: str) -> Path | None:
 
 
 def paused(git_dir: Path) -> bool:
-    return (git_dir / "dev-loop" / "pause.json").exists()
+    if not os.path.lexists(autonomy.note_path(git_dir)):
+        return False
+    note = autonomy.read_note(git_dir)
+    session, _ = autonomy.session_id(os.environ)
+    return not (session and note and note.get("session") == session and note.get("reason") not in (None, "manual"))
+
+
+def kit_caches(path: str) -> list[Path] | None:
+    status = run(path, "status", "--porcelain", "--untracked-files=all")
+    if status.returncode != 0:
+        return None
+    caches = []
+    for line in status.stdout.splitlines():
+        cache = Path(path) / line[3:]
+        if not line.startswith("?? ") or not KIT_CACHE.fullmatch(line[3:]) or cache.is_symlink():
+            return None
+        caches.append(cache)
+    return caches
 
 
 def worktree_part(main: str, entry: dict[str, str] | None, is_main: bool, is_merged: bool) -> tuple[str, str | None]:
@@ -101,10 +131,16 @@ def worktree_part(main: str, entry: dict[str, str] | None, is_main: bool, is_mer
     git_dir = own_git_dir(main, path)
     if git_dir is None:
         return "skipped", "bad-layout"
-    if dirty(path):
+    caches = kit_caches(path)
+    if caches is None:
         return "skipped", "dirty"
     if paused(git_dir):
         return "skipped", "paused"
+    try:
+        for cache in caches:
+            cache.unlink(missing_ok=True)
+    except OSError as exc:
+        return "skipped", f"remove-failed: {exc}"
     result = run(main, "worktree", "remove", path)
     if result.returncode != 0:
         return "skipped", f"remove-failed: {first_line(result)}"
@@ -132,12 +168,12 @@ def main_part(main: str) -> tuple[str, str | None]:
         return "skipped", "operation-in-progress"
     if dirty(main, "--untracked-files=no"):
         return "skipped", "dirty"
-    ahead = run(main, "rev-list", "--count", "origin/main..HEAD")
+    ahead = run(main, "rev-list", "--count", f"{MAIN_REF}..HEAD")
     if ahead.returncode != 0 or ahead.stdout.strip() != "0":
         return "skipped", "local-commits"
-    if run(main, "rev-parse", "HEAD").stdout == run(main, "rev-parse", "origin/main").stdout:
+    if run(main, "rev-parse", "HEAD").stdout == run(main, "rev-parse", MAIN_REF).stdout:
         return "current", None
-    result = run(main, "rebase", "origin/main")
+    result = run(main, "rebase", MAIN_REF)
     if result.returncode != 0:
         run(main, "rebase", "--abort")
         return "skipped", f"rebase-failed: {first_line(result)}"

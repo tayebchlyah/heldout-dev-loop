@@ -22,6 +22,7 @@ import autonomy
 import devloop
 from devloop import emit, git
 import gate
+import gate_route
 import merge_check
 import ratchet
 from seal import ACCEPTANCE_DIR
@@ -268,15 +269,44 @@ def stale_verdict(top: Path, created: dict[str, list[int]]) -> dict:
     return {"state": "stale" if stale else "fresh", "checked": sorted(created), "services": stale, "reference": sha}
 
 
+def compose_config(top: Path, env: Mapping[str, str], *files: str) -> dict:
+    words = ("compose", *files, "--profile", "test", "config")
+    try:
+        return json.loads(docker(top, env, *words, "--format", "json"))
+    except RuntimeError as missing:
+        try:
+            config = json.loads(docker(top, env, *words, "--no-interpolate", "--format", "json"))
+        except RuntimeError:
+            raise missing from None
+    config["services"] = {name: service for name, service in config["services"].items()
+                          if "test" in (service.get("profiles") or ["test"])}
+    return config
+
+
+def service_ids(top: Path, env: Mapping[str, str], services: list[str], name: str) -> dict[str, list[str]]:
+    def under(env: Mapping[str, str]) -> dict[str, list[str]]:
+        return {svc: docker(top, env, "compose", "--profile", "test", "ps", "-a", "-q", svc).split()
+                for svc in services}
+
+    try:
+        return under(env)
+    except RuntimeError as first:
+        ids = under({**env, "COMPOSE_PROJECT_NAME": name})
+        if any(ids.values()):
+            return ids
+        raise RuntimeError(f"{first}; no container under compose project {name}: "
+                           "map commands.compose_project in dev-loop.json") from None
+
+
 def service_check(top: Path, env: Mapping[str, str]) -> dict:
     names = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
     if not any((top / name).exists() for name in names) and not env.get("COMPOSE_FILE"):
         return {"state": "skipped", "reason": "no-compose"}
-    config = json.loads(docker(top, env, "compose", "--profile", "test", "config", "--format", "json"))
+    config = compose_config(top, env)
     build = sorted(name for name, service in config["services"].items() if "build" in service)
     if not build:
         return {"state": "skipped", "reason": "no-build-service"}
-    ids = {svc: docker(top, env, "compose", "--profile", "test", "ps", "-a", "-q", svc).split() for svc in build}
+    ids = service_ids(top, env, build, config.get("name", ""))
     if not any(ids.values()):
         return {"state": "skipped", "reason": "no-container"}
     inspected = json.loads(docker(top, env, "inspect", *(i for found in ids.values() for i in found)))
@@ -309,9 +339,8 @@ def project_check(top: Path, env: Mapping[str, str], command: str) -> tuple[str,
                            "reset the stack")
     (folder,), (config_files,) = dirs, files
     try:
-        config = json.loads(docker(top, env, "compose", "-p", name, "--project-directory", folder,
-                                   *(word for file in config_files.split(",") for word in ("-f", file)),
-                                   "--profile", "test", "config", "--format", "json"))
+        config = compose_config(top, env, "-p", name, "--project-directory", folder,
+                                *(word for file in config_files.split(",") for word in ("-f", file)))
     except RuntimeError as exc:
         raise RuntimeError(f"docker compose config of project {name} failed ({exc}): reset the stack") from exc
     build = {svc for svc, service in config["services"].items() if "build" in service}
@@ -371,7 +400,7 @@ def acceptance(cwd: Path, failed: bool, env: Mapping[str, str]) -> tuple[dict, i
     reports = log.parent / f"{log.stem}-reports"
     reports.mkdir()
     print(f"acceptance log: {log}", file=sys.stderr, flush=True)
-    payload = gate.run_logged(["sh", "-c", command], log, top, {**env, "DEVLOOP_REPORT_DIR": str(reports)})
+    payload = gate_route.run(["sh", "-c", command], log, top, {**env, "DEVLOOP_REPORT_DIR": str(reports)})
     failing, ids, cases, tests = gate.junit_failures(reports, top)
     stale = stale_check(top, env, compose)
     counted = stale["state"] not in ("stale", "error")
@@ -397,11 +426,12 @@ def acceptance(cwd: Path, failed: bool, env: Mapping[str, str]) -> tuple[dict, i
     payload.update(mode=this["mode"], head=head, failing=failing, ids=ids, cases=cases, tests=tests, floor=floor,
                    short=this["short"], stale=stale, counted=counted, guard=verdict, record=str(record),
                    ratchet=times)
+    not_run = payload["route"] == "supervisor" and payload["exit"] == gate_route.FAILED_EXIT
     if this["short"]:
         payload["hint"] = SHORT_HINT.format(tests=tests, floor=floor, head=floor_head[:12])
-    elif failing is None:
+    elif failing is None and not not_run:
         payload["hint"] = ACCEPTANCE_HINT.format(folder=reports)
-    elif cases == 0:
+    elif cases == 0 and not not_run:
         payload["hint"] = CASES_HINT.format(folder=reports)
     return payload, 0 if payload["exit"] == 0 and counted and cases and not this["short"] and times["ok"] else 1
 
