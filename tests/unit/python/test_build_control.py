@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-import support  # noqa: F401
+import support
 import models
 from build_fixtures import HANG_SECONDS, BuildSandbox, record
 from build_run import control, prepare, runs, supervise, targets
@@ -127,7 +127,7 @@ class ControlTests(BuildSandbox):
         argv = record["argv"]
         self.assertEqual(record["name"], "codex")
         self.assertEqual(argv[argv.index("-C") + 1], tree)
-        self.assertEqual(argv.count("--add-dir"), 5)
+        self.assertEqual(len(support.path_rules(argv)), 5)
         self.assertEqual(argv[-1], "$continue")
         self.assertNotIn("resume", argv)
         self.assertNotIn("first-model", argv)

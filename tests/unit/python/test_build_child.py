@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 import devloop
-import support  # noqa: F401
+import support
 from build_run import child
 
 COMMON = Path("/c/.git")
@@ -188,7 +188,8 @@ class ChildTests(unittest.TestCase):
         self.assertIn('approval_policy="never"', argv)
         self.assertIn('default_permissions="dev-workspace"', argv)
         self.assertIn("model_reasoning_effort=high", argv)
-        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"], [str(g) for g in grants])
+        self.assertEqual(support.path_rules(argv), {str(g): "write" for g in grants})
+        self.assertNotIn("--add-dir", argv)
         self.assertNotIn(str(COMMON), argv)
         for banned in ("--sandbox", "--dangerously-bypass-hook-trust", "--model"):
             self.assertNotIn(banned, argv)
@@ -204,9 +205,18 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(argv[-3:], ["resume", "sess", "again"])
         self.assertIn('default_permissions="dev-workspace"', argv)
         self.assertIn("gpt-x", argv)
-        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"], [str(g) for g in grants])
-        self.assertFalse(any("filesystem" in a for a in argv))
+        self.assertEqual(support.path_rules(argv), {str(g): "write" for g in grants})
+        self.assertNotIn("--add-dir", argv)
+        self.assertLess(argv.index(child.codex_rules(grants)), argv.index("resume"))
         self.assertNotIn("-C", argv)
+
+    def test_codex_rules_quote_each_path_as_a_toml_basic_string(self) -> None:
+        for name, text in (("a é b", "a é b"), ("a😀b", "a😀b"), ('a"b', 'a\\"b'), ("a\\b", "a\\\\b"), ("a\tb", "a\\tb"),
+                           ("a\nb", "a\\nb"), ("a\x01b", "a\\u0001b"), ("a\x7fb", "a\\u007fb")):
+            with self.subTest(name=name):
+                option = child.codex_rules([Path("/r") / name])
+                self.assertEqual(option, 'permissions.dev-workspace.filesystem={"/r/%s"="write"}' % text)
+                self.assertEqual(support.path_rules(["-c", option]), {f"/r/{name}": "write"})
 
     def test_setup_failures(self) -> None:
         main = Path(tempfile.mkdtemp())

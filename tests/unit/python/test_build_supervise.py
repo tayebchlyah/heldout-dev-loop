@@ -18,7 +18,7 @@ import threading
 from pathlib import Path
 from unittest import mock
 
-import support  # noqa: F401
+import support
 from build_fixtures import HANG_SECONDS, BuildSandbox, record
 from build_run import child, prepare, queue, route, runs, supervise, targets
 from test_devloop import git
@@ -203,10 +203,11 @@ class SuperviseTests(BuildSandbox):
         run = self.prepared("G1", harness="codex", no_issue=True)
         self.supervise(run)
         argv = self.invocations()[0]["argv"]
-        grants = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
+        rules = support.path_rules(argv)
         want = [self.common / p for p in ("objects", "refs", "logs", "dev-loop")] + [self.common / "worktrees" / run]
-        self.assertEqual([Path(g).resolve() for g in grants], [w.resolve() for w in want])
-        self.assertFalse(any("dev-loop-host" in g for g in grants))
+        self.assertEqual([Path(p).resolve() for p in rules], [w.resolve() for w in want])
+        self.assertEqual(set(rules.values()), {"write"})
+        self.assertFalse(any("dev-loop-host" in p for p in rules))
 
     def test_events_are_stamped_and_files_are_0600(self) -> None:
         self.plan({"tools": 2})
@@ -248,9 +249,9 @@ class SuperviseTests(BuildSandbox):
         real = git(tree, "rev-parse", "--absolute-git-dir").strip()
         self.assertTrue(real.endswith("101-first-slice1"))
         argv = [i for i in self.invocations() if i["name"] == "codex"][0]["argv"]
-        grants = [argv[n + 1] for n, a in enumerate(argv) if a == "--add-dir"]
-        self.assertIn(real, grants)
-        self.assertNotIn(str(stale), grants)
+        rules = support.path_rules(argv)
+        self.assertIn(real, rules)
+        self.assertNotIn(str(stale), rules)
         self.assertEqual(self.run_json(run)["report"], "done")
         self.assertEqual((self.run_folder(run) / "last.md").stat().st_mode & 0o777, 0o600)
 

@@ -1,12 +1,13 @@
 """Child session of `devloop build`: environment, prompts and argv of a headless Claude Code or Codex run, kit setup check.
 
 Public API: `STRIP`, `STRIP_PREFIXES`, `TURN_RULE`, `caller_harness`, `child_env`, `session_env`, `temp_folder`, `account`, `prompt`, `continue_prompt`,
-`resume_brief`, `claude_argv`, `codex_grants`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
+`resume_brief`, `claude_argv`, `codex_grants`, `codex_rules`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -114,6 +115,11 @@ def codex_grants(common: Path, worktree_git_dir: Path) -> list[Path]:
     return [common / "objects", common / "refs", common / "logs", common / "dev-loop", worktree_git_dir]
 
 
+def codex_rules(grants: list[Path]) -> str:
+    keys = (json.dumps(str(grant), ensure_ascii=False).replace("\x7f", "\\u007f") for grant in grants)
+    return "permissions.dev-workspace.filesystem={" + ",".join(f'{key}="write"' for key in keys) + "}"
+
+
 def _codex_config(run_folder: Path, effort: str | None, model: str | None) -> list[str]:
     argv = [
         "-o", str(run_folder / "last.md"),
@@ -126,16 +132,12 @@ def _codex_config(run_folder: Path, effort: str | None, model: str | None) -> li
 
 def codex_argv(prompt: str, worktree: Path, run_folder: Path, effort: str | None, model: str | None, grants: list[Path]) -> list[str]:
     argv = ["codex", "exec", "-C", str(worktree), "--json", *_codex_config(run_folder, effort, model)]
-    for grant in grants:
-        argv += ["--add-dir", str(grant)]
-    return argv + [prompt]
+    return argv + ["-c", codex_rules(grants), prompt]
 
 
 def codex_resume_argv(session: str, prompt: str, run_folder: Path, effort: str | None, model: str | None, grants: list[Path]) -> list[str]:
     argv = ["codex", "exec", "--json", *_codex_config(run_folder, effort, model)]
-    for grant in grants:
-        argv += ["--add-dir", str(grant)]
-    return argv + ["resume", session, prompt]
+    return argv + ["-c", codex_rules(grants), "resume", session, prompt]
 
 
 def setup_failures(main: Path, harness: str) -> list[str] | None:
