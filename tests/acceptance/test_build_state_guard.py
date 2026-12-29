@@ -15,7 +15,7 @@ import signal
 import time
 import unittest
 
-from build_driver_support import put, same_path, values_of
+from build_driver_support import path_rules, put, same_path
 from build_state_guard_support import HOST, GuardCase, host_runs, jsonl, mode
 
 DASH_MESSAGE = "--dangerously-skip-permissions"
@@ -54,14 +54,15 @@ class NewRootTest(GuardCase):
         spec_call = p.wait_calls("blue-widget", 1)[0]
         with self.subTest(oracle=8):
             self.assertEqual(spec_call["name"], "codex", msg="spec run did not start the codex fake")
-            grants = values_of(spec_call["argv"], "--add-dir")
+            rules = path_rules(spec_call["argv"])
             for name in ("objects", "refs", "logs", "dev-loop"):
-                self.assertEqual(len([g for g in grants if same_path(g, p.common / name)]), 1, msg=f"grant {name}")
-            self.assertEqual(len([g for g in grants if same_path(g, p.wt_git_dir(run_s))]), 1,
-                             msg="grant <common>/worktrees/<name>")
-            self.assertFalse([g for g in grants if HOST in g or HOST in os.path.realpath(g)],
-                             msg=f"a grant names {HOST}")
-            self.assertFalse([g for g in grants if same_path(g, p.common)], msg="grant on the common git dir")
+                self.assertEqual([v for g, v in rules.items() if same_path(g, p.common / name)], ["write"],
+                                 msg=f"no one write path rule for {name}")
+            self.assertEqual([v for g, v in rules.items() if same_path(g, p.wt_git_dir(run_s))], ["write"],
+                             msg="no one write path rule for <common>/worktrees/<name>")
+            self.assertFalse([g for g in rules if HOST in g or HOST in os.path.realpath(g)],
+                             msg=f"a path rule names {HOST}")
+            self.assertFalse([g for g in rules if same_path(g, p.common)], msg="rule for the common git dir")
         with self.subTest(oracle=9):
             for call in (slice_call, spec_call):
                 self.assertEqual(call["env"].get("DEVLOOP_BUILD_CHILD"), "1",

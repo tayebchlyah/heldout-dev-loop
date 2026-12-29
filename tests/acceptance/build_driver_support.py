@@ -40,6 +40,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -303,6 +304,24 @@ def pair(argv: list[str], flag: str, value: str) -> bool:
 
 def values_of(argv: list[str], flag: str) -> list[str]:
     return [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == flag]
+
+
+FILESYSTEM_OPTION = "permissions.dev-workspace.filesystem="
+
+
+def path_rules(argv: list[str]) -> dict:
+    """The path rules of the one `-c permissions.dev-workspace.filesystem=<table>` option of a Codex argv, read as
+    TOML (spec: 20261227 Codex Child Rebase); empty when the option is missing, given twice or not such a table."""
+    values = [v for v in values_of(argv, "-c") if v.startswith(FILESYSTEM_OPTION)]
+    if len(values) != 1:
+        return {}
+    try:
+        data = tomllib.loads(values[0] + "\n")
+    except tomllib.TOMLDecodeError:
+        return {}
+    rules = data["permissions"]["dev-workspace"]["filesystem"]
+    alone = data == {"permissions": {"dev-workspace": {"filesystem": rules}}}
+    return rules if alone and isinstance(rules, dict) else {}
 
 
 def kind(line: dict, name: str, run: str) -> bool:

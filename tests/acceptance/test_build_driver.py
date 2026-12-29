@@ -13,7 +13,8 @@ import stat
 import time
 import unittest
 
-from build_driver_support import CALLER_SESSION, SECRET, STRIP, BuildCase, pair, same_path, slug_of, values_of
+from build_driver_support import (CALLER_SESSION, SECRET, STRIP, BuildCase, pair, path_rules, same_path, slug_of,
+                                  values_of)
 
 CLAUDE_FLAGS = (("--permission-mode", "auto"), ("--permission-prompts", "none"), ("--output-format", "stream-json"),
                 ("--model", "opus"), ("--effort", "medium"))
@@ -211,10 +212,12 @@ class StopAndContinueTest(BuildCase):
             keys = {v.replace('"', "").replace(" ", "") for v in values_of(argv, "-c")}
             self.assertIn("approval_policy=never", keys, msg="no approval_policy never")
             self.assertIn("default_permissions=dev-workspace", keys, msg="no dev-workspace profile")
-            grants = values_of(argv, "--add-dir")
+            rules = path_rules(argv)
             for name in ("objects", "refs", "logs", "dev-loop", f"worktrees/{run}"):
-                self.assertEqual(len([g for g in grants if same_path(g, p.common / name)]), 1, msg=f"grant {name}")
-            self.assertFalse([g for g in grants if same_path(g, p.common)], msg="grant on the common git dir")
+                self.assertEqual([v for g, v in rules.items() if same_path(g, p.common / name)], ["write"],
+                                 msg=f"no one write path rule for {name}")
+            self.assertFalse([x for x in argv if x.startswith("--add-dir")], msg="--add-dir given")
+            self.assertFalse([g for g in rules if same_path(g, p.common)], msg="rule for the common git dir")
             self.assertFalse([x for x in argv if x.startswith("--sandbox") or x == "-s"], msg="--sandbox given")
             self.assertNotIn("--dangerously-bypass-hook-trust", argv, msg="hook trust bypass given")
             self.assertEqual(third["stdin"], "", msg="stdin not empty")
