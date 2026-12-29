@@ -1,11 +1,11 @@
 # Changelog
 
-## [3.2.0-rc.3] - 2026-12-29
+## [3.2.0] - 2026-12-29
 
 ### ⬆️ Upgrade
 
 1. On each machine that runs Codex on the repo, update Codex to 0.173.0 or later. `check_setup.py --harness codex` fails below it.
-2. Run `npx github:tayebchlyah/heldout-dev-loop#v3.2.0-rc.3 upgrade` on a branch, in one PR, and merge it.
+2. Run `npx github:tayebchlyah/heldout-dev-loop#v3.2.0 upgrade` on a branch, in one PR, and merge it.
 3. In the same PR, keep the held-out suite out of your gate: `upgrade` does not edit `scripts/gate.sh`. Compare its lint and type check steps with the `commands` that `devloop.py stack-detect` prints, and change them. For `tsc` and `dotnet build`, exclude `tests/acceptance` in `tsconfig.json` or in the project file.
 4. On each machine, install the new pinned `security-audit` skill: `npx skills add https://github.com/cloudflare/security-audit-skill/tree/ff8913ca900023b4b50b7d0db54fb9c321d7d29f --skill security-audit --global --agent claude-code codex`.
 5. Codex with a private npm registry, Yarn classic, or git over HTTPS with `~/.netrc`: set `"~/.npmrc" = "read"` (or `"~/.netrc" = "read"`) in `[permissions.dev-workspace.filesystem]` of `.codex/config.toml`. Without it, npm falls back to the public registry with no error.
@@ -74,7 +74,7 @@
 - The `release` skill description is valid YAML, so a harness that parses frontmatter strictly loads the skill.
 - The parallel review wave pins both Pocock review briefs to `refs/remotes/origin/main...GATE_SHA`, so they review the same diff as the other reviewers.
 
-Full changes: https://github.com/tayebchlyah/heldout-dev-loop/compare/v3.1.1...v3.2.0-rc.3
+Full changes: https://github.com/tayebchlyah/heldout-dev-loop/compare/v3.1.1...v3.2.0
 
 ## [3.1.1] - 2026-11-19
 
