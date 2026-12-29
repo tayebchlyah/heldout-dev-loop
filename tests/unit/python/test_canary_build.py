@@ -166,12 +166,8 @@ class CanaryBuildTests(unittest.TestCase):
         )
         done = subprocess.run(["bash", "-c", wiring], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.stdout, "called\nrebase\n", done.stderr)
-        bins = self.tmp / "bin"
-        bins.mkdir()
-        codex = bins / "codex"
-        codex.write_text('#!/bin/sh\nwhile [ "$1" != -- ]; do [ "$1" = -C ] && cd "$2"; shift; done\nshift\nexec "$@"\n')
-        codex.chmod(0o755)
-        run = "import subprocess, sys\nsys.exit(subprocess.run(sys.argv[4:], cwd=sys.argv[2]).returncode)\n"
+        base = self.bins(codex='#!/bin/sh\nwhile [ "$1" != -- ]; do [ "$1" = -C ] && cd "$2"; shift; done\nshift\nexec "$@"\n')
+        run ="import subprocess, sys\nsys.exit(subprocess.run(sys.argv[4:], cwd=sys.argv[2]).returncode)\n"
         script = (
             'uname() { echo Darwin; }\nemit() { echo "$*"; }\n'
             'probe_dir() { mkdir "$TMP_DIR/$1" && echo "$TMP_DIR/$1/repo"; }\n'
@@ -183,9 +179,7 @@ class CanaryBuildTests(unittest.TestCase):
             with self.subTest(name):
                 folder = self.tmp / name
                 folder.mkdir()
-                env = {**os.environ, "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}", "TMP_DIR": str(folder),
-                       "LAUNCHER": launcher, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor",
-                       "GIT_CONFIG_VALUE_0": "false"}
+                env = {**base, "TMP_DIR": str(folder), "LAUNCHER": launcher}
                 done = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True,
                                       stdin=subprocess.DEVNULL)
                 self.assertEqual(done.stdout, f"build gate codex {verdict}\n", done.stderr)
