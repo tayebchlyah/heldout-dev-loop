@@ -1,5 +1,5 @@
 # Sourced by scripts/canary.sh. push_canary <dir>: #412, Codex only. A real codex exec in a linked worktree, with the
-# build-driver write grants (objects, refs, logs, dev-loop, the worktree git dir), runs devloop push to a local bare
+# write grants of the build driver (build_rules), runs devloop push to a local bare
 # remote. Prints codex push devloop ok|ERROR: ok when codex exits 0 and the remote branch is at the worktree HEAD.
 push_canary() {
   local dir=$1 common wt rules rc v remote head

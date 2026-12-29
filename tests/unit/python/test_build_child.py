@@ -181,7 +181,8 @@ class ChildTests(unittest.TestCase):
         bare = child.codex_argv("go", Path("/w/t"), RUN, None, None, [])
         self.assertFalse(any(a.startswith("model_reasoning_effort") for a in bare))
         grants = child.codex_grants(COMMON, WT_GIT)
-        self.assertEqual(grants, [COMMON / "objects", COMMON / "refs", COMMON / "logs", COMMON / "dev-loop", WT_GIT])
+        self.assertEqual(grants, [COMMON / "objects", COMMON / "refs", COMMON / "logs", COMMON / "dev-loop",
+                                  COMMON / "packed-refs", COMMON / "packed-refs.lock", WT_GIT])
         argv = child.codex_argv("do it", Path("/w/t"), RUN, "high", None, grants)
         self.assertEqual(argv[:5], ["codex", "exec", "-C", "/w/t", "--json"])
         self.assertEqual(argv[5:7], ["-o", str(RUN / "last.md")])

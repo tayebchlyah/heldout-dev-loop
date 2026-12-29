@@ -127,7 +127,7 @@ class ControlTests(BuildSandbox):
         argv = record["argv"]
         self.assertEqual(record["name"], "codex")
         self.assertEqual(argv[argv.index("-C") + 1], tree)
-        self.assertEqual(len(support.path_rules(argv)), 5)
+        self.assertEqual(len(support.path_rules(argv)), 7)
         self.assertEqual(argv[-1], "$continue")
         self.assertNotIn("resume", argv)
         self.assertNotIn("first-model", argv)

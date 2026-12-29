@@ -55,7 +55,8 @@ class CanaryPushTests(unittest.TestCase):
         rules = path_rules(call)
         grants = list(rules)
         common = grants[0].rsplit("/", 1)[0]
-        self.assertEqual(grants, [f"{common}/{name}" for name in ("objects", "refs", "logs", "dev-loop", "worktrees/push-wt")])
+        self.assertEqual(grants, [f"{common}/{name}" for name in ("objects", "refs", "logs", "dev-loop", "packed-refs", "packed-refs.lock",
+                                                                  "worktrees/push-wt")])
         self.assertEqual(set(rules.values()), {"write"})
         self.assertNotIn("--add-dir", call)
         self.assertNotIn("--sandbox", call)

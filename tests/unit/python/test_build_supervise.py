@@ -204,7 +204,7 @@ class SuperviseTests(BuildSandbox):
         self.supervise(run)
         argv = self.invocations()[0]["argv"]
         rules = support.path_rules(argv)
-        want = [self.common / p for p in ("objects", "refs", "logs", "dev-loop")] + [self.common / "worktrees" / run]
+        want = [self.common / p for p in ("objects", "refs", "logs", "dev-loop", "packed-refs", "packed-refs.lock", f"worktrees/{run}")]
         self.assertEqual([Path(p).resolve() for p in rules], [w.resolve() for w in want])
         self.assertEqual(set(rules.values()), {"write"})
         self.assertFalse(any("dev-loop-host" in p for p in rules))
