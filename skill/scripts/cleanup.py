@@ -14,6 +14,7 @@ from devloop import emit
 
 
 OPERATIONS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+MAIN_REF = "refs/remotes/origin/main"
 KIT_CACHE = re.compile(r"\.agents/skills/dev-loop/scripts/(?:\w+/)*__pycache__/[\w.-]+\.pyc")
 
 
@@ -41,7 +42,7 @@ def worktree_entries(repo: str) -> list[dict[str, str]]:
 
 
 def merged(main: str, branch: str) -> bool:
-    result = run(main, "cherry", "origin/main", f"refs/heads/{branch}")
+    result = run(main, "cherry", MAIN_REF, f"refs/heads/{branch}")
     if result.returncode != 0:
         return False
     for line in result.stdout.splitlines():
@@ -167,12 +168,12 @@ def main_part(main: str) -> tuple[str, str | None]:
         return "skipped", "operation-in-progress"
     if dirty(main, "--untracked-files=no"):
         return "skipped", "dirty"
-    ahead = run(main, "rev-list", "--count", "origin/main..HEAD")
+    ahead = run(main, "rev-list", "--count", f"{MAIN_REF}..HEAD")
     if ahead.returncode != 0 or ahead.stdout.strip() != "0":
         return "skipped", "local-commits"
-    if run(main, "rev-parse", "HEAD").stdout == run(main, "rev-parse", "origin/main").stdout:
+    if run(main, "rev-parse", "HEAD").stdout == run(main, "rev-parse", MAIN_REF).stdout:
         return "current", None
-    result = run(main, "rebase", "origin/main")
+    result = run(main, "rebase", MAIN_REF)
     if result.returncode != 0:
         run(main, "rebase", "--abort")
         return "skipped", f"rebase-failed: {first_line(result)}"

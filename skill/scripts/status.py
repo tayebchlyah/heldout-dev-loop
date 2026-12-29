@@ -119,7 +119,7 @@ def feature_checkout(repo: Path, slug: str) -> tuple[Path | None, str | None]:
 
 def cherry(repo: Path, branch: str) -> list[str] | None:
     """`git cherry origin/main <branch>` lines, or None when it fails (no origin/main, for one)."""
-    out = git(repo, "cherry", "origin/main", branch)
+    out = git(repo, "cherry", "refs/remotes/origin/main", branch)
     return None if out is None else out.splitlines()
 
 
