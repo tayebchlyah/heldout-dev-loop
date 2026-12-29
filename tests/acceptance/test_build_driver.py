@@ -213,7 +213,8 @@ class StopAndContinueTest(BuildCase):
             self.assertIn("approval_policy=never", keys, msg="no approval_policy never")
             self.assertIn("default_permissions=dev-workspace", keys, msg="no dev-workspace profile")
             rules = path_rules(argv)
-            for name in ("objects", "refs", "logs", "dev-loop", f"worktrees/{run}"):
+            for name in ("objects", "refs", "logs", "dev-loop", "packed-refs", "packed-refs.lock",
+                         f"worktrees/{run}"):
                 self.assertEqual([v for g, v in rules.items() if same_path(g, p.common / name)], ["write"],
                                  msg=f"no one write path rule for {name}")
             self.assertFalse([x for x in argv if x.startswith("--add-dir")], msg="--add-dir given")
