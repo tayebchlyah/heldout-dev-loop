@@ -380,7 +380,7 @@ class SkillStackContractTests(unittest.TestCase):
     def test_stage_7_is_dev_loop_own_with_pr(self) -> None:
         stage = stage_text(7)
         self.assert_only_denied("superpowers:finishing-a-development-branch")
-        for value in ["`pr`", "git rebase origin/main", "gh pr merge --rebase"]:
+        for value in ["`pr`", "git rebase refs/remotes/origin/main", "gh pr merge --rebase"]:
             with self.subTest(value=value):
                 self.assertIn(value, stage)
         self.assertIn("mattpocock-skills:pr", self.claude)
@@ -473,7 +473,7 @@ class TracksContractTests(unittest.TestCase):
     def test_kit_drift_session_rule(self) -> None:
         start = self.skill.index("\n## Where each stage runs")
         where = self.skill[start:self.skill.index("\n## 0 ")]
-        for value in ["`worktree-newer`: `git fetch origin`; `git show origin/main:.dev-loop/MANIFEST.json`",
+        for value in ["`worktree-newer`: `git fetch origin`; `git show refs/remotes/origin/main:.dev-loop/MANIFEST.json`",
                       "main checkout is behind, not an unmerged upgrade: rebase it as the Stage 2 start does, then stop",
                       "Else stop; tell the user to merge the kit upgrade to `main`"]:
             with self.subTest(value=value):
@@ -493,7 +493,7 @@ class TracksContractTests(unittest.TestCase):
             (where, "branch from `origin/main` with `--no-track`"),
             (stage_text(7), "`scripts/devloop.py push`"),
             ((REPO_ROOT / "skills" / "garden" / "SKILL.md").read_text(), "`origin/main` with `--no-track`"),
-            ((REFERENCES / "claude.md").read_text(), "`git worktree add --no-track -b <branch> .claude/worktrees/<slug> origin/main` when absent, run from the main checkout"),
+            ((REFERENCES / "claude.md").read_text(), "`git worktree add --no-track -b <branch> .claude/worktrees/<slug> refs/remotes/origin/main` when absent, run from the main checkout"),
         ]:
             with self.subTest(value=value):
                 self.assertIn(value, text)
@@ -584,7 +584,7 @@ class TracksContractTests(unittest.TestCase):
     def test_stage_7_merge_rule(self) -> None:
         stage = stage_text(7)
         for value in [
-            "git fetch origin", "git rebase origin/main", "scripts/devloop.py gate --summary",
+            "git fetch origin", "git rebase refs/remotes/origin/main", "scripts/devloop.py gate --summary",
             "scripts/devloop.py ci wait", "`merge: auto`", "`merge: human`", "two-way door", "blast radius",
             "Track L", "gh pr merge --rebase --match-head-commit <sha>", "git rev-parse HEAD", "security item in `## Deferred`",
             "1. Write `shipped: <merge date>`", "`pr: <PR url>`",
