@@ -178,7 +178,7 @@ class SkillContractTests(unittest.TestCase):
 
     def test_claude_worktree_reviewers_pin_the_sha(self) -> None:
         claude = (SKILL_ROOT / "references" / "claude.md").read_text()
-        self.assertIn("`origin/main...GATE_SHA`", claude)
+        self.assertIn("`refs/remotes/origin/main...GATE_SHA`", claude)
         self.assertNotIn("isolation: worktree", claude)
         self.assertNotIn("Rerun step 1.", claude)
 
@@ -277,7 +277,7 @@ class FeatureWorktreeContractTests(unittest.TestCase):
     def test_rebase_points_exclude_the_build(self) -> None:
         skill = SKILL.read_text()
         self.assertIn("Never during Stages 4 and 5", skill)
-        self.assertIn("git fetch origin`, `git switch main`, `git rebase origin/main`", skill)
+        self.assertIn("git fetch origin`, `git switch main`, `git rebase refs/remotes/origin/main`", skill)
         for route in ["claude.md", "codex.md"]:
             with self.subTest(route=route):
                 text = (SKILL_ROOT / "references" / route).read_text()

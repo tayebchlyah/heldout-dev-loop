@@ -21,11 +21,11 @@ class ReviewWaveContractTests(unittest.TestCase):
         for value in [
             "`general-purpose`", "role `reviewer`", "one message, four Agent calls",
             "skill `code-review`, args `high <feature branch>`", "skill `security-review`",
-            "`git diff origin/main...GATE_SHA` from the feature worktree, not the working tree",
+            "`git diff refs/remotes/origin/main...GATE_SHA` from the feature worktree, not the working tree",
             "Pocock spec desk", "Pocock standards desk", "`mattpocock-skills:code-review` SKILL.md",
             "no nested agents", "reports after its parent hands back", "Pocock = two desks",
-            "works in the feature worktree on `origin/main...GATE_SHA`",
-            "spec desk only, fixed point `origin/main`", "standards desk only, fixed point `origin/main`",
+            "works in the feature worktree on `refs/remotes/origin/main...GATE_SHA`",
+            "spec desk only, fixed point `refs/remotes/origin/main`", "standards desk only, fixed point `refs/remotes/origin/main`",
         ]:
             with self.subTest(route="claude", value=value):
                 self.assertIn(value, self.claude)
@@ -34,14 +34,14 @@ class ReviewWaveContractTests(unittest.TestCase):
             self.assertNotIn("fixed point `main`", text)
             self.assertNotRegex(text, r"(?<!origin/)main\.\.\.GATE_SHA")
         for value in [
-            "`final_reviewer`", "skill `code-review` with fixed point `origin/main`", "`security_reviewer`",
-            "works in the feature worktree on `origin/main...GATE_SHA`",
+            "`final_reviewer`", "skill `code-review` with fixed point `refs/remotes/origin/main`", "`security_reviewer`",
+            "works in the feature worktree on `refs/remotes/origin/main...GATE_SHA`",
         ]:
             with self.subTest(route="codex", value=value):
                 self.assertIn(value, self.codex)
 
     def test_pocock_desks_review_the_pinned_diff_not_the_working_tree(self) -> None:
-        pinned = "`git diff origin/main...GATE_SHA` from the feature worktree, not the working tree"
+        pinned = "`git diff refs/remotes/origin/main...GATE_SHA` from the feature worktree, not the working tree"
         desks = [("claude", line) for line in self.claude.splitlines() if line.startswith("   - Pocock ")]
         desks += [("codex", line) for line in self.codex.splitlines() if "skill `code-review` with fixed point" in line]
         self.assertEqual([route for route, _ in desks], ["claude", "claude", "codex"])

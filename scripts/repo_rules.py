@@ -27,7 +27,7 @@ def run_git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def merge_base(repo: Path) -> str | None:
-    for upstream in ("origin/main", "main"):
+    for upstream in ("refs/remotes/origin/main", "refs/heads/main"):
         result = run_git(repo, "merge-base", "HEAD", upstream)
         if result.returncode == 0:
             return result.stdout.strip()
