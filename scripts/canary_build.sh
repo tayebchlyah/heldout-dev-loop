@@ -10,7 +10,8 @@
 # a real gate route and the real launcher, its gate script runs ps. No model call.
 # build_rebase_canary (macOS, #497): the line `build rebase codex pass|ERROR`: `git rebase main` in `codex sandbox -P
 # dev-workspace` with the grants of a Codex child, in a linked worktree under ~/.cache/dev-loop (a temp folder is always
-# writable). pass: exit 0, no rebase-merge folder left, a write to the common config refused. No model call.
+# writable). pass: exit 0, no rebase-merge folder left, a write to the common config refused; and in a second worktree, whose
+# rebase stops on a conflict, `git rebase --continue` leaves no rebase-merge and no CHERRY_PICK_HEAD. No model call.
 # build_rules <common git folder> <worktree>: the Codex option value that gives a build child its grants.
 canary_kit=$(cd "$(dirname "${BASH_SOURCE[0]}")/../skill/scripts" && pwd -P)
 
@@ -234,15 +235,27 @@ build_gate_canary() {
   emit build gate codex "$v"
 }
 
+build_sandbox() {
+  local home=$1 tree=$2 rules=$3
+  shift 3
+  CODEX_HOME=$home codex sandbox -C "$tree" -P dev-workspace -c "$rules" -- "$@" </dev/null >&2
+}
+
 build_rebase_run() {
-  local config=$1/.git/config tree=$2 home=$3 git_dir rules before
+  local config=$1/.git/config tree=$1.tree home=$1.home git_dir rules before
+  local git=(git -c user.name=canary -c user.email=canary@example.com -c core.editor=true -c rebase.backend=merge)
   git_dir=$(git -C "$tree" rev-parse --absolute-git-dir) && rules=$(build_rules "$1/.git" "$tree") && before=$(cksum <"$config") || return 1
-  CODEX_HOME=$home codex sandbox -C "$tree" -P dev-workspace -c "$rules" -- \
-    git -c user.name=canary -c user.email=canary@example.com rebase main </dev/null >&2 || return 1
+  build_sandbox "$home" "$tree" "$rules" "${git[@]}" rebase main || return 1
   [ ! -e "$git_dir/rebase-merge" ] || return 1
-  ! CODEX_HOME=$home codex sandbox -C "$tree" -P dev-workspace -c "$rules" -- \
-    sh -c 'echo "# canary" >>"$1"' sh "$config" </dev/null >&2 || return 1
-  [ "$(cksum <"$config")" = "$before" ]
+  ! build_sandbox "$home" "$tree" "$rules" sh -c 'echo "# canary" >>"$1"' sh "$config" || return 1
+  [ "$(cksum <"$config")" = "$before" ] || return 1
+  tree=$1.conflict
+  git_dir=$(git -C "$tree" rev-parse --absolute-git-dir) && rules=$(build_rules "$1/.git" "$tree") || return 1
+  ! build_sandbox "$home" "$tree" "$rules" "${git[@]}" rebase main || return 1
+  [ -d "$git_dir/rebase-merge" ] && echo both >"$tree/c.txt" || return 1
+  build_sandbox "$home" "$tree" "$rules" git add c.txt || return 1
+  build_sandbox "$home" "$tree" "$rules" "${git[@]}" rebase --continue || return 1
+  [ ! -e "$git_dir/rebase-merge" ] && [ ! -e "$git_dir/CHERRY_PICK_HEAD" ]
 }
 
 build_rebase_canary() {
@@ -250,13 +263,15 @@ build_rebase_canary() {
   [ "$(uname)" = Darwin ] || return 0
   if mkdir -p "$HOME/.cache/dev-loop" && rebase_dir=$(mktemp -d "$HOME/.cache/dev-loop/canary-rebase.XXXXXX") \
     && dir=$(cd "$rebase_dir" && pwd -P)/repo && init_repo codex "$dir" && mkdir -p .git/dev-loop "$dir.home" \
-    && git add -A && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary kit" \
-    && git worktree add -q -b canary/rebase "$dir.tree" \
-    && printf '[projects."%s"]\ntrust_level = "trusted"\n' "$dir" "$dir.tree" >"$dir.home/config.toml" \
+    && echo base >c.txt && git add -A && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary kit" \
+    && git worktree add -q -b canary/rebase "$dir.tree" && git worktree add -q -b canary/conflict "$dir.conflict" \
+    && printf '[projects."%s"]\ntrust_level = "trusted"\n' "$dir" "$dir.tree" "$dir.conflict" >"$dir.home/config.toml" \
     && echo a >"$dir.tree/a.txt" && git -C "$dir.tree" add a.txt \
     && git -C "$dir.tree" -c user.name=canary -c user.email=canary@example.com commit -q -m "canary branch" \
-    && echo b >b.txt && git add b.txt && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary main" \
-    && build_rebase_run "$dir" "$dir.tree" "$dir.home"; then v=pass; fi
+    && echo branch >"$dir.conflict/c.txt" \
+    && git -C "$dir.conflict" -c user.name=canary -c user.email=canary@example.com commit -q -a -m "canary conflict" \
+    && echo b >b.txt && echo main >c.txt && git add b.txt c.txt && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary main" \
+    && build_rebase_run "$dir"; then v=pass; fi
   emit build rebase codex "$v"
 }
 

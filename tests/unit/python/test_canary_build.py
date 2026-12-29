@@ -23,6 +23,7 @@ shift
 [ "$1" = git ] || [ "$MODE" = open ] || exit 1
 "$@" || exit 1
 [ "$MODE" != left ] || mkdir "$(git rev-parse --git-path rebase-merge)"
+case "$MODE $*" in "stale "*--continue) touch "$(git rev-parse --git-path CHERRY_PICK_HEAD)" ;; esac
 """
 
 
@@ -204,6 +205,7 @@ class CanaryBuildTests(unittest.TestCase):
             ("pass", "Darwin", "build rebase codex pass\n"),
             ("open", "Darwin", "build rebase codex ERROR\n"),
             ("left", "Darwin", "build rebase codex ERROR\n"),
+            ("stale", "Darwin", "build rebase codex ERROR\n"),
             ("pass", "Linux", ""),
         ):
             with self.subTest(mode=mode, system=system):

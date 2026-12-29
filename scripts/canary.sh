@@ -29,7 +29,7 @@
 # scripts/canary_build.sh. launched passes, ERROR fails, `build codex-caller - refused` (escalation refused) and
 # `build codex-caller <child> refused` (nested Seatbelt, #416) are warnings.
 # #490: before them, on macOS: build gate codex pass|ERROR, a gate in codex sandbox through a build gate route, no model.
-# #497: next to it, on macOS: build rebase codex pass|ERROR, a rebase in codex sandbox with the grants of a Codex child, no model.
+# #497: next to it, on macOS: build rebase codex pass|ERROR, a rebase, then one with a conflict, in codex sandbox with the grants of a Codex child, no model.
 # #416: before any harness work, for Codex, the user Codex config: check_setup.py --user-config lines stop the run.
 # Both build repos get both harnesses, and their runs are stopped on every exit.
 set -u

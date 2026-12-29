@@ -112,7 +112,8 @@ def claude_argv(prompt: str, model: str | None, effort: str | None, session: str
 
 
 def codex_grants(common: Path, worktree_git_dir: Path) -> list[Path]:
-    return [common / "objects", common / "refs", common / "logs", common / "dev-loop", worktree_git_dir]
+    names = ("objects", "refs", "logs", "dev-loop", "packed-refs", "packed-refs.lock")
+    return [*(common / name for name in names), worktree_git_dir]
 
 
 def codex_rules(grants: list[Path]) -> str:
