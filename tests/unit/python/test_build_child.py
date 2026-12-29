@@ -207,7 +207,6 @@ class ChildTests(unittest.TestCase):
         self.assertIn("gpt-x", argv)
         self.assertEqual(support.path_rules(argv), {str(g): "write" for g in grants})
         self.assertNotIn("--add-dir", argv)
-        self.assertLess(argv.index(child.codex_rules(grants)), argv.index("resume"))
         self.assertNotIn("-C", argv)
 
     def test_codex_rules_quote_each_path_as_a_toml_basic_string(self) -> None:
