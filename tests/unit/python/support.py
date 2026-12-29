@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -381,6 +382,16 @@ for key in ['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','a
 if os.environ.get('PROBE_PROXY'):os.environ['HTTP_PROXY']=os.environ['PROBE_PROXY']
 sys.exit(subprocess.run(args[args.index('--')+1:]).returncode)
 '''
+
+
+def path_rules(argv: list[str]) -> dict[str, str]:
+    options = [value for flag, value in zip(argv, argv[1:]) if flag == "-c" and value.startswith("permissions.")]
+    if len(options) != 1:
+        raise AssertionError(f"want one permissions option, got {options}")
+    key, _, table = options[0].partition("=")
+    if key != "permissions.dev-workspace.filesystem":
+        raise AssertionError(f"unexpected permissions key: {key}")
+    return tomllib.loads(f"rules = {table}")["rules"]
 
 
 def codex_gate_env():

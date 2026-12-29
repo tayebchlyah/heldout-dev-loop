@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-import support  # noqa: F401
+import support
 from build_fixtures import HANG_SECONDS, STRIP, BuildSandbox
 from build_run import prepare, runs, start
 from test_devloop import git
@@ -121,8 +121,9 @@ class StartTests(BuildSandbox):
         self.assertEqual(argv[:4], ["exec", "-C", data["worktree"], "--json"])
         self.assertEqual(self.after(argv, "-o"), str(self.run_folder(run) / "last.md"))
         configs = [argv[n + 1] for n, a in enumerate(argv) if a == "-c"]
-        self.assertEqual(configs, ['approval_policy="never"', 'default_permissions="dev-workspace"',
-                                   "model_reasoning_effort=medium"])
+        self.assertEqual(configs[:-1], ['approval_policy="never"', 'default_permissions="dev-workspace"',
+                                        "model_reasoning_effort=medium"])
+        self.assertEqual(len(support.path_rules(argv)), 5)
         self.assertEqual(self.after(argv, "--model"), "gpt-6.2-sol")
         self.assertTrue(argv[-1].startswith("$garden G1"), argv[-1])
 
