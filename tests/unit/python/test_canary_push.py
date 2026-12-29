@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from support import ROOT
+from support import ROOT, path_rules
 
 CANARY = ROOT / "scripts" / "canary.sh"
 PROBE = ROOT / "scripts" / "canary_push.sh"
@@ -52,9 +52,12 @@ class CanaryPushTests(unittest.TestCase):
         self.assertEqual(call[call.index('default_permissions="dev-workspace"') - 1], "-c")
         wt = call[call.index("-C") + 1]
         self.assertTrue(wt.endswith("push-wt"), wt)
-        grants = [call[i + 1] for i, word in enumerate(call) if word == "--add-dir"]
+        rules = path_rules(call)
+        grants = list(rules)
         common = grants[0].rsplit("/", 1)[0]
         self.assertEqual(grants, [f"{common}/{name}" for name in ("objects", "refs", "logs", "dev-loop", "worktrees/push-wt")])
+        self.assertEqual(set(rules.values()), {"write"})
+        self.assertNotIn("--add-dir", call)
         self.assertNotIn("--sandbox", call)
         self.assertTrue(call[-1].endswith("python3 .agents/skills/dev-loop/scripts/devloop.py push"), call[-1])
 

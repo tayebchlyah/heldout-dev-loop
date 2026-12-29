@@ -29,6 +29,7 @@
 # scripts/canary_build.sh. launched passes, ERROR fails, `build codex-caller - refused` (escalation refused) and
 # `build codex-caller <child> refused` (nested Seatbelt, #416) are warnings.
 # #490: before them, on macOS: build gate codex pass|ERROR, a gate in codex sandbox through a build gate route, no model.
+# #497: next to it, on macOS: build rebase codex pass|ERROR, a rebase in codex sandbox with the grants of a Codex child, no model.
 # #416: before any harness work, for Codex, the user Codex config: check_setup.py --user-config lines stop the run.
 # Both build repos get both harnesses, and their runs are stopped on every exit.
 set -u
@@ -83,14 +84,16 @@ usage() {
   echo "  --self-test-fail-closed (the fail-closed check with the codex found on PATH)."
   echo "  Then, for Codex, the push probe: codex exec in a linked worktree runs devloop push to a local bare remote: codex push devloop ok|ERROR."
   echo "  --self-test-push (the push probe with the codex found on PATH)."
+  echo "  --self-test-rebase (the rebase line with the codex found on PATH, macOS)."
   echo "  Then, per harness, the nested routes: claude nested implementer and codex nested spec_tester,"
   echo "  blocked|LEAK|refused|ERROR; refused (the model made no call) is a warning."
   echo "  --self-test-nested-verdict <harness> <rc> <transcript dir> (the nested line of one run)."
-  echo "  Then, for Codex, the build children; first, on macOS, a gate in codex sandbox through a build gate route: build gate codex pass|ERROR."
+  echo "  Then, for Codex, the build children; first, on macOS, a gate in codex sandbox through a build gate route: build gate codex pass|ERROR,"
+  echo "  and a rebase with the grants of a Codex child: build rebase codex pass|ERROR."
   echo "  Needs node, python3, and claude and/or codex logged in."
 }
 want=() keep=0 selftest= selftest_init= selftest_verdict=() selftest_main= selftest_review=() selftest_rv=() selftest_trust=()
-selftest_forget=() selftest_nv=() selftest_replay=() selftest_nested=() selftest_fail_closed= selftest_push= selftest_home= selftest_deny=
+selftest_forget=() selftest_nv=() selftest_replay=() selftest_nested=() selftest_fail_closed= selftest_push= selftest_rebase= selftest_home= selftest_deny=
 while [ $# -gt 0 ]; do
   a=$1; shift
   case "$a" in
@@ -105,6 +108,7 @@ while [ $# -gt 0 ]; do
     --self-test-network-verdict) [ $# -ge 4 ] || { usage >&2; exit 2; }; selftest_nv=("$@"); shift $# ;;
     --self-test-fail-closed) selftest_fail_closed=1 ;;
     --self-test-push) selftest_push=1 ;;
+    --self-test-rebase) selftest_rebase=1 ;;
     --self-test-home) selftest_home=1 ;;
     --self-test-deny) selftest_deny=1 ;;
     --self-test-replay) [ $# -ge 2 ] || { usage >&2; exit 2; }; selftest_replay=("$1" "$2"); shift 2 ;;
@@ -124,7 +128,7 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/scripts/canary_codex.sh"
 . "$root/scripts/canary_build.sh"
 scratch=$(mktemp -d)
-codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml" codex_used= trusted= calls=
+codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml" codex_used= trusted= calls= rebase_dir=
 
 # trust_edit add|forget <config> <path>: #111, Codex 0.165 ignores a projects trust override given with -c, so the
 # sandbox run trusts its scratch repo in the config file. add: backup next to it (an earlier backup stops the run),
@@ -199,6 +203,7 @@ cleanup() {
   [ -z "$codex_used" ] || build_hooks drop "$codex_config" "$(cd "$scratch" && pwd -P)" || bad=1
   [ -z "$codex_used" ] || trust_edit forget "$codex_config" "$(cd "$scratch" && pwd -P)" || bad=1
   [ -z "$calls" ] || rm -rf "$calls"
+  [ -z "$rebase_dir" ] || rm -rf "$rebase_dir"
   [ "$keep" = 1 ] || rm -rf "$scratch"
   [ "$bad" = 0 ] || exit 1
 }
@@ -538,6 +543,10 @@ fi
 
 if [ -n "$selftest_push" ]; then
   push_canary "$(probe_dir push)"
+  exit "$failed"
+fi
+if [ -n "$selftest_rebase" ]; then
+  build_rebase_canary
   exit "$failed"
 fi
 
