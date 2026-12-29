@@ -96,7 +96,7 @@ def prepare(main: Path, data: dict) -> dict:
             issue = made_issue = create_issue(main, slice_view(main, data["target"]))
         branch = branch_name(kind, issue, data["slug"])
         _run(["git", "fetch", "origin"], main)
-        _run(["git", "branch", "--no-track", branch, "origin/main"], main)
+        _run(["git", "branch", "--no-track", branch, "refs/remotes/origin/main"], main)
         made_branch = branch
         _run(["git", "config", f"branch.{branch}.remote", "origin"], main)
         _run(["git", "config", f"branch.{branch}.merge", f"refs/heads/{branch}"], main)

@@ -94,6 +94,7 @@ One file per subject. A new test file adds its line here.
 - `test_issue_branch.py`: a `<issue>-<slug>` branch found as its spec feature by `status`, `merge-check`, `branch_slug`, `audit` `feature_docs`.
 - `test_merge_test_time.py`: `merge-check` `test-time-waived`, `slow-marked`, `test_time` in `config-changed`.
 - `test_merge_range.py`: `merge-check` range rule: a squash after review, `reviewed_range`, the reasons it keeps.
+- `test_main_ref.py`: a tag or a local branch named `origin/main` never stands in for the remote branch: `cleanup`, `status`, the seal base, the branch of `build start` (#501).
 - `test_ratchet_acceptance.py`: `acceptance` `ratchet`: grown, waived, new slow flows, skipped runs.
 - `test_gate_flaky.py`: `gate --summary` `flaky`, `run.json` (`flaky.py`).
 - `test_ratchet_retime.py`: `gate --summary` re-time of red ids (`commands.gate_retime`), the kept time.
