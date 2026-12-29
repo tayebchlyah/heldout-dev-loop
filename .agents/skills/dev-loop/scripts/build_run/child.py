@@ -1,12 +1,13 @@
 """Child session of `devloop build`: environment, prompts and argv of a headless Claude Code or Codex run, kit setup check.
 
 Public API: `STRIP`, `STRIP_PREFIXES`, `TURN_RULE`, `caller_harness`, `child_env`, `session_env`, `temp_folder`, `account`, `prompt`, `continue_prompt`,
-`claude_argv`, `codex_grants`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
+`resume_brief`, `claude_argv`, `codex_grants`, `codex_rules`, `codex_argv`, `codex_resume_argv`, `setup_failures`.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -25,6 +26,7 @@ STRIP = (
     "CLAUDE_CODE_SSE_PORT",
     "CLAUDE_AGENT_SDK_VERSION",
     "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
+    "DEVLOOP_GATE_ROUTE",
 )
 STRIP_PREFIXES = ("CLAUDE_CODE_MESSAGING_", "CODEX_COMPANION_")
 TURN_RULE = "Build child: never end a turn while a subagent or background run is live (references/build.md section Child)."
@@ -65,9 +67,13 @@ def _command(harness: str, name: str) -> str:
     return ("/" if harness == "claude" else "$") + name
 
 
+def _issue(issue: int | None) -> str:
+    return f"Issue: #{issue}" if issue is not None else "Issue: none"
+
+
 def prompt(kind: str, target: str, harness: str, run: str, issue: int | None, worktree: Path) -> str:
     first = f"{_command(harness, 'garden')} {target}" if kind == "slice" else f"Start Delivery of {target}"
-    lines = [first, f"Build run: {run}", f"Issue: #{issue}" if issue is not None else "Issue: none", f"Worktree: {worktree}", TURN_RULE]
+    lines = [first, f"Build run: {run}", _issue(issue), f"Worktree: {worktree}", TURN_RULE]
     if kind == "slice":
         lines.append("Track S accepted by the build caller.")
     return "\n".join(lines)
@@ -76,6 +82,24 @@ def prompt(kind: str, target: str, harness: str, run: str, issue: int | None, wo
 def continue_prompt(harness: str, message: str | None) -> str:
     base = _command(harness, "continue")
     return f"{base}\n\n{message}" if message else base
+
+
+def resume_brief(kind: str, target: str, run: str, issue: int | None) -> str:
+    """One line for the `open` field of a run's pause note: what a new session that continues the run must know."""
+    parts = [
+        "The session that continues this run is a build child: follow references/build.md section Child of the dev-loop skill.",
+        f"Build run: {run}.",
+        f"{_issue(issue)}.",
+        TURN_RULE,
+    ]
+    if kind == "slice":
+        parts += [
+            f"Garden slice {target}, Track S accepted, the claim exists: garden skill, section Slice session, steps 4 to 6.",
+            "The PR body has one line per delivered item: `Garden-Item: <id>`, for an `encode` item "
+            "`Garden-Item: <id> Check: <check> Proof: red at <sha>` (rung 4: `Proof: seen at <sha>`).",
+            f'After the PR opens: `garden-plan slice {target} --status "in progress <PR URL>"`.',
+        ]
+    return " ".join(parts)
 
 
 def claude_argv(prompt: str, model: str | None, effort: str | None, session: str | None = None) -> list[str]:
@@ -88,7 +112,13 @@ def claude_argv(prompt: str, model: str | None, effort: str | None, session: str
 
 
 def codex_grants(common: Path, worktree_git_dir: Path) -> list[Path]:
-    return [common / "objects", common / "refs", common / "logs", common / "dev-loop", worktree_git_dir]
+    names = ("objects", "refs", "logs", "dev-loop", "packed-refs", "packed-refs.lock")
+    return [*(common / name for name in names), worktree_git_dir]
+
+
+def codex_rules(grants: list[Path]) -> str:
+    keys = (json.dumps(str(grant), ensure_ascii=False).replace("\x7f", "\\u007f") for grant in grants)
+    return "permissions.dev-workspace.filesystem={" + ",".join(f'{key}="write"' for key in keys) + "}"
 
 
 def _codex_config(run_folder: Path, effort: str | None, model: str | None) -> list[str]:
@@ -103,16 +133,12 @@ def _codex_config(run_folder: Path, effort: str | None, model: str | None) -> li
 
 def codex_argv(prompt: str, worktree: Path, run_folder: Path, effort: str | None, model: str | None, grants: list[Path]) -> list[str]:
     argv = ["codex", "exec", "-C", str(worktree), "--json", *_codex_config(run_folder, effort, model)]
-    for grant in grants:
-        argv += ["--add-dir", str(grant)]
-    return argv + [prompt]
+    return argv + ["-c", codex_rules(grants), prompt]
 
 
 def codex_resume_argv(session: str, prompt: str, run_folder: Path, effort: str | None, model: str | None, grants: list[Path]) -> list[str]:
     argv = ["codex", "exec", "--json", *_codex_config(run_folder, effort, model)]
-    for grant in grants:
-        argv += ["-c", f'permissions.dev-workspace.filesystem."{grant}"="write"']
-    return argv + ["resume", session, prompt]
+    return argv + ["-c", codex_rules(grants), "resume", session, prompt]
 
 
 def setup_failures(main: Path, harness: str) -> list[str] | None:

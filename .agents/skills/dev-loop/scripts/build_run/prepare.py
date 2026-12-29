@@ -6,11 +6,16 @@ Public API: `PrepError`, `branch_name`, `run_base`, `slice_view`, `create_issue`
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
+from garden_plan.inbox import DATE_RE, PREFIX_RE
+from release_rulings import CHECKBOX_RE
+
 DEVLOOP = Path(__file__).resolve().parent.parent / "devloop.py"
+SECURITY_ITEM = re.compile(rf"^{DATE_RE.pattern}\s+\(security")
 
 
 class PrepError(Exception):
@@ -47,11 +52,22 @@ def slice_view(main: Path, slice_id: str) -> dict:
     return _garden(main, slice_id)
 
 
+def _security_item(text: str | None) -> bool:
+    body = (text or "").lstrip().removeprefix("- ").strip()
+    body = PREFIX_RE.sub("", CHECKBOX_RE.sub("", body))
+    return SECURITY_ITEM.match(body) is not None
+
+
 def create_issue(main: Path, view: dict) -> int:
-    lines = [f"Garden slice {view['id']}: {view['title']}", "", "Items:"]
-    lines += [f"- {item['id']}: {item['text'].splitlines()[0] if item['text'] else ''}" for item in view["items"]]
+    if view["tier"] == "P0" or any(_security_item(item["text"]) for item in view["items"]):
+        title = f"Garden slice {view['id']}: security hardening"
+        lines = [title]
+    else:
+        title = view["title"]
+        lines = [f"Garden slice {view['id']}: {title}", "", "Items:"]
+        lines += [f"- {item['id']}: {item['text'].splitlines()[0] if item['text'] else ''}" for item in view["items"]]
     lines += ["", "Files: " + ", ".join(view["files"])]
-    out = _run(["gh", "issue", "create", "--title", view["title"], "--body", "\n".join(lines)], main)
+    out = _run(["gh", "issue", "create", "--title", title, "--body", "\n".join(lines)], main)
     try:
         return int(out.strip().rsplit("/", 1)[-1])
     except ValueError:
@@ -80,7 +96,7 @@ def prepare(main: Path, data: dict) -> dict:
             issue = made_issue = create_issue(main, slice_view(main, data["target"]))
         branch = branch_name(kind, issue, data["slug"])
         _run(["git", "fetch", "origin"], main)
-        _run(["git", "branch", "--no-track", branch, "origin/main"], main)
+        _run(["git", "branch", "--no-track", branch, "refs/remotes/origin/main"], main)
         made_branch = branch
         _run(["git", "config", f"branch.{branch}.remote", "origin"], main)
         _run(["git", "config", f"branch.{branch}.merge", f"refs/heads/{branch}"], main)

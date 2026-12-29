@@ -395,7 +395,7 @@ def run(native_args: list[str], trusted: Path, rules: dict[str, str], feature: P
         root = _runtime_root([ceiling])
         with tempfile.TemporaryDirectory(prefix='devloop-macos-', dir=root) as temporary, \
                 tempfile.TemporaryDirectory(prefix='devloop-hook-', dir=common) as staged:
-            temp = Path(temporary).resolve()
+            temp = Path(temporary)
             rules = {**rules, str(temp): 'write'}
             env = dict(proxy)
             env.pop('GATE_SCOPE', None)

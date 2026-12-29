@@ -30,6 +30,8 @@ def cmd_push(args: argparse.Namespace) -> int:
     if not branch or "/" not in branch:
         return refuse("not-a-feature-branch", branch)
     remote = value(repo, "config", f"branch.{branch}.remote") or "origin"
+    if remote.startswith("-"):
+        return refuse("invalid-remote", branch)
     merge = value(repo, "config", f"branch.{branch}.merge")
     refspec = f"HEAD:refs/heads/{branch}"
     if args.lease:

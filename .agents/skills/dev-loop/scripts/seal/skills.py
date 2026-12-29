@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import posixpath
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -36,7 +38,9 @@ DIFFERS = "differs from the main ref"
 @dataclass(frozen=True)
 class Source:
     link: str | None
+    folder: str
     text: bytes
+    files: dict[str, tuple[str, str, str]]
 
 
 def names_ok(value: object) -> bool:
@@ -81,6 +85,17 @@ def skill_roots(repo: Path, ref: str, name: str) -> list[str]:
     return [root, folder] if folder else [root]
 
 
+def folder_files(repo: Path, ref: str, folder: str) -> dict[str, tuple[str, str, str]]:
+    command = ["git", "-C", str(repo), "ls-tree", "-r", "-l", "-z", "--full-tree", f"{ref}:{folder}"]
+    listed = subprocess.run(command, capture_output=True)
+    files = {}
+    for line in listed.stdout.split(b"\0")[:-1] if listed.returncode == 0 else []:
+        meta, _, path = line.partition(b"\t")
+        mode, _, sha, size = meta.decode().split()
+        files[os.fsdecode(path)] = (mode, sha, size)
+    return files
+
+
 def read_source(repo: Path, ref: str, name: str) -> Source | None:
     root = f".claude/skills/{name}"
     entry = tree_entry(repo, ref, root)
@@ -89,17 +104,62 @@ def read_source(repo: Path, ref: str, name: str) -> Source | None:
     data = blob(repo, entry[1]) if entry[0] == LINK_MODE else None
     link = None if data is None else os.fsdecode(data)
     folder = root if link is None else link_folder(link)
-    found = tree_entry(repo, ref, f"{folder}/SKILL.md") if folder else None
+    if folder is None:
+        return None
+    files = folder_files(repo, ref, folder)
+    found = files.get("SKILL.md")
     text = blob(repo, found[1]) if found and found[0] in FILE_MODES else None
-    return None if text is None else Source(link, text)
+    return None if text is None else Source(link, folder, text, files)
+
+
+def blob_id(data: bytes, sha: str) -> str:
+    algorithm = "sha256" if len(sha) == 64 else "sha1"
+    return hashlib.new(algorithm, b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+
+
+def file_bytes(path: str, size: str) -> bytes | None:
+    with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
+        found = os.fstat(file.fileno())
+        return file.read(found.st_size) if stat.S_ISREG(found.st_mode) and str(found.st_size) == size else None
+
+
+def same_entry(entry: os.DirEntry[str], wanted: tuple[str, str, str]) -> bool:
+    mode, sha, size = wanted
+    if entry.is_symlink():
+        return mode == LINK_MODE and blob_id(os.fsencode(os.readlink(entry.path)), sha) == sha
+    if mode not in FILE_MODES or not entry.is_file(follow_symlinks=False):
+        return False
+    data = file_bytes(entry.path, size)
+    return data is not None and blob_id(data, sha) == sha
+
+
+def ignored(entry: os.DirEntry[str], prefix: str) -> bool:
+    return entry.is_file(follow_symlinks=False) and (entry.name == ".DS_Store" or "__pycache__" in prefix.split("/"))
+
+
+def same_files(folder: str, files: dict[str, tuple[str, str, str]]) -> bool:
+    seen = set()
+    prefixes = [""]
+    while prefixes:
+        prefix = prefixes.pop()
+        with os.scandir(os.path.join(folder, prefix)) as entries:
+            for entry in entries:
+                path = prefix + entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    prefixes.append(f"{path}/")
+                elif path in files and same_entry(entry, files[path]):
+                    seen.add(path)
+                elif path in files or not ignored(entry, prefix):
+                    return False
+    return seen == files.keys()
 
 
 def same_copy(checkout: Path, name: str, source: Source) -> bool:
-    folder = checkout / ".claude" / "skills" / name
-    file = folder / "SKILL.md"
+    root = checkout / ".claude" / "skills" / name
+    folder = os.path.join(os.path.realpath(checkout), source.folder)
     try:
-        link = os.readlink(folder) if folder.is_symlink() else None
-        return link == source.link and file.is_file() and file.read_bytes() == source.text
+        link = os.readlink(root) if root.is_symlink() else None
+        return link == source.link and os.path.realpath(root) == folder and same_files(folder, source.files)
     except OSError:
         return False
 

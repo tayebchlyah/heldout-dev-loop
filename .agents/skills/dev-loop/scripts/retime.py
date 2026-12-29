@@ -5,8 +5,8 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import gate_route
 import ratchet
-from gate import run_logged
 from merge_check import read_config
 
 CAP = 10
@@ -34,8 +34,13 @@ def gate_ratchet(top: Path, reports: Path, main_ref: str | None, log: Path,
         folder = log.parent / f"{log.stem}-retime-{n}"
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir()
-        run = run_logged(["sh", "-c", command], log.parent / f"{log.stem}-retime-{n}.log", top,
-                         {**env, "DEVLOOP_TEST_IDS": cid, "DEVLOOP_REPORT_DIR": str(folder)})
+        run = gate_route.run(["sh", "-c", command], log.parent / f"{log.stem}-retime-{n}.log", top,
+                             {**env, "DEVLOOP_TEST_IDS": cid, "DEVLOOP_REPORT_DIR": str(folder)})
+        if run["route"] == "supervisor" and run["exit"] == gate_route.FAILED_EXIT:
+            with log.open("ab") as out:
+                out.write(Path(run["log"]).read_bytes())
+            payload["retime"] = {"state": "route-failed", "items": []}
+            return payload, {}
         retimed[cid] = ratchet.read_times(top, folder)[0].get(cid) if run["exit"] == 0 else None
     payload = ratchet.check("gate", top, reports, main_ref, log, retimed)
     payload["retime"] = {"state": "done", "items": [
