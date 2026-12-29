@@ -55,7 +55,7 @@ class NewRootTest(GuardCase):
         with self.subTest(oracle=8):
             self.assertEqual(spec_call["name"], "codex", msg="spec run did not start the codex fake")
             rules = path_rules(spec_call["argv"])
-            for name in ("objects", "refs", "logs", "dev-loop"):
+            for name in ("objects", "refs", "logs", "dev-loop", "packed-refs", "packed-refs.lock"):
                 self.assertEqual([v for g, v in rules.items() if same_path(g, p.common / name)], ["write"],
                                  msg=f"no one write path rule for {name}")
             self.assertEqual([v for g, v in rules.items() if same_path(g, p.wt_git_dir(run_s))], ["write"],

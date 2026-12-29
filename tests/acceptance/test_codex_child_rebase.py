@@ -23,7 +23,7 @@ import unittest
 from build_driver_support import FILESYSTEM_OPTION, BuildCase, Project, path_rules, values_of
 
 SLUG = "blue-widget"
-FOLDERS = ("objects", "refs", "logs", "dev-loop")
+COMMON_PATHS = ("objects", "refs", "logs", "dev-loop", "packed-refs", "packed-refs.lock")
 
 
 def permission_values(argv: list[str]) -> list[str]:
@@ -40,8 +40,8 @@ def permission_values(argv: list[str]) -> list[str]:
 
 
 def expected_rules(p: Project, run: str) -> dict[str, str]:
-    """The five write rules of O1, by exact path."""
-    return {str(path): "write" for path in [*(p.common / name for name in FOLDERS), p.wt_git_dir(run)]}
+    """The seven write rules of O1, by exact path."""
+    return {str(path): "write" for path in [*(p.common / name for name in COMMON_PATHS), p.wt_git_dir(run)]}
 
 
 class CodexChildRebaseTest(BuildCase):
