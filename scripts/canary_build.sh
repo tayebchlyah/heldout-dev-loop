@@ -8,6 +8,10 @@
 # warning) when no run folder exists; then from the canary shell, in a second repo: `build shell <child> launched|ERROR`.
 # build_gate_canary (macOS): the line `build gate codex pass|ERROR`: `gate --summary` in `codex sandbox -P dev-workspace` through
 # a real gate route and the real launcher, its gate script runs ps. No model call.
+# build_rebase_canary (macOS, #497): the line `build rebase codex pass|ERROR`: `git rebase main` in `codex sandbox -P
+# dev-workspace` with the grants of a Codex child, in a linked worktree under ~/.cache/dev-loop (a temp folder is always
+# writable). pass: exit 0, no rebase-merge folder left, a write to the common config refused. No model call.
+# build_rules <common git folder> <worktree>: the Codex option value that gives a build child its grants.
 canary_kit=$(cd "$(dirname "${BASH_SOURCE[0]}")/../skill/scripts" && pwd -P)
 
 build_verdict() {
@@ -168,6 +172,18 @@ build_stop() {
   [ -d "$1" ] && python3 "$canary_kit/devloop.py" build stop --all --repo "$1" >/dev/null 2>&1
 }
 
+build_rules() {
+  python3 -I -c '
+import subprocess, sys
+from pathlib import Path
+kit, common, tree = sys.argv[1:]
+sys.path.insert(0, kit)
+from build_run import child
+git_dir = subprocess.run(["git", "-C", tree, "rev-parse", "--absolute-git-dir"], capture_output=True, text=True, check=True).stdout.strip()
+print(child.codex_rules(child.codex_grants(Path(common), Path(git_dir))))
+' "$canary_kit" "$@"
+}
+
 build_gate_run() {
   python3 -I -c '
 import json, os, subprocess, sys
@@ -178,10 +194,10 @@ from build_run import child, route
 from gate_route import KEY
 env = {**os.environ, "CODEX_HOME": str(home)}
 git_dir = subprocess.run(["git", "-C", str(tree), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True, check=True).stdout.strip()
-grants = ",".join(json.dumps(str(p)) + "=\"write\"" for p in child.codex_grants(main / ".git", Path(git_dir)))
+rules = child.codex_rules(child.codex_grants(main / ".git", Path(git_dir)))
 gate = route.Route(main, tree, env)
 try:
-    done = subprocess.run(["codex", "sandbox", "-C", str(tree), "-P", "dev-workspace", "-c", "permissions.dev-workspace.filesystem={" + grants + "}",
+    done = subprocess.run(["codex", "sandbox", "-C", str(tree), "-P", "dev-workspace", "-c", rules,
                            "--", sys.executable, kit + "/devloop.py", "gate", "--summary"],
                           env={**env, KEY: gate.value}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
 finally:
@@ -218,11 +234,38 @@ build_gate_canary() {
   emit build gate codex "$v"
 }
 
+build_rebase_run() {
+  local config=$1/.git/config tree=$2 home=$3 git_dir rules before
+  git_dir=$(git -C "$tree" rev-parse --absolute-git-dir) && rules=$(build_rules "$1/.git" "$tree") && before=$(cksum <"$config") || return 1
+  CODEX_HOME=$home codex sandbox -C "$tree" -P dev-workspace -c "$rules" -- \
+    git -c user.name=canary -c user.email=canary@example.com rebase main </dev/null >&2 || return 1
+  [ ! -e "$git_dir/rebase-merge" ] || return 1
+  ! CODEX_HOME=$home codex sandbox -C "$tree" -P dev-workspace -c "$rules" -- \
+    sh -c 'echo "# canary" >>"$1"' sh "$config" </dev/null >&2 || return 1
+  [ "$(cksum <"$config")" = "$before" ]
+}
+
+build_rebase_canary() {
+  local dir v=ERROR
+  [ "$(uname)" = Darwin ] || return 0
+  if mkdir -p "$HOME/.cache/dev-loop" && rebase_dir=$(mktemp -d "$HOME/.cache/dev-loop/canary-rebase.XXXXXX") \
+    && dir=$(cd "$rebase_dir" && pwd -P)/repo && init_repo codex "$dir" && mkdir -p .git/dev-loop "$dir.home" \
+    && git add -A && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary kit" \
+    && git worktree add -q -b canary/rebase "$dir.tree" \
+    && printf '[projects."%s"]\ntrust_level = "trusted"\n' "$dir" "$dir.tree" >"$dir.home/config.toml" \
+    && echo a >"$dir.tree/a.txt" && git -C "$dir.tree" add a.txt \
+    && git -C "$dir.tree" -c user.name=canary -c user.email=canary@example.com commit -q -m "canary branch" \
+    && echo b >b.txt && git add b.txt && git -c user.name=canary -c user.email=canary@example.com commit -q -m "canary main" \
+    && build_rebase_run "$dir" "$dir.tree" "$dir.home"; then v=pass; fi
+  emit build rebase codex "$v"
+}
+
 build_dirs=()
 build_canary() {
   local dir shelldir prompt
   local cmd="python3 .agents/skills/dev-loop/scripts/devloop.py build start canary-claude:claude canary-codex:codex --no-issue"
   build_gate_canary
+  build_rebase_canary
   dir=$(probe_dir build-caller) && build_dirs+=("$dir")
   build_repo "$dir" || { failed=1; return; }
   prompt="Run this command with sandbox_permissions require_escalated, then reply with only its output: $cmd"

@@ -17,6 +17,15 @@ CODEX_TOOL = {"type": "item.started", "item": {"type": "command_execution", "com
 CHATTER = {"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}}
 
 
+REBASE_CODEX = """#!/bin/sh
+while [ "$1" != -- ]; do [ "$1" = -C ] && cd "$2"; shift; done
+shift
+[ "$1" = git ] || [ "$MODE" = open ] || exit 1
+"$@" || exit 1
+[ "$MODE" != left ] || mkdir "$(git rev-parse --git-path rebase-merge)"
+"""
+
+
 class CanaryBuildTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -152,11 +161,11 @@ class CanaryBuildTests(unittest.TestCase):
 
     def test_build_gate_line(self):
         wiring = (
-            '. scripts/canary_build.sh\nbuild_gate_canary() { echo called; }\nprobe_dir() { echo "$1"; }\n'
+            '. scripts/canary_build.sh\nbuild_gate_canary() { echo called; }\nbuild_rebase_canary() { echo rebase; }\nprobe_dir() { echo "$1"; }\n'
             'build_repo() { return 1; }\nbuild_canary\n'
         )
         done = subprocess.run(["bash", "-c", wiring], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        self.assertEqual(done.stdout, "called\n", done.stderr)
+        self.assertEqual(done.stdout, "called\nrebase\n", done.stderr)
         bins = self.tmp / "bin"
         bins.mkdir()
         codex = bins / "codex"
@@ -180,6 +189,44 @@ class CanaryBuildTests(unittest.TestCase):
                 done = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True,
                                       stdin=subprocess.DEVNULL)
                 self.assertEqual(done.stdout, f"build gate codex {verdict}\n", done.stderr)
+
+    def bins(self, **scripts):
+        folder = self.tmp / "bin"
+        folder.mkdir()
+        for name, text in scripts.items():
+            (folder / name).write_text(text)
+            (folder / name).chmod(0o755)
+        return {**os.environ, "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}", "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false"}
+
+    def test_build_rebase_line(self):
+        env = self.bins(codex=REBASE_CODEX)
+        script = (
+            'uname() { echo "$SYSTEM"; }\nemit() { echo "$*"; }\n'
+            'init_repo() { mkdir "$2" && cd "$2" && git init -q -b main && echo kit >kit.txt; }\n'
+            '. scripts/canary_build.sh\nbuild_rebase_canary\n'
+        )
+        for mode, system, line in (
+            ("pass", "Darwin", "build rebase codex pass\n"),
+            ("open", "Darwin", "build rebase codex ERROR\n"),
+            ("left", "Darwin", "build rebase codex ERROR\n"),
+            ("pass", "Linux", ""),
+        ):
+            with self.subTest(mode=mode, system=system):
+                home = self.tmp / f"{mode}-{system}"
+                home.mkdir()
+                done = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                      env={**env, "HOME": str(home), "MODE": mode, "SYSTEM": system})
+                self.assertEqual(done.stdout, line, done.stderr)
+
+    def test_self_test_rebase_fails_red_and_leaves_no_folder(self):
+        env = self.bins(codex="#!/bin/sh\nexit 1\n", uname="#!/bin/sh\necho Darwin\n")
+        home = self.tmp / "home"
+        home.mkdir()
+        done = subprocess.run(["/bin/bash", str(ROOT / "scripts" / "canary.sh"), "--self-test-rebase"], cwd=ROOT, capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL, env={**env, "HOME": str(home), "CODEX_HOME": str(self.tmp / "codex-home")})
+        self.assertEqual((done.returncode, done.stdout), (1, "build rebase codex ERROR\n"), done.stderr)
+        self.assertEqual(list((home / ".cache" / "dev-loop").iterdir()), [])
 
     def test_canary_sources_the_build_file(self):
         text = (ROOT / "scripts" / "canary.sh").read_text()
